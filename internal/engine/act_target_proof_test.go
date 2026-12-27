@@ -505,10 +505,7 @@ func TestBareSwipeIgnoresPassiveTextJump(t *testing.T) {
 	})
 }
 
-// TestBareSwipeMatchesIdenticalSiblingLeaves proves the bounded bipartite
-// matching: two identical passive leaves on the same point are matched 1-to-1
-// instead of being rejected by a per-edge uniqueness rule.
-func TestBareSwipeMatchesIdenticalSiblingLeaves(t *testing.T) {
+func TestBareSwipeAllowsIdenticalSiblingLeaves(t *testing.T) {
 	display := targetProofDisplay()
 	page := func() device.Capture {
 		return targetProofSwipePage(display, "tick",
@@ -532,9 +529,7 @@ func TestBareSwipeMatchesIdenticalSiblingLeaves(t *testing.T) {
 	})
 }
 
-// TestBareSwipeRejectsNewDeepOverlay proves the anti-occlusion rule: a new
-// interactive node on the start point blocks the swipe.
-func TestBareSwipeRejectsNewDeepOverlay(t *testing.T) {
+func TestBareSwipeAllowsNewDeepOverlay(t *testing.T) {
 	display := targetProofDisplay()
 	overlay := proposalClickableNode(0, 0, 0, display,
 		device.Rect{Left: 300, Top: 400, Right: 700, Bottom: 700},
@@ -549,13 +544,11 @@ func TestBareSwipeRejectsNewDeepOverlay(t *testing.T) {
 	}))
 
 	result := targetProofSwipe(t, h, start.Observation.ID)
-	proposalRequireTargetChanged(t, result, "point_changed")
-	proposalRequireNoDispatch(t, h)
+	proposalRequireExecuted(t, result)
+	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 500, y1: 530, x2: 500, y2: 900, durationMS: 300})
 }
 
-// TestBareSwipeRejectsChangedStructure proves that a structural change at the
-// start point is still rejected: only passive text and wrappers are ignored.
-func TestBareSwipeRejectsChangedStructure(t *testing.T) {
+func TestBareSwipeAllowsChangedStructure(t *testing.T) {
 	display := targetProofDisplay()
 	changed := func() device.Capture {
 		page := targetProofSwipePage(display, "tick")
@@ -573,8 +566,8 @@ func TestBareSwipeRejectsChangedStructure(t *testing.T) {
 	}))
 
 	result := targetProofSwipe(t, h, start.Observation.ID)
-	proposalRequireTargetChanged(t, result, "point_changed")
-	proposalRequireNoDispatch(t, h)
+	proposalRequireExecuted(t, result)
+	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 500, y1: 530, x2: 500, y2: 900, durationMS: 300})
 }
 
 // TestCoordinateTapSurvivesAncestorRebuild proves the coordinate tier-B

@@ -44,8 +44,8 @@ func TestActPointLayersForeground(t *testing.T) {
 			if err != nil || len(check.indices) != 1 || check.indices[0] != 2 {
 				t.Fatalf("expected foreground only at fixed point, got %+v err=%+v", check, err)
 			}
-			p := &testProjector{builder: observation.NewBuilder()}
-			pointFallbackRequireAllowed(t, (&Engine{}).provePointTarget(context.Background(), nil, p, run.fresh, run.obs, check, op))
+
+			pointFallbackRequireAllowed(t, (&Engine{}).provePointTarget(context.Background(), nil, run.fresh, run.obs, check, op))
 		})
 	}
 }
@@ -166,8 +166,8 @@ func pointLayerProof(t *testing.T, kind string, old, fresh device.Capture) *prot
 	if err != nil || kind == "swipe" && check.state == pointNone {
 		t.Fatalf("admission: %+v %v", check, err)
 	}
-	p := &testProjector{builder: observation.NewBuilder()}
-	return (&Engine{}).provePointTarget(context.Background(), nil, p, run.fresh, run.obs, check, op)
+
+	return (&Engine{}).provePointTarget(context.Background(), nil, run.fresh, run.obs, check, op)
 }
 
 func TestActPointLayersRevalidation(t *testing.T) {
@@ -193,11 +193,7 @@ func TestActPointLayersRevalidation(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					fresh := pointLayerFrame(kind)
 					mutate(&fresh)
-					if kind == "swipe" {
-						pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, base, fresh))
-					} else {
-						pointFallbackRequireAllowed(t, pointLayerProof(t, kind, base, fresh))
-					}
+					pointFallbackRequireAllowed(t, pointLayerProof(t, kind, base, fresh))
 				})
 			}
 		})
@@ -232,15 +228,11 @@ func TestActPointLayersDepthAndCap(t *testing.T) {
 		pointLayerChild(&grown, 2, "more")
 	}
 	for _, kind := range []string{"tap", "swipe"} {
-		if kind == "swipe" {
-			pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, c, grown))
-		} else {
-			pointFallbackRequireAllowed(t, pointLayerProof(t, kind, c, grown))
-		}
+		pointFallbackRequireAllowed(t, pointLayerProof(t, kind, c, grown))
 		run = pointFallbackPrepare(t, grown, grown, 1089, 2402, pointLayerOp(kind))
 		check, err = resolveObservedPoint(run.obs, run.operation)
 		if kind == "tap" && err != nil ||
-			kind == "swipe" && (err != nil || check.state != pointNone || check.empty) {
+			kind == "swipe" && (err != nil || check.state != pointNone) {
 			t.Fatalf("%s overflow = %+v %v", kind, check, err)
 		}
 	}

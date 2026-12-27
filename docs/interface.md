@@ -442,7 +442,7 @@ JPEG 为 `w×h` 时，边界点 `(u,v)` 回投为 `(l+u×(r-l)/w, t+v×(b-t)/h)`
 
 ### 触摸目标与遮挡
 
-触摸层级用于规划避让与归因；动作资格与阻塞分别判断。缺少请求动作的对象仍可能截获触摸。ref 按下述四级梯队处理同窗重叠，坐标遵循窗口硬边界，raw swipe 保持原规则。
+触摸层级用于规划避让与归因；动作资格与阻塞分别判断。缺少请求动作的对象仍可能截获触摸。ref 按下述四级梯队处理同窗重叠，坐标遵循窗口硬边界，裸 `swipe` 以起点确定窗口。
 
 - **异窗**在同一显示、窗口记录完整且可关联时，排除严格低层窗口内的对象。窗口列表溢出、损坏、ID 重复或关联失败时不推断跨窗先后。各入口的窗口可触范围、最高窗口与同层遮挡检查仍有效。
 - **同窗**只比较原始树最近公共祖先下，分别通往两个独立对象的直接孩子。两条路径直到公共祖先都要有一致有效的窗口 ID，无截断、损坏或上下文冲突。两侧绘制顺序均已知、非负且不等时，值大的一侧在前。零是有效值。绘制值相等或任一侧缺失时，在路径有效的前提下，按原始父节点的孩子排列顺序推定后者在前。即使两者支持相同动作也适用。合成根、公开树序、深度、焦点、ref 数值、不同父节点的叶序都不能证明先后。祖先与后代沿用各自的绑定和交互边界。
@@ -538,7 +538,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
    - 直接合法输入框：`role=input`、`actions` 含 `text`、未禁用、`protected=false` 与正面积几何（不要求 `tap`；`protected != false` 仅适用于此类，直接报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）。
    - 非 `RoleInput` 三步硬停定向绑定：包装壳向下（`<50%` 屏、后代 `RoleInput` 计数：≥2 拒、=1 仅试它、=0 继续）→ 占位子向上（非交互目标检查最近交互祖先，不合格或聚焦失败硬停；≥50% 屏跳过上步后仍走本步）→ 外部共位吸附（非交互、`<50%` 屏、无交互祖先，统计全树非 `context`/非祖先/非后代满足共位与反底板守卫的 `RoleInput`，严格唯一后校验合法与聚焦）。直接输入框无落点报 `422 no_safe_point`（带 `blocking_refs`），定向绑定聚焦失败回落 `target_not_editable`。
    - `submit_ref="n..."` 认领前按不含直接 ref 被动扩展的 `tap` 规划器校验（独立核对层级，豁免写前 `enabled=false`，写后重验启用与落点）。
-4. **坐标命中归约**：普通坐标遵循上述窗口级重验与同窗竞争 warning；raw swipe 保留原起点集合证明，永不报 ambiguous_point（静态超过 64 个命中时降级前台校验）。
+4. **坐标命中归约**：普通坐标遵循上述窗口级重验与同窗竞争 warning；裸 `swipe` 的 `from` 沿用上述窗口规则。同窗节点竞争不产生 warning，空白起点和超过 64 个命中的起点也必须重验窗口。最高可触窗口同层竞争时，静态拒绝 `422 ambiguous_point` 并保留 O，认领后重验拒绝 `409 target_changed`（`reason=point_changed`）并消费 O。
 
 </details>
 
@@ -549,7 +549,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 
 | 重验 `409 target_changed` 字段 | 条件与规则（除坐标手势外固定 `phase="revalidate"`） |
 | --- | --- |
-| `phase` / `kind` / `reason` | 必出；`kind` 为 `tap`/`long_press`/`text`/`scroll`（raw `swipe` 保持既有起点错误形状；`double_tap`/`pinch` 只带 `reason`，不带本组） |
+| `phase` / `kind` / `reason` | 必出；`kind` 为 `tap`/`long_press`/`text`/`scroll`（裸 `swipe` 的窗口变化只带 `reason=point_changed`；`double_tap`/`pinch` 只带 `reason`，不带本组） |
 | `original_ref` | 请求带 `target.ref` 或 `container.ref` 时必出；纯坐标省略 |
 | `changed_ref` | 仅 `reason="lineage_changed"` 且能唯一定位首个确实缺失公开祖先（不含合成显示根与 `root`；`bubble_ancestor` 指原交互祖先）时可选给出 |
 | `recovery_attempted` | 重验最终以 `target_changed` 失败且实际进入过至少一次恢复尝试时给出；元素取自 `auto_recovery.strategy` 的 4 值封闭集合（`transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`），按实际尝试的时间顺序去重（如首帧尝试重锚后再复检为 `["container_rebind","transient_retry"]`，滚动容器重锚后复检为 `["scroll_rebind","transient_retry"]`） |
@@ -586,7 +586,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
    - **Tier 3**：去噪后透明层 L2 祖先链（忽略非目标祖先 `Text`/`Description`/`Checked`、要求非根强锚点）+ 重叠率 ≥0.60；
    - **Tier 4**：Tier 1–3 全零候选且祖先链失配时进入；要求同显示、结构无冲突、双向面积覆盖 ≥80%、尺寸差 ≤`max(8, 较大边/5)`、中心位移 ≤`max(16, 较大边/4)`，加 E1（自身非空文案/描述等）/ E2（全树双向唯一非空资源）/ E3（有界 64 后代子树可读文案多重集或数字骨架守恒；`subtreeSkeletonMatch` 按 Unicode `unicode.IsDigit`/`unicode.IsSpace` 判定纯数字 token，剔除纯数字 token 后比较非空骨架多重集全等，不要求存在无数字精确锚点；纯数字替换 `10→11`、业务词翻转与列表卡标题变化仍拒绝）；
    - **Tier 5**：要求同水平带（左右边差 ≤`max(8, 最大宽/50)`、宽高差 ≤`max(8, 最大边/5)`）+ L1 或去噪 L2 含强锚点 + E1/E2/E3（`scroll` 的 E3 为共享文案或同非空资源且面积覆盖 ≥85%；`bubble_colocated` 两侧任一进 Tier 5 另校验双节点纵向共同位移 `|ΔY1−ΔY2| ≤ max(16, maxH/4)`）。Tier 4/5 点击与输入落点还须按当前绑定作用域通过全树遮挡证明，各绑定使用上述同级豁免与被动后代透传规则。
-2. **坐标重验**：普通坐标按上述窗口级边界，坐标 scroll 保留选定容器身份与同级轨迹。raw swipe 仅核对起点结构、维度与防新遮挡（尺寸重叠 ≥0.60、面积比 ≤4 倍，忽略被动叶文案；静态 >64 节点降级前台校验，重验不能以降级替代已有集合证明）。
+2. **坐标重验**：普通坐标按上述窗口级边界，坐标 scroll 保留选定容器身份与同级轨迹。裸 `swipe` 核对显示、前台包与任务及起点窗口，不匹配起点节点集合。同窗节点增减、换层、文案或几何变化不阻止派发。起终点须在屏内，按原坐标和有效时长派发，不重锚，不检查整段轨迹的窗口遮挡。
 3. **E3 数字骨架与严格提交匹配**：`subtreeSkeletonMatch` 用 `unicode.IsDigit`/`unicode.IsSpace` 判定纯数字 token，`numericSkeleton` 将每段连续 Unicode 数字折叠为 `#`，剔除纯数字 token 后保留 `sameReadableMultiset` 非空骨架多重集全等判定，不要求存在不含数字的精确锚点；纯数字替换（如 `10`→`11`）、业务词翻转与列表卡标题替换仍拒绝。写后提交 `matchKeyboardShiftedSubmitNode` 使用 `actMatchTapLikeExact`，保持精确多重集不变。
 
 </details>

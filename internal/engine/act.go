@@ -441,7 +441,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			eventlog.Str("operation_id", op.ID), eventlog.Str("observation_id", obs.ID))
 	}
 	tapProven = true
-	e.logActPoint(op.ID, point, point != nil && (operation.Type != "swipe" || point.state == pointUnique || point.state == pointSet), attempt)
+	e.logActPoint(op.ID, point, operation.Type != "swipe", attempt)
 	var plannedWarnings []protocol.WarningView
 	if tap != nil {
 		plannedWarnings = mergeWarnings(plannedWarnings, tap.warnings)
@@ -1122,16 +1122,11 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 	if apiErr := prepareCaptureTap(work.Ctx, capture); apiErr != nil {
 		return nil, nil, 0, apiErr
 	}
-	if point != nil && (operation.Type != "swipe" || point.state == pointUnique || point.state == pointSet ||
-		(point.state == pointNone && point.empty)) {
+	if point != nil {
 		revokedPoint := func() bool { return e.workRevoked(work) }
-		if apiErr := e.provePointTarget(work.Ctx, revokedPoint, work.Projector,
+		if apiErr := e.provePointTarget(work.Ctx, revokedPoint,
 			capture, obs, point, operation); apiErr != nil {
 			return capture, nil, 0, apiErr
-		}
-		if operation.Type == "text" && point.freshEditor > 0 {
-			return capture, &tapFrame{capture: capture, raw: &capture.Nodes[point.freshEditor-1],
-				x: point.x, y: point.y}, 0, nil
 		}
 	}
 	if operation.Target == nil || !operation.Target.UseRef {
@@ -2171,165 +2166,24 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 	}, nil
 }
 
-// provePointTarget re-proves the coordinate target on the fresh frame. The
-// fresh deepest hit set must map one-to-one onto raw indices whose count equals
-// the observed set, and a bounded bipartite maximum matching must pair every
-// observed node with a distinct fresh node:
-//
-//   - bare swipe: structural compatibility plus an anti-occlusion geometry gate,
-//     deliberately ignoring passive leaf text and ancestor wrappers;
-//   - coordinate tap/long_press/text: the target's own structure stays strictly
-//     equal (coordinate text applies the same both-editable Text and
-//     Clickable/LongClickable relaxation as its ref path), ancestors and
-//     geometry follow the ref tiers, and the fresh point must not introduce a
-//     new competing interactive owner.
-//
-// A coordinate tap/long_press whose strict hit set no longer pairs may still
-// keep its original point under the owner-conservation fallback: the point must
-// name one and the same interactive owner that carries the requested action on
-// both frames, the two owners must bind through Tier 1-4 with translation
-// disabled, and an owner without independent content must also conserve its
-// readable subtree. The fallback never yields coordinates and never runs for
-// raw swipe, coordinate text or a point that is not authorized to begin with.
-//
-// The projection is pure CPU and never advances ref continuity.
+// provePointTarget compares the target window at the fixed coordinate (from for swipe).
 func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
-	workProjector Projector, fresh *device.Capture, obs *observationState,
+	fresh *device.Capture, obs *observationState,
 	point *pointCheck, operation *protocol.Operation) *protocol.APIError {
 	if point == nil || operation == nil || obs == nil || obs.Projection == nil || obs.Projection.Capture == nil {
 		return targetChangedAtPoint()
 	}
 	started := time.Now()
-	finish := func(apiErr *protocol.APIError) *protocol.APIError {
-		point.took += time.Since(started)
-		if ctx.Err() != nil || revoked != nil && revoked() {
-			return stoppedActRevalidation()
-		}
-		return apiErr
+	err := revalidatePointWindow(point, obs.Projection.Capture, fresh)
+	point.took += time.Since(started)
+	if ctx.Err() != nil || revoked != nil && revoked() {
+		return stoppedActRevalidation()
 	}
-	point.freshEditor = 0
-	if operation.Type != "swipe" {
-		return finish(revalidatePointWindow(point, obs.Projection.Capture, fresh))
-	}
-	topo, apiErr := validateTapRawTopology(fresh)
-	if apiErr != nil {
-		return finish(apiErr)
-	}
-	observedIndices := point.indices
-	if len(observedIndices) == 0 && point.index >= 0 {
-		observedIndices = []int{point.index}
-	}
-	emptyPoint := len(observedIndices) == 0
-	if !emptyPoint && len(observedIndices) > maxPointHitSet {
-		return finish(targetChangedAtPoint())
-	}
-	projector := workProjector
-	if projector == nil {
-		projector = e.projector
-	}
-	if projector == nil {
-		return finish(protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败"))
-	}
-	options := actMatchOptionsForOperation(operation.Type)
-	projection, err := projector.Preview(fresh)
-	if err != nil || projection == nil || projection.Tree == nil ||
-		projection.Tree.Root == nil || projection.Source == nil {
-		return finish(protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败"))
-	}
-	view, viewErr := buildTapPublicView(projection.Tree, fresh, projection.Source)
-	if viewErr != nil {
-		return finish(pointFallbackViewError(viewErr))
-	}
-	view.stopped = func() bool { return ctx.Err() != nil || revoked != nil && revoked() }
-	frame, apiErr := resolvePointFrame(view, topo, point.x, point.y, operation)
-	if apiErr != nil {
-		return finish(apiErr)
-	}
-
-	freshNodes := frame.hits
-	if frame.blocked || len(freshNodes) > maxPointHitSet {
-		return finish(targetChangedAtPoint())
-	}
-	proof := newPointProof(ctx, revoked, obs.Projection.Capture, fresh,
-		fresh.Display.Bounds(), options)
-	proof.freshFrame = frame
-	if apiErr := proof.proveForeground(point.foreground, frame.pointForeground,
-		point.x, point.y, operation.Type == "swipe"); apiErr != nil {
-		return finish(apiErr)
-	}
-	if len(freshNodes) != len(observedIndices) {
-		if emptyPoint {
-			// A blank observed point never gains an owner fallback: an
-			// authorized blank point stays authorized only while it is still
-			// blank.
-			return finish(targetChangedAtPoint())
-		}
-		// The hit-set size changed. A coordinate tap/long_press may still keep
-		// its original point when that point still names one and the same
-		// interactive owner on both frames; nothing else is relaxed and the
-		// coordinates never move.
-		return finish(proof.provePointOwnerFallback(obs, projection,
-			freshNodes, point.x, point.y, operation))
-	}
-	if emptyPoint {
-		// A blank point stays authorized only while it is still blank. A node
-		// or overlay that now covers it would receive an input the caller never
-		// aimed at, so the proof fails exactly like a changed hit set.
-		return finish(nil)
-	}
-	freshIndices := make([]int, 0, len(freshNodes))
-	seen := make(map[int]struct{}, len(freshNodes))
-	for _, node := range freshNodes {
-		if node == nil || node.Ref == "" {
-			return finish(targetChangedAtPoint())
-		}
-		index, mapped := projection.Source[node.Ref]
-		if !mapped || index < 0 || index >= len(fresh.Nodes) {
-			return finish(targetChangedAtPoint())
-		}
-		if _, duplicate := seen[index]; duplicate {
-			return finish(targetChangedAtPoint())
-		}
-		seen[index] = struct{}{}
-		freshIndices = append(freshIndices, index)
-	}
-	if operation.Type == "swipe" {
-		return finish(proof.proveSwipeSet(observedIndices, freshIndices, point.x, point.y))
-	}
-	apiErr = proof.proveTargetSet(observedIndices, freshIndices, point.x, point.y,
-		view, freshNodes, operation)
-	if apiErr == nil {
-		if operation.Type == "text" && (point.foreground.filtered || frame.filtered) {
-			old := &proof.original.Nodes[point.foreground.anchor]
-			if old.TextSource != "" && continuedTextSource(proof.original, fresh, old) != &fresh.Nodes[frame.anchor] {
-				return finish(tapTargetChangedReason(targetChangedReasonCapabilityChanged))
-			}
-			if !sameTextTaskContext(proof.original.Foreground, fresh.Foreground) ||
-				!freshTextTargetSafe(&fresh.Nodes[frame.anchor]) {
-				return finish(targetChangedAtPoint())
-			}
-			point.freshEditor = frame.anchor + 1
-		}
-		return finish(nil)
-	}
-	if apiErr.Code != protocol.CodeTargetChanged ||
-		apiErr.Details["reason"] != targetChangedReasonPointChanged {
-		// STOP, a hierarchy failure and every other attribution keep their own
-		// category: the owner fallback only ever re-checks the plain
-		// point_changed content rejection.
-		return finish(apiErr)
-	}
-	if owners := collectPointOwners(view, freshNodes); len(owners) > 1 &&
-		len(innermostPointOwners(view, filterMatchingPointOwners(owners, operation))) != 1 {
-		// A competing interactive owner is never re-checked by the fallback.
-		return finish(apiErr)
-	}
-	return finish(proof.provePointOwnerFallback(obs, projection, freshNodes,
-		point.x, point.y, operation))
+	return err
 }
 
 func targetChangedAtPoint() *protocol.APIError {
-	return targetChangedError(targetChangedReasonPointChanged, "目标点上的节点已变化，本次未派发")
+	return targetChangedError(targetChangedReasonPointChanged, "目标点已变化，本次未派发")
 }
 
 // logActPoint records one coordinate-target decision. Only the operation, the

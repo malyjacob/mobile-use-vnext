@@ -2,17 +2,13 @@ package engine
 
 import (
 	"context"
-	"sort"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// pointState is the fixed result of resolving one logical display point in a
-// public tree. Unique and set results prove the deepest hit set on the fresh
-// frame for swipe; ordinary coordinates use window evidence. None keeps the
-// foreground-only behavior.
+// pointState describes static hits for labels and post-gesture settling only.
 type pointState string
 
 const (
@@ -22,8 +18,7 @@ const (
 	pointNone      pointState = "none"
 )
 
-// pointCheck keeps the original indices immutable across attempts. Only the
-// timing and the attempt-local editor index are updated during revalidation.
+// pointCheck keeps the original window evidence immutable across attempts.
 type pointCheck struct {
 	warnings                             []protocol.WarningView
 	windowKnown, windowPresent           bool
@@ -36,13 +31,7 @@ type pointCheck struct {
 	indices                              []int
 	mode                                 string
 	foreground                           pointForeground
-	freshEditor                          int // one-based, zero for ordinary coordinate focus
-	// empty distinguishes a genuinely empty deepest hit set from an oversized
-	// set that stays in the foreground-only fallback. An empty set is re-proved
-	// as still empty on the fresh frame, so a point that was blank cannot later
-	// be silently covered by a new node or overlay.
-	empty bool
-	took  time.Duration
+	took                                 time.Duration
 }
 
 // coordinatePoint returns the point a coordinate target must prove. tap,
@@ -122,7 +111,7 @@ func resolvePoint(tree *protocol.Node, x, y int) (string, pointState) {
 
 // resolveObservedPoint resolves the operation's coordinate target in the
 // observation projection the caller read. Same-window coordinate competition
-// is recorded as a planning warning; swipe retains its original hit-set proof.
+// is recorded as a planning warning; swipe retains hits for post-gesture settling.
 func resolveObservedPoint(obs *observationState, operation *protocol.Operation) (*pointCheck, *protocol.APIError) {
 	x, y, ok := coordinatePoint(operation)
 	if !ok {
@@ -143,15 +132,15 @@ func resolveObservedPoint(obs *observationState, operation *protocol.Operation) 
 	}
 	hits := frame.hits
 	check := &pointCheck{x: x, y: y, state: pointNone, index: -1, foreground: frame.pointForeground}
+	known, present, id, err := coordinateWindow(obs.Projection.Capture, x, y)
+	if err != nil {
+		return nil, err
+	}
+	check.windowKnown, check.windowPresent, check.windowID = known, present, id
 	if operation.Type != "swipe" {
 		if !view.sourceValidated {
 			checkTapSourceMapping(view, topo, -1)
 		}
-		known, present, id, err := coordinateWindow(obs.Projection.Capture, x, y)
-		if err != nil {
-			return nil, err
-		}
-		check.windowKnown, check.windowPresent, check.windowID = known, present, id
 		// Static labels may retain a source hint; revalidation never treats it as authority.
 		if len(hits) == 1 {
 			if index, ok := obs.Projection.Source[hits[0].Ref]; ok {
@@ -167,49 +156,21 @@ func resolveObservedPoint(obs *observationState, operation *protocol.Operation) 
 		check.took = time.Since(started)
 		return check, nil
 	}
-	if frame.blocked {
-		check.state = pointAmbiguous
-		check.took = time.Since(started)
-		var candidates []*protocol.Node
-		for i, index := range frame.branches {
-			if i%64 == 0 && view.planningCancelled() {
-				return nil, stoppedActRevalidation()
-			}
-			candidates = append(candidates, view.byRaw[index])
-		}
-		return check, newAmbiguousPointError(obs, view, operation, candidates)
-	}
 	if frame.filtered {
 		check.mode = pointModeDisambiguated
 	}
-	switch len(hits) {
-	case 0:
-		check.empty = true
-		check.took = time.Since(started)
-		return check, nil
-	case 1:
-		index, mapped := obs.Projection.Source[hits[0].Ref]
-		if mapped && index >= 0 && index < len(obs.Projection.Capture.Nodes) {
-			check.state = pointUnique
-			check.index = index
-			check.indices = []int{index}
+	// Preserve the static classification for gesture settling. Even an empty
+	// or oversized hit set must pass the same window check before dispatch.
+	if len(hits) == 1 {
+		if index, ok := obs.Projection.Source[hits[0].Ref]; ok && index >= 0 && index < len(obs.Projection.Capture.Nodes) {
+			check.state, check.index, check.indices = pointUnique, index, []int{index}
 		}
-		check.took = time.Since(started)
-		return check, nil
-	}
-
-	if operation != nil && operation.Type == "swipe" {
-		if len(hits) <= maxPointHitSet {
-			if indices, mapped := collectPointRawIndices(obs, hits); mapped {
-				check.state = pointSet
-				check.indices = indices
-				check.mode = pointModeSet
-			}
+	} else if len(hits) > 1 && len(hits) <= maxPointHitSet {
+		if indices, ok := collectPointRawIndices(obs, hits); ok {
+			check.state, check.indices, check.mode = pointSet, indices, pointModeSet
 		}
-		check.took = time.Since(started)
-		return check, nil
 	}
-
+	check.took = time.Since(started)
 	return check, nil
 }
 
@@ -594,37 +555,6 @@ func (proof *pointProof) resourceCounts() (*resourceCounts, bool) {
 	return proof.counts, true
 }
 
-// proveSwipeSet accepts the bare swipe only when every observed hit node can be
-// paired with a distinct structurally compatible fresh node whose geometry still
-// covers the start point. A new deeper overlay changes the hit-set size or its
-// structure and fails immediately. STOP is checked on every row and always wins
-// over a content rejection.
-func (proof *pointProof) proveSwipeSet(observedIndices, freshIndices []int,
-	x, y int) *protocol.APIError {
-	edges := make([][]bool, len(observedIndices))
-	for row, oldIndex := range observedIndices {
-		if oldIndex < 0 || oldIndex >= len(proof.original.Nodes) {
-			return targetChangedAtPoint()
-		}
-		if apiErr := proof.gate(); apiErr != nil {
-			return apiErr
-		}
-		edges[row] = make([]bool, len(freshIndices))
-		for column, newIndex := range freshIndices {
-			edges[row][column] = swipePointNodeCompatible(
-				&proof.original.Nodes[oldIndex], &proof.fresh.Nodes[newIndex],
-				x, y, proof.screen)
-		}
-	}
-	if apiErr := proof.gate(); apiErr != nil {
-		return apiErr
-	}
-	if maxBipartiteMatching(edges) != len(observedIndices) {
-		return targetChangedAtPoint()
-	}
-	return nil
-}
-
 // proveTargetSet accepts a coordinate tap/long_press/text only when every
 // observed hit node can be paired with a distinct fresh node under the strict
 // target rule and the fresh point introduces no new competing owner. STOP is
@@ -891,67 +821,6 @@ func (proof *pointProof) provePointOwnerFallback(obs *observationState,
 		return targetChangedAtPoint()
 	}
 	return nil
-}
-
-func rankPointCandidateNodes(view *tapPublicView, nodes []*protocol.Node, screen device.Rect) []*protocol.Node {
-	type scoredNode struct {
-		node  *protocol.Node
-		area  int64
-		order int
-	}
-	seen := make(map[string]struct{}, len(nodes))
-	scored := make([]scoredNode, 0, len(nodes))
-	for _, node := range nodes {
-		if node == nil || node.Ref == "" || node.Role == protocol.RoleRoot || node.Context {
-			continue
-		}
-		if _, duplicate := seen[node.Ref]; duplicate {
-			continue
-		}
-		clipped, ok := publicNodeClippedRect(node, screen)
-		if !ok {
-			continue
-		}
-		seen[node.Ref] = struct{}{}
-		scored = append(scored, scoredNode{
-			node:  node,
-			area:  rectArea64(clipped),
-			order: tapPublicOrder(view, node),
-		})
-	}
-	sort.Slice(scored, func(left, right int) bool {
-		if scored[left].area != scored[right].area {
-			return scored[left].area < scored[right].area
-		}
-		return scored[left].order < scored[right].order
-	})
-	ranked := make([]*protocol.Node, 0, len(scored))
-	for _, item := range scored {
-		ranked = append(ranked, item.node)
-	}
-	return ranked
-}
-
-func newAmbiguousPointError(obs *observationState, view *tapPublicView,
-	operation *protocol.Operation, nodes []*protocol.Node) *protocol.APIError {
-	apiErr := protocol.NewError(422, protocol.CodeAmbiguousPoint,
-		"坐标落在多个竞争目标上，请改用候选 ref")
-	apiErr.WithDetail("reason", staticReasonCompetingTargets)
-	apiErr.WithDetail("scope", tapStaticScopePoint)
-	if obs == nil || view == nil || operation == nil || len(nodes) == 0 {
-		return apiErr
-	}
-	screen := screenRectFromDisplay(obs.Screen)
-	ranked := rankPointCandidateNodes(view, nodes, screen)
-	entries := make([]candidateEntry, 0, len(ranked))
-	for _, node := range ranked {
-		entries = append(entries, candidateEntry{
-			node:     node,
-			relation: candidateRelationCompeting,
-		})
-	}
-	attachStaticCandidates(apiErr, buildStaticCandidates(obs, view, operation, entries))
-	return apiErr
 }
 
 // indexOf returns the index of node in capture, or -1 when it is not a node of

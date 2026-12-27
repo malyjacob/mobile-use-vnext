@@ -93,7 +93,7 @@ flowchart LR
 
 [触摸目标与遮挡](interface.md#触摸目标与遮挡)与[同窗重叠四级梯队](interface.md#同窗重叠四级梯队)由 engine 统一规划。ref 优先常规避让，完全包围层在 L2 静默让位，局部重叠 L3 放行并警告；bubble 与共位仅用 L1/L2。scroll 仅在 `ACTION_DOWN` 起点判定遮挡并在二维可行域选点，`MOVE`/`UP` 允许穿过遮挡且终点仅需在屏内；L1 与 L2（含完全包围层 E、正交子滚动容器及未知轴嵌套扁平条带）共同最大化实际行程（等长优先 L1），良性区均达不到最低行程时才进入 L3 并附 `overlapped_trajectory`；具明确绘制前景且支持请求轴的外部局部滚动容器、非同视口同轴/双向子滚动容器、委托准入合成遮罩、跨窗、禁用/受保护、内部交互边界、外部小控件与 DrawerLayout 实体抽屉仍为永久禁区。重验不升级梯队，L2/L3 检查包围层 E 签名增长（正交子滚动不进 E），L3 原点段与重选均检查相关局部签名覆盖（scroll 区分内外来源与绘制/同动作证据，原段复用受新跨度超额容差约束）。静态 L1/L2 可按条件零派发重锚（`container_rebind`/`text_rebind`/`scroll_rebind`），静态 L3 不重锚。
 
-普通坐标同窗竞争放行并警告，认领后只核对显示、前台/任务和窗口硬边界；原窗口已知而新帧未知返回 hierarchy_unavailable。坐标 scroll 保留选定容器身份与同级轨迹。double_tap/pinch 保留显示双读数、UID 与唯一最高前台应用窗口要求；pinch 范围为屏与窗口可触区，固定档位先避让、再包围层让位、最后局部评分选轴。raw swipe 行为不变。精确错误与容器选择规则以[act 契约](interface.md#6-post-apiact)为准。
+普通坐标同窗竞争放行并警告，认领后只核对显示、前台/任务和窗口硬边界；原窗口已知而新帧未知返回 hierarchy_unavailable。坐标 scroll 保留选定容器身份与同级轨迹。double_tap/pinch 保留显示双读数、UID 与唯一最高前台应用窗口要求；pinch 范围为屏与窗口可触区，固定档位先避让、再包围层让位、最后局部评分选轴。裸 `swipe` 只在起点应用普通坐标的窗口规则，同窗节点变化不阻止派发，也不产生竞争警告。最高可触窗口同层竞争时，静态返回 `ambiguous_point`，重验返回 `target_changed`（`reason=point_changed`）。精确错误与容器选择规则以[act 契约](interface.md#6-post-apiact)为准。
 
 `warning` 提示规划降级或运行期 text 取证事实，不改 outcome/isError；无 warning 不证明触摸命中。其 refs 属于请求的原观察，不能用来索引响应中新观察。L2 静默，同窗模态层与透明手势层、同签名等量替换及坐标同窗切页仍有不可辨别边界；按后观察核对业务效果。
 

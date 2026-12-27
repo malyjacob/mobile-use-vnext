@@ -410,28 +410,17 @@ func TestRawSwipeDuplicatePDispatchesOnce(t *testing.T) {
 	}
 }
 
-// TestRawSwipeStillRejectsMovedStartLeaf keeps the raw-swipe criterion: only
-// the raw branch keeps the complete start-node identity proof.
-func TestRawSwipeStillRejectsMovedStartLeaf(t *testing.T) {
+func TestRawSwipeAllowsMovedStartLeaf(t *testing.T) {
 	h := newHarness(t)
 	h.device.scriptCaptures(defaultCaptureStep)
 	start := h.startSession()
-	// Both revalidation frames must carry the move. A raw swipe proves its start
-	// point through the coordinate proof, which disables the Tier 5 translation
-	// recovery, so the same-band move still rejects.
 	h.device.scriptCaptures(movedButtonCaptureStep())
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "swipe", From: &protocol.Point{X: 500, Y: 150}, To: &protocol.Point{X: 500, Y: 1000},
 	})
-	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	requireNoEffect(t, result)
-	if result.Observation == nil {
-		t.Fatal("rejected raw swipe did not deliver the fresh frame")
-	}
-	if got := swipeCount(h); got != 0 {
-		t.Fatalf("swipes = %d, want none", got)
-	}
+	proposalRequireExecuted(t, result)
+	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 500, y1: 150, x2: 500, y2: 1000, durationMS: 300})
 }
 
 func TestRawSwipeSameWindowCompetitionIsExecutable(t *testing.T) {

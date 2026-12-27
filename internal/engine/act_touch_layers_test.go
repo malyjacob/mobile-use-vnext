@@ -229,11 +229,7 @@ func TestActSiblingOrderFixed(t *testing.T) {
 			flipped := pointLayerFrame(kind)
 			flipped.Nodes[1].HasDrawingOrder = false
 			flipped.Nodes[0].Children = []int{2, 1}
-			if kind == "swipe" {
-				pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, c, flipped))
-			} else {
-				pointFallbackRequireAllowed(t, pointLayerProof(t, kind, c, flipped))
-			}
+			pointFallbackRequireAllowed(t, pointLayerProof(t, kind, c, flipped))
 		})
 	}
 }
