@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
+	"github.com/malyjacob/mobile-use-vnext/internal/observation"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -342,6 +344,9 @@ func TestBaselinePoolDisplayGenerationFallsBackToFull(t *testing.T) {
 	h.device.scriptCaptures(baselinePageStep(pageA))
 	o3 := baselineObserve(t, h, "PgenerationAfter", o2.ID)
 	requireFullTree(t, o3, 3)
+	if o3.Tree.Full.Root.Ref == o1.Tree.Full.Root.Ref {
+		t.Fatal("old display root survived")
+	}
 
 	h.engine.mu.Lock()
 	activeID := h.engine.activeBaselineID
@@ -526,38 +531,35 @@ func TestBaselinePoolCleanupClearsPool(t *testing.T) {
 	}
 }
 
-// candidateAgainstCounter counts historical page-return probes.
-type candidateAgainstCounter struct {
-	Projector
+type countingDiffer struct {
+	Differ
 	calls int
 }
 
-func (p *candidateAgainstCounter) CandidateAgainst(prev *Projection,
-	capture *device.Capture) (*Projection, func(), error) {
-	p.calls++
-	return p.Projector.CandidateAgainst(prev, capture)
+func (d *countingDiffer) Diff(id string, base, current *protocol.ReadTree) (*protocol.ReadDelta, error) {
+	d.calls++
+	return d.Differ.Diff(id, base, current)
 }
 
-type blockingCandidateAgainstProjector struct {
+type blockingPublicationProjector struct {
 	Projector
 	entered chan struct{}
 	release chan struct{}
 	once    sync.Once
 }
 
-func (p *blockingCandidateAgainstProjector) CandidateAgainst(prev *Projection,
-	capture *device.Capture) (*Projection, func(), error) {
+func (p *blockingPublicationProjector) Candidate(ctx context.Context, capture *device.Capture, history []*Projection) (*Projection, func(), error) {
 	p.once.Do(func() { close(p.entered) })
 	<-p.release
-	return p.Projector.CandidateAgainst(prev, capture)
+	return p.Projector.Candidate(ctx, capture, history)
 }
 
 // TestBaselinePoolProbesEveryEligibleFull proves the unified path: even a
-// qualifying current delta does not suppress matching the other pooled full.
+// qualifying current delta does not suppress comparing the other pooled full.
 func TestBaselinePoolProbesEveryEligibleFull(t *testing.T) {
 	h := newHarness(t)
-	counter := &candidateAgainstCounter{Projector: h.engine.projector}
-	h.engine.projector = counter
+	counter := &countingDiffer{Differ: h.engine.differ}
+	h.engine.differ = counter
 	pageA := baselineRows("row", 8)
 	pageB := baselineRows("beta", 3)
 	h.device.scriptCaptures(baselinePageStep(pageA))
@@ -712,14 +714,14 @@ func TestBaselinePoolPostSelectionPrunesOldCurrent(t *testing.T) {
 		Revision: session.Revision + 1, CapturedAt: time.Now(),
 		DisplayID: session.Display.ID, DisplayGeneration: session.Display.Generation,
 		Screen: session.Display,
-		Tree: tree,
+		Tree:   tree,
 	}
 	selected := &baselineState{
 		ObservationID: "Oselected", Origin: session.Origin,
 		Revision: session.Revision + 6, CapturedAt: time.Now(),
 		DisplayID: session.Display.ID, DisplayGeneration: session.Display.Generation,
 		Screen: session.Display,
-		Tree: tree,
+		Tree:   tree,
 	}
 	h.engine.baselines = []*baselineState{selected, oldCurrent}
 	// The old current still serves as the active twelve-span baseline before the
@@ -801,8 +803,8 @@ func TestBaselineDeltaCandidateTieOrder(t *testing.T) {
 
 func TestBaselinePoolForceFullBypassesBaselineMatching(t *testing.T) {
 	h := newHarness(t)
-	counter := &candidateAgainstCounter{Projector: h.engine.projector}
-	h.engine.projector = counter
+	counter := &countingDiffer{Differ: h.engine.differ}
+	h.engine.differ = counter
 	h.device.scriptCaptures(baselinePageStep(baselineRows("row", 6)))
 	start := h.startSession()
 	delta := baselineObserve(t, h, "PbypassDelta", start.Observation.ID)
@@ -830,7 +832,7 @@ func TestBaselinePoolStopDuringMatchingPublishesNothing(t *testing.T) {
 	ack := baselineObserve(t, h, "PstopBaselineAck", start.Observation.ID)
 	requireBaselineDelta(t, ack, 2, start.Observation.ID)
 
-	blocking := &blockingCandidateAgainstProjector{
+	blocking := &blockingPublicationProjector{
 		Projector: h.engine.projector,
 		entered:   make(chan struct{}),
 		release:   make(chan struct{}),
@@ -870,7 +872,7 @@ func TestBaselinePoolExpiredDuringMatchingFallsBackToFull(t *testing.T) {
 	ack := baselineObserve(t, h, "PexpireBaselineAck", start.Observation.ID)
 	requireBaselineDelta(t, ack, 2, start.Observation.ID)
 
-	blocking := &blockingCandidateAgainstProjector{
+	blocking := &blockingPublicationProjector{
 		Projector: h.engine.projector,
 		entered:   make(chan struct{}),
 		release:   make(chan struct{}),
@@ -919,14 +921,14 @@ func TestBaselinePoolExpiredDuringRetentionPlanningTriesNextCandidate(t *testing
 		CapturedAt: time.Now(), DisplayID: session.Display.ID,
 		DisplayGeneration: session.Display.Generation,
 		Screen:            firstObs.Screen,
-		Tree:              firstObs.Compact, Projection: firstObs.Projection,
+		Tree:              firstObs.Compact,
 	}
 	second := &baselineState{
 		ObservationID: secondObs.ID, Origin: session.Origin, Revision: secondObs.Revision,
 		CapturedAt: time.Now(), DisplayID: session.Display.ID,
 		DisplayGeneration: session.Display.Generation,
 		Screen:            secondObs.Screen,
-		Tree:              secondObs.Compact, Projection: secondObs.Projection,
+		Tree:              secondObs.Compact,
 	}
 	h.engine.baselines = []*baselineState{first, second}
 	h.engine.activeBaselineID = first.ObservationID
@@ -1026,5 +1028,88 @@ func requirePostPlanRejection(t *testing.T, result *protocol.Result, apiErr *pro
 	if result == nil || result.Observation == nil || result.Observation.ID != "" ||
 		result.Observation.Error == nil || result.Observation.Error.Code != code {
 		t.Fatalf("post-plan result = %+v, want failed observation %s", result, code)
+	}
+}
+
+func TestBaselineContinuousBanner(t *testing.T) {
+	for gap := 0; gap <= 3; gap++ {
+		t.Run(fmt.Sprint(gap), func(t *testing.T) {
+			h := newHarness(t)
+			plain := baselineRows("row", 12)
+			h.device.scriptCaptures(baselinePageStep(plain))
+			base := h.startSession().Observation
+			last := base
+			step := func(rows []rawNodeSpec) {
+				h.device.scriptCaptures(baselinePageStep(rows))
+				last = baselineObserve(t, h, fmt.Sprintf("Pstep%d", last.Revision), last.ID)
+				delta := requireBaselineDelta(t, last, last.Revision, base.ID)
+				restored, err := observation.ReadApply(base.Tree.Full, delta)
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.engine.mu.Lock()
+				compact := h.engine.current.Compact
+				h.engine.mu.Unlock()
+				requireSameNumberedTree(t, restored, compact)
+			}
+			step(baselineBannerRows())
+			ref := func() string { return publicNodeByLabel(currentTree(t, h.engine).Root, "temporary-banner").Ref }
+			before := ref()
+			for i := 0; i < gap; i++ {
+				step(plain)
+			}
+			step(baselineBannerRows())
+			if (ref() == before) != (gap <= 2) {
+				t.Fatalf("gap %d: %s -> %s", gap, before, ref())
+			}
+		})
+	}
+}
+
+func requireSameNumberedTree(t *testing.T, a, b *protocol.ReadTree) {
+	t.Helper()
+	left, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := json.Marshal(b)
+	if err != nil || !bytes.Equal(left, right) {
+		t.Fatal("numbered trees differ")
+	}
+}
+
+func TestBaselineHistoricalFullAndForcedAgreement(t *testing.T) {
+	var expected *protocol.ReadTree
+	for _, mode := range []string{"delta", "forced", "noBase"} {
+		h := newHarness(t)
+		h.device.scriptCaptures(baselinePageStep(baselineBannerRows()))
+		base := h.startSession().Observation
+		last := base
+		for i := 0; i < 3; i++ {
+			h.device.scriptCaptures(baselinePageStep(baselineRows("row", 12)))
+			last = baselineObserve(t, h, fmt.Sprintf("Pgone%d", i), last.ID)
+			requireBaselineDelta(t, last, i+2, base.ID)
+		}
+		if mode == "noBase" {
+			h.engine.mu.Lock()
+			h.engine.baselines = nil
+			h.engine.activeBaselineID = ""
+			h.engine.mu.Unlock()
+		}
+		h.device.scriptCaptures(baselinePageStep(baselineBannerRows()))
+		now := baselineObserveRequest(t, h, "Preturn", &protocol.ObserveRequest{Reference: last.ID, Full: mode == "forced"})
+		if mode == "delta" {
+			if !requireBaselineDelta(t, now, 5, base.ID).IsEmpty() {
+				t.Fatal("eligible full did not restore banner")
+			}
+			expected = base.Tree.Full
+		} else {
+			requireFullTree(t, now, 5)
+			if mode == "forced" {
+				requireSameNumberedTree(t, expected, now.Tree.Full)
+			} else if readNodeByLabel(now.Tree.Full.Root, "temporary-banner").Ref == readNodeByLabel(base.Tree.Full.Root, "temporary-banner").Ref {
+				t.Fatal("recovered beyond recent window without a baseline")
+			}
+		}
 	}
 }

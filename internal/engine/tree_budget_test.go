@@ -164,7 +164,7 @@ func sameBaseline(left, right *baselineState) bool {
 		left.DisplayID == right.DisplayID &&
 		left.DisplayGeneration == right.DisplayGeneration &&
 		left.Tree == right.Tree &&
-		left.Projection == right.Projection
+		left.Screen == right.Screen
 }
 
 func sameBaselinePool(left, right []*baselineState) bool {
@@ -308,7 +308,7 @@ func installFixtureBaseline(e *Engine, obs *observationState) {
 		CapturedAt: time.Now(), DisplayID: displayID,
 		DisplayGeneration: displayGeneration,
 		Screen:            obs.Screen,
-		Tree:              obs.Compact, Projection: obs.Projection,
+		Tree:              obs.Compact,
 	}
 	e.baselines = []*baselineState{entry}
 	e.activeBaselineID = obs.ID

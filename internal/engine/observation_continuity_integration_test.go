@@ -1405,8 +1405,8 @@ type observationGateProjector struct {
 	preview   func(*Projection)
 }
 
-func (p *observationGateProjector) Candidate(capture *device.Capture) (*Projection, func(), error) {
-	projection, commit, err := p.Projector.Candidate(capture)
+func (p *observationGateProjector) Candidate(ctx context.Context, capture *device.Capture, history []*Projection) (*Projection, func(), error) {
+	projection, commit, err := p.Projector.Candidate(ctx, capture, history)
 	if err == nil && p.candidate != nil {
 		p.candidate(projection, commit)
 	}

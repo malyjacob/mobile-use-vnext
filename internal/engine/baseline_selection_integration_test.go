@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
@@ -175,8 +177,10 @@ func measureBaselineSelectionCandidate(
 ) baselineSelectionCandidate {
 	t.Helper()
 	targetCopy := target
-	projection, _, err := h.engine.projector.CandidateAgainst(
-		baseline.Projection, &targetCopy)
+	h.engine.mu.Lock()
+	history := h.engine.identityHistoryLocked(target.Display, time.Now())
+	h.engine.mu.Unlock()
+	projection, _, err := h.engine.projector.Candidate(context.Background(), &targetCopy, history)
 	if err != nil || projection == nil || projection.Tree == nil ||
 		projection.Capture == nil {
 		t.Fatalf("candidate against %s failed: %v", baseline.ObservationID, err)
@@ -227,21 +231,16 @@ func baselineSelectionCurrentBaseline(t *testing.T, h *harness) *baselineState {
 		DisplayGeneration: current.DisplayGeneration,
 		Screen:            current.Screen,
 		Tree:              current.Compact,
-		Projection:        current.Projection,
 	}
 }
 
-// TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite drives Start and
-// Observe through the real publication path. Candidate A has fewer JSON bytes,
-// while candidate B has fewer tree-v8 bytes and must become delta.base.
+// B retains the contexts, so A adds them while B updates a long label.
 func TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite(t *testing.T) {
 	h := newHarness(t)
 	const count = 12
 
 	targetNodes := baselineSelectionNodes(count)
-	// The long label must stay passive: the compact projection truncates long
-	// actionable labels, which would shrink candidate A's delta below candidate
-	// B's context-only add and invert the fixture's intended byte order.
+	// Keep the long label passive to avoid actionable label truncation.
 	targetNodes[2].clickable = false
 	targetNodes[2].label = strings.Repeat("x", 740)
 	targetContexts := []baselineSelectionContext{
@@ -270,9 +269,9 @@ func TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite(t *testing.T) {
 
 	nodesA := append([]baselineSelectionNode(nil), targetNodes...)
 	nodesA[2].label = "older-a"
-	stepA := baselineSelectionContextStep(nodesA, targetContexts)
+	stepA := baselineSelectionNodeStep(targetNodes)
 
-	stepB := baselineSelectionNodeStep(targetNodes)
+	stepB := baselineSelectionContextStep(nodesA, targetContexts)
 
 	h.device.scriptCaptures(stepA)
 	start := h.startSession()
@@ -302,15 +301,15 @@ func TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite(t *testing.T) {
 		t, h, targetCapture, previewID, baseA)
 	candidateB := measureBaselineSelectionCandidate(
 		t, h, targetCapture, previewID, baseBState)
-	if candidateA.jsonBytes >= candidateB.jsonBytes {
-		t.Fatalf("fixture JSON order is not A < B: A(json=%d text=%d) B(json=%d text=%d)\nA=%s\nB=%s",
+	if candidateA.jsonBytes <= candidateB.jsonBytes {
+		t.Fatalf("fixture JSON order is not B < A: A(json=%d text=%d) B(json=%d text=%d)\nA=%s\nB=%s",
 			candidateA.jsonBytes, candidateA.textBytes,
 			candidateB.jsonBytes, candidateB.textBytes,
 			baselineSelectionDeltaJSON(t, candidateA),
 			baselineSelectionDeltaJSON(t, candidateB))
 	}
-	if candidateA.textBytes <= candidateB.textBytes {
-		t.Fatalf("fixture tree-v8 order is not B < A: A(json=%d text=%d) B(json=%d text=%d)\nA=%s\nB=%s",
+	if candidateA.textBytes >= candidateB.textBytes {
+		t.Fatalf("fixture tree-v8 order is not A < B: A(json=%d text=%d) B(json=%d text=%d)\nA=%s\nB=%s",
 			candidateA.jsonBytes, candidateA.textBytes,
 			candidateB.jsonBytes, candidateB.textBytes,
 			baselineSelectionDeltaJSON(t, candidateA),
@@ -319,7 +318,7 @@ func TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite(t *testing.T) {
 
 	h.device.scriptCaptures(stepTarget)
 	published := baselineObserve(t, h, "PselectionOppositeTarget", baseB.ID)
-	requireBaselineDelta(t, published, 3, baseB.ID)
+	requireBaselineDelta(t, published, 3, baseAID)
 }
 
 // TestBaselineSelectionFallsBackWhenShortestHasNoRetentionPlan uses the real

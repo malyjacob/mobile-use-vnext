@@ -1,6 +1,7 @@
 package observation
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"strconv"
@@ -93,16 +94,27 @@ func (b *Builder) Candidate(cap *device.Capture) (*Snapshot, func(), error) {
 // CandidateAgainst projects one capture against an explicit previous snapshot
 // instead of the builder's current continuity state. It is a pure read-only
 // probe: the builder's previous snapshot, ref high-water mark and match
-// statistics are untouched until the returned commit function runs. A
-// multi-baseline delta probe can therefore try a historical page-return
-// baseline and discard the candidate without polluting the ref numbering of the
-// observation that is eventually published.
+// statistics are untouched until the returned commit function runs.
 //
 // Fresh refs are allocated above the builder's current high-water mark, so a
 // committed candidate never reuses a number another observation may already
 // hold.
 func (b *Builder) CandidateAgainst(prev *Snapshot, cap *device.Capture) (*Snapshot, func(), error) {
-	snapshot, nextRef, stats, err := b.buildAgainst(prev, cap, b.nextRef)
+	return b.candidate(context.Background(), prev, cap, nil)
+}
+
+// CandidateWithHistory supplements the last committed frame without publishing it.
+func (b *Builder) CandidateWithHistory(ctx context.Context, cap *device.Capture, history []*Snapshot) (*Snapshot, func(), error) {
+	prev := b.prev
+	if prev != nil && cap != nil && (prev.Capture.Display.ID != cap.Display.ID || prev.Capture.Display.Generation != cap.Display.Generation) {
+		// Keep the high-water mark, but never match across display generations.
+		prev = nil
+	}
+	return b.candidate(ctx, prev, cap, history)
+}
+
+func (b *Builder) candidate(ctx context.Context, prev *Snapshot, cap *device.Capture, history []*Snapshot) (*Snapshot, func(), error) {
+	snapshot, nextRef, stats, err := b.buildAgainst(ctx, prev, cap, b.nextRef, history)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,7 +129,7 @@ func (b *Builder) CandidateAgainst(prev *Snapshot, cap *device.Capture) (*Snapsh
 // high-water mark and its match statistics without mutating the builder. Only
 // Build and the commit returned by Candidate/CandidateAgainst may keep that
 // state.
-func (b *Builder) buildAgainst(prev *Snapshot, cap *device.Capture, nextRef int) (*Snapshot, int, matchStats, error) {
+func (b *Builder) buildAgainst(ctx context.Context, prev *Snapshot, cap *device.Capture, nextRef int, history []*Snapshot) (*Snapshot, int, matchStats, error) {
 	if cap == nil {
 		return nil, 0, matchStats{}, invalidTree("capture is missing")
 	}
@@ -140,7 +152,10 @@ func (b *Builder) buildAgainst(prev *Snapshot, cap *device.Capture, nextRef int)
 	// Refs are computed against the previous snapshot, per raw node, so newly
 	// published units get monotonic numbers in preorder.
 	refs := make([]string, len(cap.Nodes))
-	nextRef, stats := b.matchRefs(prev, cap, units, refs, nextRef)
+	nextRef, stats := b.matchRefs(ctx, prev, cap, units, refs, nextRef, history)
+	if err := ctx.Err(); err != nil {
+		return nil, nextRef, stats, err
+	}
 
 	// Build in source preorder and attach every published unit to its nearest
 	// published ancestor so descendants across unpublished wrappers remain

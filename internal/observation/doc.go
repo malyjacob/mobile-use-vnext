@@ -85,10 +85,9 @@
 // matched parent. Global uniqueness uses complete trees, including matched
 // nodes. Ambiguity or budget exhaustion allocates new refs; incomplete batches
 // are discarded. Candidate/Preview leave continuity and its high-water mark
-// unchanged until an accepted candidate commits. CandidateAgainst projects
-// against an explicit earlier snapshot without touching continuity at all, so a
-// multi-baseline probe can try a historical page-return baseline and discard it
-// without polluting ref numbering. Old snapshots stay immutable.
+// unchanged until an accepted candidate commits. CandidateWithHistory fills unmatched
+// leaves from bounded history before fresh allocation. All delta bases use
+// the same projection. Old snapshots stay immutable.
 //
 // # Delta
 //

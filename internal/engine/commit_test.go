@@ -28,12 +28,12 @@ func (p *hookedProjector) Build(c *device.Capture) (*Projection, error) {
 
 // Candidate applies the same hook so a test that blocks inside projection also
 // observes the ordinary acquisition path, which now builds a candidate.
-func (p *hookedProjector) Candidate(c *device.Capture) (*Projection, func(), error) {
+func (p *hookedProjector) Candidate(ctx context.Context, c *device.Capture, history []*Projection) (*Projection, func(), error) {
 	if p.build != nil {
 		projection, err := p.build(c)
 		return projection, func() {}, err
 	}
-	return p.Projector.Candidate(c)
+	return p.Projector.Candidate(ctx, c, history)
 }
 func (p *hookedProjector) Reset() {
 	if p.reset != nil {

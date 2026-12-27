@@ -333,20 +333,12 @@ func (p *observationProjector) Build(capture *device.Capture) (*engine.Projectio
 
 // Candidate projects one capture without publishing its ref continuity. The
 // engine commits the returned candidate at its single commit point.
-func (p *observationProjector) Candidate(capture *device.Capture) (*engine.Projection, func(), error) {
-	snapshot, commit, err := p.builder.Candidate(capture)
-	if err != nil {
-		return nil, nil, err
+func (p *observationProjector) Candidate(ctx context.Context, capture *device.Capture, history []*engine.Projection) (*engine.Projection, func(), error) {
+	var snapshots []*observation.Snapshot
+	for _, prev := range history {
+		snapshots = append(snapshots, observationSnapshot(prev))
 	}
-	return engineProjection(snapshot), commit, nil
-}
-
-// CandidateAgainst projects one capture against an explicit historical baseline
-// projection. It is the read-only probe of the engine's bounded multi-baseline
-// pool: nothing is published until the engine calls the returned commit.
-func (p *observationProjector) CandidateAgainst(prev *engine.Projection,
-	capture *device.Capture) (*engine.Projection, func(), error) {
-	snapshot, commit, err := p.builder.CandidateAgainst(observationSnapshot(prev), capture)
+	snapshot, commit, err := p.builder.CandidateWithHistory(ctx, capture, snapshots)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -370,7 +362,7 @@ func engineProjection(snapshot *observation.Snapshot) *engine.Projection {
 }
 
 // observationSnapshot wraps one engine projection back into the pure
-// observation snapshot shape a historical-baseline probe consumes. Refs are not
+// observation snapshot shape used for leaf recovery. Refs are not
 // part of the continuity probe, so the snapshot ref list is omitted.
 func observationSnapshot(projection *engine.Projection) *observation.Snapshot {
 	if projection == nil {

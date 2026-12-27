@@ -62,15 +62,19 @@ type snapHTTPProjector struct {
 }
 
 func (p snapHTTPProjector) Reset() { p.b.Reset() }
-func (p snapHTTPProjector) Candidate(c *device.Capture) (*engine.Projection, func(), error) {
-	s, commit, err := p.b.Candidate(c)
+func (p snapHTTPProjector) Candidate(ctx context.Context, c *device.Capture, history []*engine.Projection) (*engine.Projection, func(), error) {
+	var snapshots []*observation.Snapshot
+	for _, prev := range history {
+		snapshots = append(snapshots, &observation.Snapshot{Tree: prev.Tree, Capture: prev.Capture, Source: prev.Source, ContextSource: prev.ContextSource})
+	}
+	s, commit, err := p.b.CandidateWithHistory(ctx, c, snapshots)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &engine.Projection{Tree: s.Tree, Capture: s.Capture, Source: s.Source}, commit, nil
+	return &engine.Projection{Tree: s.Tree, Capture: s.Capture, Source: s.Source, ContextSource: s.ContextSource}, commit, nil
 }
 func (p snapHTTPProjector) Preview(c *device.Capture) (*engine.Projection, error) {
-	s, _, err := p.Candidate(c)
+	s, _, err := p.Candidate(context.Background(), c, nil)
 	return s, err
 }
 

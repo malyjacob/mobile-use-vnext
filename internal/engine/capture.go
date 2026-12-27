@@ -178,15 +178,9 @@ type treeSelection struct {
 	allowedBaseID string
 }
 
-// baselineDeltaCandidate is one pure read-only projection of the same capture
-// against one confirmed full. Nothing in this value is published until the
-// commit gate chooses it.
+// Each baseline describes the same numbered compact tree.
 type baselineDeltaCandidate struct {
 	baseline   *baselineState
-	projection *Projection
-	compact    *protocol.ReadTree
-	cost       int
-	commit     func()
 	delta      *protocol.ReadDelta
 	deltaBytes int
 	current    bool
@@ -454,8 +448,7 @@ const (
 // fixed quality fact of the attempt; the object is immutable per call and
 // shared with the public projection.
 //
-// Delta selection projects the same capture against every eligible confirmed
-// full, without publishing continuity state. Each matching full/delta pair is
+// All eligible full baselines share the same current projection,
 // encoded as tree v8 text and a delta is eligible only when it is strictly below
 // 80% of the matching full block. The smallest eligible delta wins, with the
 // current baseline and then the newer full breaking ties. If no candidate
@@ -512,6 +505,10 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	var candidates []baselineDeltaCandidate
 	if len(pool) > 0 {
 		e.setWorkPhase(work, phase+".baseline")
+		fullText, ok := treetext.EncodeFull(previewObservationID, tree.compact)
+		if !ok {
+			pool = nil
+		}
 		for _, baseline := range pool {
 			if selection.actWait.expired(time.Now()) {
 				return nil, nil, waitCaptureExpired()
@@ -526,25 +523,13 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 			if !sameScreenGeometry(baseline.Screen, tree.capture.Display) {
 				continue
 			}
-			projection, commit, err := work.Projector.CandidateAgainst(
-				baseline.Projection, &tree.capture)
-			if err != nil || projection == nil || projection.Tree == nil ||
-				projection.Capture == nil {
-				continue
-			}
-			compact, _, cost, apiErr := e.publicCandidate(*projection.Capture, projection)
-			if apiErr != nil {
-				continue
-			}
-			delta, deltaBytes, ok := e.treeTextBaselineDelta(previewObservationID,
-				baseline, compact)
+			delta, deltaBytes, ok := e.deltaForFullSize(previewObservationID, baseline, tree.compact, len(fullText))
 			if !ok {
 				continue
 			}
 			candidates = append(candidates, baselineDeltaCandidate{
-				baseline: baseline, projection: projection, compact: compact,
-				cost: cost, commit: commit,
-				delta: delta, deltaBytes: deltaBytes,
+				baseline: baseline,
+				delta:    delta, deltaBytes: deltaBytes,
 				current: baseline.ObservationID == activeBaselineID,
 			})
 		}
@@ -552,7 +537,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 
 	sortBaselineDeltaCandidates(candidates)
 	if selection.actWait != nil {
-		if err := selection.actWait.prepare(tree.compact, candidates); err != nil {
+		if err := selection.actWait.prepare(tree.compact); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -594,15 +579,11 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	allocationPreviewValid := e.previewObservationIDLocked() == previewObservationID
 
 	var (
-		chosenCompact    = tree.compact
-		chosenProjection = tree.projection
-		chosenCost       = tree.cost
-		chosenCommit     = tree.commit
-		delta            *protocol.ReadDelta
-		poolSource       = "full"
-		victims          []*observationState
-		finalPool        []*baselineState
-		fits             bool
+		delta      *protocol.ReadDelta
+		poolSource = "full"
+		victims    []*observationState
+		finalPool  []*baselineState
+		fits       bool
 	)
 	if allocationPreviewValid {
 		for _, candidate := range candidates {
@@ -616,7 +597,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 			postPool := e.baselinePoolForActiveLocked(nextRevision,
 				candidate.baseline.ObservationID, now)
 			candidateVictims, candidatePool, candidateFits :=
-				planPublicationRetention(e, candidate.cost, postPool,
+				planPublicationRetention(e, tree.cost, postPool,
 					candidate.baseline.ObservationID)
 			postPlanNow := time.Now()
 			if e.treeSelectionTerminatedLocked(work, postPlanNow) {
@@ -637,10 +618,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 			if !candidateFits {
 				continue
 			}
-			chosenCompact = candidate.compact
-			chosenProjection = candidate.projection
-			chosenCost = candidate.cost
-			chosenCommit = candidate.commit
+
 			delta = candidate.delta
 			if candidate.current {
 				poolSource = "primary"
@@ -741,7 +719,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	if op := e.operations[work.OperationID]; op != nil {
 		op.ObservationID = observationID
 		if a := selection.actWait; a != nil {
-			a.bindLocked(op, chosenCompact, observationID, commitAt)
+			a.bindLocked(op, observationID, commitAt)
 		}
 	}
 	obs := &observationState{
@@ -751,7 +729,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		CapturedAt: tree.capture.CapturedAt, ActionableUntil: actionableUntil,
 		Quality: quality,
 		Screen:  tree.capture.Display, Foreground: tree.capture.Foreground,
-		Projection: chosenProjection, Compact: chosenCompact, Cost: chosenCost,
+		Projection: tree.projection, Compact: tree.compact, Cost: tree.cost,
 		Status: ObservationReady, Full: delta == nil,
 	}
 	for _, victim := range victims {
@@ -759,8 +737,8 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	}
 	// The candidate's continuity state becomes visible only here: every commit
 	// gate and the retention dry-run already passed.
-	if chosenCommit != nil {
-		chosenCommit()
+	if tree.commit != nil {
+		tree.commit()
 	}
 	// Only a delta keeps an active baseline. A published full tree clears it
 	// until the next confirmed full observation; the pool itself stays.
@@ -777,7 +755,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	e.observations[observationID] = obs
 	e.pruneObservationsLocked()
 	prunedObservations := retainedBefore - len(e.observations) + 1
-	public := e.observationPublicLocked(obs, status, chosenCompact, delta, image,
+	public := e.observationPublicLocked(obs, status, tree.compact, delta, image,
 		quality, publishedTreeChange, visualChange)
 	e.mu.Unlock()
 	// The baseline path is a diagnostic fact of a certain commit; it is
@@ -977,12 +955,18 @@ func (e *Engine) treeTextBaselineDelta(previewObservationID string, b *baselineS
 	if b == nil || b.Tree == nil || compact == nil {
 		return nil, 0, false
 	}
-	diff, err := e.differ.Diff(b.ObservationID, b.Tree, compact)
-	if err != nil {
+	full, ok := treetext.EncodeFull(previewObservationID, compact)
+	if !ok {
 		return nil, 0, false
 	}
-	fullText, ok := treetext.EncodeFull(previewObservationID, compact)
-	if !ok {
+	return e.deltaForFullSize(previewObservationID, b, compact, len(full))
+}
+func (e *Engine) deltaForFullSize(previewObservationID string, b *baselineState, compact *protocol.ReadTree, fullBytes int) (*protocol.ReadDelta, int, bool) {
+	if b == nil || b.Tree == nil {
+		return nil, 0, false
+	}
+	diff, err := e.differ.Diff(b.ObservationID, b.Tree, compact)
+	if err != nil {
 		return nil, 0, false
 	}
 	deltaText, ok := treetext.EncodeDelta(previewObservationID, diff)
@@ -990,7 +974,7 @@ func (e *Engine) treeTextBaselineDelta(previewObservationID string, b *baselineS
 		return nil, 0, false
 	}
 	deltaBytes := len(deltaText)
-	fullBytes := len(fullText)
+
 	if int64(deltaBytes)*baselineDeltaDenominator >=
 		int64(fullBytes)*baselineDeltaNumerator {
 		return nil, 0, false
@@ -1368,7 +1352,10 @@ func (e *Engine) projectCaptureContext(ctx context.Context, work *workState, pha
 	if apiErr := prepareCaptureTap(ctx, &cap); apiErr != nil {
 		return nil, apiErr
 	}
-	projection, commit, err := work.Projector.Candidate(&cap)
+	projection, commit, err := work.Projector.Candidate(ctx, &cap, e.identityHistory(work, cap.Display))
+	if ctx.Err() != nil {
+		return nil, stoppedActRevalidation()
+	}
 	if err != nil {
 		return nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
 	}
@@ -1385,8 +1372,7 @@ func (e *Engine) projectCaptureContext(ctx context.Context, work *workState, pha
 // publicCandidate validates one projected public tree against the public compact
 // and internal snapshot budgets and returns its compact representation, its
 // canonical bytes and the internal accounting cost. It is the single budget
-// gate for the ordinary candidate and historical-baseline probes. Publication
-// classifies the complete frame separately from these ref-dependent candidates.
+// gate shared by full and all delta encodings.
 func (e *Engine) publicCandidate(cap device.Capture, projection *Projection) (*protocol.ReadTree, []byte, int, *protocol.APIError) {
 	if projection == nil || projection.Tree == nil {
 		return nil, nil, 0,
@@ -1691,16 +1677,13 @@ func (e *Engine) pruneObservationsLocked() {
 // confirmBaselineLocked promotes one received full candidate into the bounded
 // baseline pool. Only an admitted observe(O), wait_for(O) or a successful act
 // claim may call it. The baseline keeps the compact public read tree the delta
-// is expressed against and the complete internal projection a historical
-// page-return probe diffs from; the complete internal snapshot stays with the
-// retained observation.
+// is expressed against. Historical evidence stays on the retained O.
 //
 // A baseline must stay retained: the pool protects its observation from
 // eviction and inspect(reference=base) has to remain readable, so a candidate
 // that is no longer the retained observation never enters. Only the current
-// observation may claim the active continuity alignment; confirming a retained
-// historical full (for example a replayed acknowledgement) must not point
-// activeBaselineID at a frame the projector's b.prev is not aligned with.
+// observation can promote its full to active. Replayed acknowledgements
+// must not displace the current base.
 func (e *Engine) confirmBaselineLocked(obs *observationState) {
 	if obs == nil || !obs.Full || obs.Compact == nil || obs.Projection == nil {
 		return
@@ -1731,7 +1714,7 @@ func (e *Engine) confirmBaselineLocked(obs *observationState) {
 		CapturedAt: obs.CapturedAt, DisplayID: obs.DisplayID,
 		DisplayGeneration: obs.DisplayGeneration,
 		Screen:            obs.Screen,
-		Tree:              obs.Compact, Projection: obs.Projection,
+		Tree:              obs.Compact,
 	}
 	replaced := false
 	for i, b := range e.baselines {
@@ -1749,4 +1732,40 @@ func (e *Engine) confirmBaselineLocked(obs *observationState) {
 		e.activeBaselineID = obs.ID
 	}
 	e.truncateBaselinesLocked()
+}
+
+// identityHistory borrows immutable snapshots for this projection only.
+// Even a forced full uses the same evidence. No observation gains protection.
+func (e *Engine) identityHistory(work *workState, display device.Display) []*Projection {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.session == nil || e.session.Epoch != work.SessionEpoch || work.Revoked {
+		return nil
+	}
+	return e.identityHistoryLocked(display, time.Now())
+}
+
+func (e *Engine) identityHistoryLocked(display device.Display, now time.Time) []*Projection {
+	s := e.session
+	r := s.Revision
+	var history []*Projection
+	add := func(o *observationState) {
+		if o == nil || o.Revision >= r || o.Projection == nil || o.Origin != s.Origin || o.SessionEpoch != s.Epoch ||
+			o.DisplayID != s.Display.ID || o.DisplayGeneration != s.Display.Generation ||
+			!sameScreenGeometry(o.Screen, display) || now.Sub(o.CapturedAt) >= maxBaselineAge {
+			return
+		}
+		history = append(history, o.Projection)
+	}
+	for _, o := range e.observations {
+		if o.Revision >= r-2 {
+			add(o)
+		}
+	}
+	for _, b := range e.baselinePoolForRevisionLocked(r+1, now) {
+		if b.Revision < r-2 {
+			add(e.observations[b.ObservationID])
+		}
+	}
+	return history
 }

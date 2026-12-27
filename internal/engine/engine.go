@@ -349,17 +349,7 @@ type Projector interface {
 	// continuity state. The returned commit function publishes exactly that
 	// candidate; a discarded candidate leaves ref numbering untouched, so a
 	// rejected acquisition never shifts the refs of a later published tree.
-	Candidate(capture *device.Capture) (*Projection, func(), error)
-	// CandidateAgainst projects one capture against an explicit historical
-	// baseline projection instead of the projector's current continuity state.
-	// It is a read-only probe: the projector's previous snapshot and ref
-	// high-water mark are untouched until the returned commit function runs, so
-	// a multi-baseline delta probe can try a page-return baseline and discard
-	// the candidate without shifting the refs of the observation that is
-	// eventually published. Fresh refs are allocated above the projector's
-	// current high-water mark, so a committed candidate never reuses a number
-	// another observation may already hold.
-	CandidateAgainst(prev *Projection, capture *device.Capture) (*Projection, func(), error)
+	Candidate(ctx context.Context, capture *device.Capture, history []*Projection) (*Projection, func(), error)
 	// Preview projects a candidate frame without advancing ref continuity, so
 	// a settle sample never shifts the refs of already published observations.
 	Preview(capture *device.Capture) (*Projection, error)
@@ -468,8 +458,7 @@ type Engine struct {
 	// published delta base can always be read back with inspect. Entries are
 	// immutable and ordered by Revision descending (newest first).
 	baselines []*baselineState
-	// activeBaselineID is the baseline the projector's current continuity
-	// state is aligned with: set when the current full observation is
+	// activeBaselineID controls span and tie-breaking only. It is set when the current full observation is
 	// confirmed or a delta is published against it, cleared when a full is
 	// published or the session is rebuilt.
 	activeBaselineID string
@@ -624,7 +613,7 @@ type baselineState struct {
 	// DisplayID and DisplayGeneration bind the entry to the target display its
 	// public ref continuity belongs to. A baseline captured for a different
 	// display (for example after a display generation change) must never take
-	// part in re-numbering or delta selection.
+	// part in historical recovery or delta selection.
 	DisplayID         int
 	DisplayGeneration string
 	// Screen is the public geometry of the confirmed full observation. A delta
@@ -634,10 +623,6 @@ type baselineState struct {
 	// baseline is expressed against. The complete internal snapshot stays with
 	// its retained observation.
 	Tree *protocol.ReadTree
-	// Projection is the immutable complete public projection of the confirmed
-	// full observation. A historical page-return probe projects a new capture
-	// against it without publishing continuity state.
-	Projection *Projection
 }
 
 type observationState struct {

@@ -576,12 +576,45 @@ func TestSnapStrictInterruptedStages(t *testing.T) {
 	}
 }
 
+func TestSnapReturningContainerGetsFreshDetail(t *testing.T) {
+	h, _, start, oldRef := snapTestSetup(t)
+	first := start.Observation
+	h.device.scriptCaptures(baselinePageStep(baselineRows("other", 8)))
+	different := baselineObserve(t, h, "Paway", first.ID)
+	requireFullTree(t, different, 2)
+	h.device.scriptCaptures(snapFixture(func(c *device.Capture) {
+		for i := 2; i <= 4; i++ {
+			c.Nodes[i].Bounds.Left = 80
+			c.Nodes[i].RawBounds = c.Nodes[i].Bounds
+		}
+	}))
+	returned := baselineObserve(t, h, "Pback", different.ID)
+	requireFullTree(t, returned, 3)
+	latest := h.engine.observations[returned.ID]
+	newRef := publicNodeByRawIndex(latest.Projection, 1).Ref
+	if newRef == oldRef {
+		t.Fatal("missing non-leaf recovered by history")
+	}
+	for _, tc := range []struct {
+		id, ref string
+		left    int
+	}{{first.ID, oldRef, 90}, {returned.ID, newRef, 80}} {
+		crop := h.engine.observations[tc.id].Projection.Crops[tc.ref]
+		if crop.Left != tc.left {
+			t.Fatal("wrong snapshot geometry")
+		}
+		snapCheckResult(t, h, &protocol.SnapRequest{Reference: tc.id, Node: &tc.ref}, &crop, "")
+	}
+}
+
 func TestSnapHistoricalBaselineUsesNewDetail(t *testing.T) {
 	h, _, start, ref := snapTestSetup(t)
 	e := h.engine
 	first := start.Observation
-	h.device.scriptCaptures(baselinePageStep(baselineRows("other", 8)))
-	different := baselineObserve(t, h, "Pother", first.ID)
+	// Retain the card anchor across the intervening full. Only the
+	// contents change, so the older compact tree can win with an empty delta.
+	h.device.scriptCaptures(snapFixture(func(c *device.Capture) { c.Nodes[2].Text = "different product" }))
+	different := baselineObserveRequest(t, h, "Pother", &protocol.ObserveRequest{Reference: first.ID, Full: true})
 	requireFullTree(t, different, 2)
 	h.device.scriptCaptures(snapFixture(func(c *device.Capture) {
 		for i := 2; i <= 4; i++ {

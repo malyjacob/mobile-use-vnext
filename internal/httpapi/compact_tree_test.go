@@ -13,7 +13,6 @@ import (
 
 	"github.com/malyjacob/mobile-use-vnext/internal/client"
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
-	"github.com/malyjacob/mobile-use-vnext/internal/engine"
 	"github.com/malyjacob/mobile-use-vnext/internal/observation"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
@@ -53,16 +52,6 @@ func TestCompactButtonAndInspectHTTP(t *testing.T) {
 			t.Fatal("detailed view lost the button rectangle")
 		}
 	})
-}
-
-func (p snapHTTPProjector) CandidateAgainst(prev *engine.Projection, c *device.Capture) (*engine.Projection, func(), error) {
-	snap, commit, err := p.b.CandidateAgainst(&observation.Snapshot{
-		Tree: prev.Tree, Capture: prev.Capture, Source: prev.Source, ContextSource: prev.ContextSource,
-	}, c)
-	if err != nil {
-		return nil, nil, err
-	}
-	return &engine.Projection{Tree: snap.Tree, Capture: snap.Capture, Source: snap.Source, ContextSource: snap.ContextSource}, commit, nil
 }
 
 type compactHTTPDiffer struct{}

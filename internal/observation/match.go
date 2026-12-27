@@ -1,6 +1,7 @@
 package observation
 
 import (
+	"context"
 	"sort"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -206,6 +207,7 @@ const (
 )
 
 type matchStats struct {
+	history          historyStats
 	workLimit        uint64
 	workUsed         uint64
 	candidateVisits  uint64
@@ -1085,11 +1087,12 @@ type contentPass struct {
 // own continuity state: the caller keeps the returned high-water mark and match
 // statistics only when the candidate is published.
 func (b *Builder) matchRefs(
+	ctx context.Context,
 	prev *Snapshot,
 	cap *device.Capture,
 	units []unit,
 	refs []string,
-	nextRef int,
+	nextRef int, history []*Snapshot,
 ) (int, matchStats) {
 	idx := buildPublicMatchIndex(prev, cap, units)
 	st := newMatchState(idx, refs)
@@ -1207,6 +1210,9 @@ func (b *Builder) matchRefs(
 		}
 	}
 
+	if len(history) > 0 && !budget.exhausted() && st.matchCount()+1 < idx.curCount {
+		st.stats.history = recoverHistory(ctx, idx, cap, refs, history, 8*(idx.curCount+1)+65536)
+	}
 	// Safe degradation assigns sequential fresh refs in public preorder.
 	for _, cur := range idx.order {
 		if refs[cur] == "" {

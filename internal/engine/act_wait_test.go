@@ -240,7 +240,7 @@ func TestActWaitBaselineGate(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h, _, _, ref := newWatchHarness(t)
 				e := h.engine
-				gate := &blockingCandidateAgainstProjector{Projector: e.projector, entered: make(chan struct{}), release: make(chan struct{})}
+				gate := &blockingPublicationProjector{Projector: e.projector, entered: make(chan struct{}), release: make(chan struct{})}
 				e.projector = gate
 				out := make(chan *protocol.Result, 1)
 				go func() {

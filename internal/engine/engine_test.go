@@ -494,17 +494,12 @@ func (p *testProjector) Build(capture *device.Capture) (*Projection, error) {
 	return projectionOf(snapshot), nil
 }
 
-func (p *testProjector) Candidate(capture *device.Capture) (*Projection, func(), error) {
-	snapshot, commit, err := p.builder.Candidate(capture)
-	if err != nil {
-		return nil, nil, err
+func (p *testProjector) Candidate(ctx context.Context, capture *device.Capture, history []*Projection) (*Projection, func(), error) {
+	var snapshots []*observation.Snapshot
+	for _, prev := range history {
+		snapshots = append(snapshots, projectionSnapshot(prev))
 	}
-	return projectionOf(snapshot), commit, nil
-}
-
-func (p *testProjector) CandidateAgainst(prev *Projection,
-	capture *device.Capture) (*Projection, func(), error) {
-	snapshot, commit, err := p.builder.CandidateAgainst(projectionSnapshot(prev), capture)
+	snapshot, commit, err := p.builder.CandidateWithHistory(ctx, capture, snapshots)
 	if err != nil {
 		return nil, nil, err
 	}

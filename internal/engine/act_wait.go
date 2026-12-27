@@ -91,8 +91,7 @@ func (e *Engine) retireActWaitObservationLocked(op *operationState, work *workSt
 	}
 }
 
-// actWaitCommit belongs to this acquisition alone. Only the bounded result
-// for the winning numbering can be retained in P. No query is retained.
+// actWaitCommit prepares the single numbered result before the commit gate.
 type actWaitCommit struct {
 	ctx               context.Context
 	started, deadline time.Time
@@ -100,7 +99,7 @@ type actWaitCommit struct {
 	previous          *observationState
 	matcher           *observation.Query
 	req               *protocol.WaitForRequest
-	byTree            map[*protocol.ReadTree]*protocol.WaitResult
+	prepared          *protocol.WaitResult
 	result            *protocol.WaitResult
 }
 
@@ -112,38 +111,25 @@ func waitCaptureExpired() *protocol.APIError {
 	return protocol.NewError(503, protocol.CodeHierarchyFailed, "等待后的验证采集已超时")
 }
 
-func (a *actWaitCommit) prepare(full *protocol.ReadTree, candidates []baselineDeltaCandidate) *protocol.APIError {
+func (a *actWaitCommit) prepare(full *protocol.ReadTree) *protocol.APIError {
 	if a.matcher == nil {
 		return nil
 	}
-	a.byTree = make(map[*protocol.ReadTree]*protocol.WaitResult, 1+len(candidates))
-	add := func(tree *protocol.ReadTree) *protocol.APIError {
-		q, err := a.matcher.EvaluateContext(a.ctx, tree)
-		if err != nil {
-			return waitCaptureExpired()
-		}
-		wait := &protocol.WaitResult{}
-		setWaitCondition(wait, a.req, q)
-		a.byTree[tree] = wait
-		return nil
+	q, err := a.matcher.EvaluateContext(a.ctx, full)
+	if err != nil {
+		return waitCaptureExpired()
 	}
-	if err := add(full); err != nil {
-		return err
-	}
-	for _, c := range candidates {
-		if err := add(c.compact); err != nil {
-			return err
-		}
-	}
+	a.prepared = &protocol.WaitResult{}
+	setWaitCondition(a.prepared, a.req, q)
 	return nil
 }
 
 // bindLocked runs only at the existing O commit point. Failed validation
 // instead retains a trigger at normal operation finish, never on revocation.
-func (a *actWaitCommit) bindLocked(op *operationState, compact *protocol.ReadTree, id string, now time.Time) {
+func (a *actWaitCommit) bindLocked(op *operationState, id string, now time.Time) {
 	wait := &protocol.WaitResult{}
 	if a.matcher != nil {
-		wait = a.byTree[compact]
+		wait = a.prepared
 		wait.ObservationID = id
 	}
 	wait.Trigger, wait.ElapsedMS = a.trigger, now.Sub(a.started).Milliseconds()
