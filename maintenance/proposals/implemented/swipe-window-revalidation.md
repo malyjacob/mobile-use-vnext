@@ -1,6 +1,7 @@
 # 提案：裸 swipe 只重验起点窗口，取消节点集合匹配
 
-状态：提案，未实现。
+状态：已实现（实现提交 `ab844add7449c81a303bb0feaa49b1f5bdfae071`，2026-12-27）。
+实现与验证记录：[离线验证](../../verification/swipe-window-revalidation.md)。
 基线提交：`2e6143b20158e7007213e623d8251de0abbccd53`（分支 `master`，`2026-12-27`）。
 适用范围：HTTP 与 MCP 共用的 act 裸 swipe，从静态计划到派发前重验。
 影响范围：internal/engine/{act,point,point_window}.go 及相关测试，docs/{interface,architecture,mcp,integration}.md。
@@ -24,10 +25,10 @@
 
 ### 1.2 证据链
 
-- [现行契约](../../docs/interface.md#L541)明确要求起点集合证明，属于规范取舍。[历史对照](../verification/act-sibling-order-fallback.md#L61)记录过仅背景标识变化就被拒绝的情形，不能代表当前发生率。
-- [静态计划](../../internal/engine/point.go#L146)只为普通坐标保存窗口证据。裸 swipe 在 201 行按命中数和映射构造集合，[重验入口](../../internal/engine/act.go#L1125)可能跳过静态超过 64 项的检查。
-- [重验](../../internal/engine/act.go#L2249)检查前景、数量和来源映射，再按[结构、能力、主动节点文案及几何](../../internal/engine/point.go#L472)建边，[匹配不完整](../../internal/engine/point.go#L622)即拒绝。空白起点新增节点也会失败。
-- [普通坐标](../../internal/engine/point_window.go#L16)已有窗口选择与跨帧检查，可复用。坐标 scroll 另走[容器规划](../../internal/engine/act.go#L744)。
+- [现行契约](../../../docs/interface.md#L541)明确要求起点集合证明，属于规范取舍。[历史对照](../../verification/act-sibling-order-fallback.md#L61)记录过仅背景标识变化就被拒绝的情形，不能代表当前发生率。
+- [静态计划](../../../internal/engine/point.go#L146)只为普通坐标保存窗口证据。裸 swipe 在 201 行按命中数和映射构造集合，[重验入口](../../../internal/engine/act.go#L1125)可能跳过静态超过 64 项的检查。
+- [重验](../../../internal/engine/act.go#L2249)检查前景、数量和来源映射，再按[结构、能力、主动节点文案及几何](../../../internal/engine/point.go#L472)建边，[匹配不完整](../../../internal/engine/point.go#L622)即拒绝。空白起点新增节点也会失败。
+- [普通坐标](../../../internal/engine/point_window.go#L16)已有窗口选择与跨帧检查，可复用。坐标 scroll 另走[容器规划](../../../internal/engine/act.go#L744)。
 
 ### 1.3 为什么直觉会出错
 
@@ -160,7 +161,7 @@ B 直接表达调用方给出的物理起点，且能在清单已知时识别换
 
 只读审阅意见已采纳。settle_gesture.go:107 依赖静态命中分类，提前返回会使合格滑动丢失后观察线索，因此 §6.1 保留分类，§8.1 加入端到端离线对照。
 
-无独立未决项。完整提案经只读审阅后由用户确认，再进入实施。
+无未决项。用户已确认经只读复检的提案。
 
 ## 10. 实施顺序
 
@@ -170,17 +171,26 @@ B 直接表达调用方给出的物理起点，且能在清单已知时识别换
 4. 收敛后主代理集中执行 scripts/test-nonengine.ps1 和 scripts/test-engine.ps1，记录真实结果。
 5. 先提交实现，再补验证记录、实现提交及 §11，归档并重写相对链接。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
+
+实现提交：`ab844add7449c81a303bb0feaa49b1f5bdfae071`。详见[验证记录](../../verification/swipe-window-revalidation.md)。
 
 ### 11.1 已落地
 
-归档时填写。
+| 提案条目 | 落点 |
+| --- | --- |
+| §4 静态窗口与命中分类 | internal/engine/point.go 的 resolveObservedPoint 保存窗口证据，保留判稳分类 |
+| §5 派发前重验 | internal/engine/act.go 的 revalidateActTarget、provePointTarget 统一调用 point_window.go 的 revalidatePointWindow，删除节点集合证明和超限旁路 |
+| §6 日志和文档 | Act 对裸 swipe 不再报告节点证明成功。同步 interface、integration、architecture、mcp 四份文档，独立审计复检 clean |
+| §8 离线验证 | act_swipe_window_test.go 的 TestActSwipeWindow、TestActSwipeWindowInterruptedRetry、TestActSwipeWindowSettle 及原同窗层级、结构、位移回归。两份全量脚本通过 |
 
 ### 11.2 与提案不同或未执行
 
-归档时填写。
-
----
+| 项 | 结论与理由 |
+| --- | --- |
+| 窗口与判稳共享实现 | 判据无偏离。直接复用 point_window.go 和 settle_gesture.go，无需修改。采纳提案审阅意见，保留静态分类，避免合格滑动丢失判稳线索 |
+| 控制摘要 | 采纳文档审计意见，按 control_activity.go 的方向摘要修正说明 |
+| 实机、发布及探针替换 | 未执行。用户明确限定离线范围，未测实机拒绝率 |
 
 ## 附：本提案不改变的事项
 
