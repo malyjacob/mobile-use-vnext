@@ -36,7 +36,7 @@ public final class DecorationActivity extends Activity {
     private void fillMarks(int n) {
         marks.removeAllViews();
         for (int i = 0; i < n; i++) {
-            label(marks, "GJ#MR7FJ", (i < 20 ? i : i + 1) % 6 * 96, (i < 20 ? i : i + 1) / 6 * 40, 88);
+            label(marks, "GJ#MR7FJ", i % 6 * 96, i / 6 * 40, 88);
         }
     }
 
@@ -57,7 +57,9 @@ public final class DecorationActivity extends Activity {
         add(stage, marks, 32, 180, 600, 370);
         marks.setOnClickListener(v -> count("CONTAINER"));
         fillMarks(52);
-        label(marks, "GAP", 196, 120, 70).setOnClickListener(v -> count("GAP"));
+        // Accessibility sorts by position. The last cell is inside the
+        // bounding box but follows all 52 or 53 labels in reading order.
+        label(marks, "GAP", 484, 320, 70).setOnClickListener(v -> count("GAP"));
         digits = new FrameLayout(this);
         add(stage, digits, 32, 560, 600, 210);
         wheel(0, false);
@@ -67,7 +69,7 @@ public final class DecorationActivity extends Activity {
         label(stage, "MORE", 32, 850, 100).setOnClickListener(v -> {
             View gap = marks.getChildAt(marks.getChildCount() - 1);
             fillMarks(53);
-            add(marks, gap, 196, 120, 70, 36);
+            add(marks, gap, 484, 320, 70, 36);
         });
         label(stage, "SHIFT", 145, 850, 100).setOnClickListener(v -> wheel(3, false));
         label(stage, "BREAK", 258, 850, 100).setOnClickListener(v -> wheel(3, true));
