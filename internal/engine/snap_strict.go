@@ -159,7 +159,7 @@ func (e *Engine) verifySnapNode(work *workState, obs *observationState, ref stri
 	if node == nil || node.Context || node.Bounds == nil || node.Role == protocol.RoleRoot {
 		return zero, snapChanged()
 	}
-	compact := observation.ProjectCompactTree(projection.Tree)
+	compact := observation.ProjectCompactTreeWithDecorations(projection.Tree, projection.DecorationSource)
 	if compact == nil || compact.Validate() != nil {
 		return zero, snapHierarchy()
 	}

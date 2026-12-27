@@ -54,7 +54,7 @@ func newScrollOverlayContext(obs *observationState, view *tapPublicView) *scroll
 			entry.winID = parent.winID
 		}
 		if ctx.multiWindow {
-			raw, mapped := view.source[node.Ref]
+			raw, mapped := view.sourceIndex(node)
 			if node.Context {
 				raw, mapped = obs.Projection.ContextSource[node.Ref]
 			}
@@ -62,7 +62,7 @@ func newScrollOverlayContext(obs *observationState, view *tapPublicView) *scroll
 				entry.winID = windows[raw]
 			}
 		}
-		for childIndex, child := range node.Children {
+		for childIndex, child := range ctx.view.children(node) {
 			if childIndex%64 == 0 && view.planningCancelled() {
 				return ctx
 			}
@@ -83,7 +83,7 @@ func newScrollOverlayContext(obs *observationState, view *tapPublicView) *scroll
 		}
 		// Reject content-bearing descendants from their cached subtree facts.
 		// Any remaining scrim searches visit disjoint public subtrees.
-		if !entry.underScroll && !entry.rect.Empty() && !entry.contentBelow && isBackdropScrimNode(node) {
+		if !entry.underScroll && !entry.rect.Empty() && !entry.contentBelow && view.isBackdropScrimNode(node) {
 			ctx.scrims = append(ctx.scrims, info)
 		}
 	}
@@ -149,19 +149,19 @@ func scrollOverlayHasContent(node *protocol.Node) bool {
 	return len(node.Actions) != 0 || len(node.Label) != 0 || (node.Value != nil && *node.Value != "")
 }
 
-func isBackdropScrimNode(node *protocol.Node) bool {
+func (v *tapPublicView) isBackdropScrimNode(node *protocol.Node) bool {
 	if !isTouchInteractive(node) || isScrollContainer(node) || len(node.Label) != 0 || node.Value != nil {
 		return false
 	}
 	if len(node.Children) == 0 {
 		return true
 	}
-	return walkScrollOverlayContent(node, func(child *protocol.Node) (descend, stop bool) {
+	return v.walkScrollOverlayContent(node, func(child *protocol.Node) (descend, stop bool) {
 		return true, scrollOverlayHasContent(child)
 	})
 }
 
-func isSolidOverlayPanel(node *protocol.Node, nodeRect, screen device.Rect) bool {
+func (v *tapPublicView) isSolidOverlayPanel(node *protocol.Node, nodeRect, screen device.Rect) bool {
 	if isTouchInteractive(node) || isScrollContainer(node) {
 		return true
 	}
@@ -170,7 +170,7 @@ func isSolidOverlayPanel(node *protocol.Node, nodeRect, screen device.Rect) bool
 	}
 	clip := nodeRect.Intersect(screen)
 	var rects []device.Rect
-	walkScrollOverlayContent(node, func(child *protocol.Node) (descend, stop bool) {
+	v.walkScrollOverlayContent(node, func(child *protocol.Node) (descend, stop bool) {
 		if isTouchInteractive(child) || isScrollContainer(child) ||
 			(len(child.Children) == 0 && !anonymousPlainNode(child)) {
 			if clipped, ok := publicNodeClippedRect(child, clip); ok {
@@ -185,9 +185,9 @@ func isSolidOverlayPanel(node *protocol.Node, nodeRect, screen device.Rect) bool
 
 // walkScrollOverlayContent visits each descendant at most once and lets the
 // caller prune covered branches or terminate the traversal early.
-func walkScrollOverlayContent(root *protocol.Node, visit func(*protocol.Node) (descend, stop bool)) bool {
+func (v *tapPublicView) walkScrollOverlayContent(root *protocol.Node, visit func(*protocol.Node) (descend, stop bool)) bool {
 	seen := map[*protocol.Node]struct{}{root: {}}
-	stack := append([]*protocol.Node(nil), root.Children...)
+	stack := append([]*protocol.Node(nil), v.children(root)...)
 	for len(stack) > 0 {
 		node := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -200,7 +200,7 @@ func walkScrollOverlayContent(root *protocol.Node, visit func(*protocol.Node) (d
 			return false
 		}
 		if descend {
-			stack = append(stack, node.Children...)
+			stack = append(stack, v.children(node)...)
 		}
 	}
 	return true
@@ -329,7 +329,7 @@ func (ctx *scrollOverlayContext) collectMasks(want, cand *protocol.Node, out *[]
 
 	for branch := candInfo; branch.parent != nil; branch = ctx.view.info[branch.parent] {
 		childIndex := ctx.nodes[branch.order].childIndex
-		for i, sibling := range branch.parent.Children {
+		for i, sibling := range ctx.view.children(branch.parent) {
 			if i%64 == 0 && ctx.view.planningCancelled() {
 				return true
 			}
@@ -389,7 +389,7 @@ func (ctx *scrollOverlayContext) collectScrollOverlay(node *protocol.Node, want,
 	// children independently in case their order cannot be established.
 	behind := ctx.behindCandidate(cand, info)
 	if !behind && !entry.solidKnown {
-		entry.solid = isSolidOverlayPanel(node, entry.rect, ctx.screen)
+		entry.solid = ctx.view.isSolidOverlayPanel(node, entry.rect, ctx.screen)
 		entry.solidKnown = true
 	}
 	if !behind && entry.solid {
@@ -406,7 +406,7 @@ func (ctx *scrollOverlayContext) collectScrollOverlay(node *protocol.Node, want,
 		}
 		return false
 	}
-	for _, child := range node.Children {
+	for _, child := range ctx.view.children(node) {
 		if ctx.collectScrollOverlay(child, want, cand, maskRects, admissionOnly) {
 			return true
 		}

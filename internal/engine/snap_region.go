@@ -51,6 +51,10 @@ func (e *Engine) resolveSnapCrop(work *workState, s *snapSelection) (*protocol.B
 		if root.Bounds != nil {
 			b = snapBounds(snapRect(*root.Bounds).Intersect(d.Bounds()))
 		}
+	} else if projection.DecorationSource[ref] != nil {
+		if n, ok := findPublicNodeBounded(root, ref); ok && n != nil && n.Bounds != nil {
+			b = snapBounds(snapRect(*n.Bounds).Intersect(d.Bounds()))
+		}
 	} else if idx, ok := projection.Source[ref]; ok {
 		if idx < 0 || idx >= len(projection.Capture.Nodes) {
 			return nil, zero, protocol.NewError(409, protocol.CodeContentUnavailable, "原观察节点映射不可用；重新 observe 只能获取当前新屏，无法复原历史页面")
@@ -62,6 +66,12 @@ func (e *Engine) resolveSnapCrop(work *workState, s *snapSelection) (*protocol.B
 	}
 	if !b.InScreen(d.Width, d.Height) {
 		return nil, zero, protocol.NewError(422, protocol.CodeInvalidTarget, "原节点没有有效屏内矩形")
+	}
+	if projection.DecorationSource[ref] != nil {
+		if s.request.Strict != nil && *s.request.Strict {
+			return nil, zero, protocol.NewError(422, protocol.CodeInvalidTarget, "摘要节点没有可严格核对的单一来源")
+		}
+		return &b, zero, nil
 	}
 	if expanded, ok := projection.Crops[ref]; ok {
 		b = expanded

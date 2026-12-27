@@ -52,7 +52,7 @@ flowchart LR
   - `pinch`：有效成员为 `type`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；该分支的 Schema 排除节点引用及其他动作专用字段。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
   - 知道要找的终页时，八种动作都可在 `operation` 同级传 `wait_for`。完整执行确认后按 [动作契约](interface.md#6-post-apiact) 选择后观察。内层只接受 `target/state/until/timeout_s/stable/full`，与独立等待共用三种模式。超时默认 5 秒，范围 1–40，要求稳定时至少 2 秒。空对象表示定时 5 秒。顶层 `image=true` 可附终页图，`watch` 与 `wait_for` 同传会在认领前被拒绝。
   - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；根对象通过 `not` 声明与 `image=true` 互斥，严格解码在认领前拒绝该组合。MCP 返回 `isError=true` 和 `invalid_request`，直接调用 HTTP API 时返回 `422 invalid_request`。`image=false` 可与 `watch` 同传。八种动作均可携带。
-- **`snap`**：必填 `reference`（`O…`/`P…`，≤64 字节，拒绝自引用本次 `P`）。省略选择器读取全屏。`properties.region.anyOf` 依次列出 `top`/`middle`/`bottom` 字符串和四整数数组 `[left,top,right,bottom)`（右下边界不含）。两支类型互斥，故此处与 `oneOf` 接纳集合相同。仅 `O` 可传矩形或改用 `node`。`node` 与 `region` 互斥。显式 `strict` 即使为 `false` 也要求 `node`，默认 `false`，开启时读图前重验一次，仍截原位置。遇 `target_changed`、`stale_screen` 或 `foreground_changed`，先重新观察、核对前台与目标。截图失败不交付替代 `O`。不消费 `O`，取位后按 20min 续租。见[截图规则与坐标回投](interface.md#51-post-apisnap)。
+- **`snap`**：必填 `reference`（`O…`/`P…`，≤64 字节，拒绝自引用本次 `P`）。省略选择器读取全屏。`properties.region.anyOf` 依次列出 `top`/`middle`/`bottom` 字符串和四整数数组 `[left,top,right,bottom)`（右下边界不含）。两支类型互斥，故此处与 `oneOf` 接纳集合相同。仅 `O` 可传矩形或改用 `node`。`node` 与 `region` 互斥。显式 `strict` 即使为 `false` 也要求 `node`，默认 `false`，开启时装饰摘要返回 `422 invalid_target`，其他有效目标读图前重验一次，仍截原位置。遇 `target_changed`、`stale_screen` 或 `foreground_changed`，先重新观察、核对前台与目标。截图失败不交付替代 `O`。不消费 `O`，取位后按 20min 续租。见[截图规则与坐标回投](interface.md#51-post-apisnap)。
 - **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。动作刚发生后的短暂画面优先用 `act(watch=…)`，采样从动作确认开始而不是等下一次工具调用。
 - **`wait_for`** 必填活动会话的 `reference`（O 或 P）和整数 `timeout_s`（1–40 秒）。可选 `target`、`state`、`until`、`stable`、`full`、`image`。后三个布尔默认 `false`。`stable=true` 要求至少 2 秒。只有带 `target` 时才能传 `until`，取 `exists`（默认）、`absent` 或 `unique`。不接受节点编号。终帧验证预留 35 秒，宿主需按 `timeout_s <= host_timeout - 35s` 留出余量。
 - **`keepalive`**：可选整数 `duration_minutes`（5–120，省略按 30 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
@@ -413,6 +413,8 @@ end result
 - 空差分表示当前 compact 与该 full 相同。普通节点只改变已知位置，或仅改变已被省略的资源名时也可能收到空差分。`act` 的 `tree_change` 另行比较动作前后内容与语境，不能从空差分推导 `unchanged`。
 
 #### 核心读树规则
+
+[装饰摘要](interface.md#装饰摘要)沿用 `tree v8` 的两段标签，例如 `n4 "数字 0-9" "×100"`。查询按段匹配，每个摘要只计一个对象，`inspect v5` 不展开成员。摘要无动作，不支持冒泡或严格节点截图。资源占位名 `obfuscated` 在完整公开树和详情中也省略。
 
 - 每个普通节点行依次写 `n<ref> [<role>] [<l,t,r,b>|@|-] "label"… value="…" hint="…" 动作词 等级 标志`。首列若为未加引号的角色词，优先按显式角色解析，包括 `text`。省略角色时，以引号字符串开头推知 `text`，其余情况推知 `view`。引号中的 `"rest"` 或 `"refs"` 都是文字。
 - `button` 默认 `tap`，`input` 默认 `text`，`scroll` 默认 `swipe`。没有该动作时在动作列末尾写 `!tap`、`!text` 或 `!swipe`。省略的默认动作按 `tap → long_press → text → swipe` 的次序插回，已显式给出的动作不重复插入。

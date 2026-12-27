@@ -26,6 +26,7 @@ const (
 	probeUnknownObservation  = "Oprobe-unknown"
 	probeEmptyQuery          = "com.mobileuse.probe.no-such-application"
 
+	suiteDecoration   = "decoration"
 	suiteSnap         = "snap"
 	suiteSmoke        = "smoke"
 	suiteAppLifecycle = "app-lifecycle"
@@ -124,6 +125,14 @@ func (p *probe) runChecks(ctx context.Context) bool {
 			p.cleanupOwnedSession(ctx, start.OperationID)
 		}
 	}()
+	if p.suiteMode() == suiteDecoration {
+		run := &snapRun{probe: p, ctx: ctx, start: start}
+		if failure := run.decoration(); failure != nil {
+			p.reporter.fail("decoration", failure.reason, failure.fields...)
+		}
+		cleanupNeeded = !p.sessionClosed
+		return false
+	}
 	if p.suiteMode() == suiteSnap {
 		run := &snapRun{probe: p, ctx: ctx, start: start}
 		if failure := run.check(); failure != nil {

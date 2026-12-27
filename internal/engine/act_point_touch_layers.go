@@ -16,6 +16,7 @@ type pointForeground struct {
 }
 
 type pointHitFrame struct {
+	view *tapPublicView
 	pointForeground
 	hits    []*protocol.Node
 	blocked bool
@@ -39,7 +40,7 @@ func (f *pointHitFrame) windowBlocked(v *tapPublicView, target, x, y int) bool {
 // establish source correspondence leaves the original set intact.
 func resolvePointFrame(v *tapPublicView, topo *tapRawTopology, x, y int,
 	op *protocol.Operation) (*pointHitFrame, *protocol.APIError) {
-	f := &pointHitFrame{pointForeground: pointForeground{anchor: -1}}
+	f := &pointHitFrame{view: v, pointForeground: pointForeground{anchor: -1}}
 	var covered []*protocol.Node
 	depth := -1
 	add := func(n *protocol.Node) {

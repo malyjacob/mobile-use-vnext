@@ -15,13 +15,14 @@ import (
 // observation. It is copied out under the state lock; the tree it points at is
 // immutable, so traversal and encoding happen without holding e.mu.
 type inspectionSource struct {
-	id         string
-	origin     string
-	revision   int
-	epoch      int64
-	capturedAt time.Time
-	tree       *protocol.Tree
-	compact    *protocol.ReadTree
+	decorations map[string][]int
+	id          string
+	origin      string
+	revision    int
+	epoch       int64
+	capturedAt  time.Time
+	tree        *protocol.Tree
+	compact     *protocol.ReadTree
 }
 
 // Inspect returns historical reading material for one retained observation. It
@@ -85,7 +86,7 @@ func (e *Engine) inspectionSource(agent, observationID string) (*inspectionSourc
 	}
 	return &inspectionSource{
 		id: obs.ID, origin: obs.Origin, revision: obs.Revision, epoch: obs.SessionEpoch,
-		capturedAt: obs.CapturedAt, tree: tree, compact: obs.Compact,
+		capturedAt: obs.CapturedAt, tree: tree, decorations: obs.Projection.DecorationSource, compact: obs.Compact,
 	}, nil
 }
 
@@ -154,7 +155,7 @@ func (e *Engine) inspectObjects(view *protocol.InspectionView, source *inspectio
 		if source.compact == nil {
 			return protocol.Internal()
 		}
-		q, err := matcher.Inspect(source.tree, source.compact)
+		q, err := matcher.InspectWithDecorations(source.tree, source.compact, source.decorations)
 		if err != nil {
 			return protocol.Internal()
 		}

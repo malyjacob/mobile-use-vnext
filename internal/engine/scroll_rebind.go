@@ -66,7 +66,7 @@ func (e *Engine) rebindScrollTarget(work *workState, op *operationState, obs *ob
 	if err != nil || preview == nil || preview.Tree == nil {
 		return decision, protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
 	}
-	freshView, viewErr := buildTapPublicView(preview.Tree, fresh, preview.Source)
+	freshView, viewErr := buildProjectionView(preview, fresh)
 	if viewErr != nil {
 		return decision, viewErr
 	}

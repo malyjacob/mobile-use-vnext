@@ -28,9 +28,10 @@ const waitCaptureReserve = 35 * time.Second
 // complete public tree of that frame without advancing ref continuity, so a
 // discarded sample can never shift the refs of a published observation.
 type waitFrame struct {
-	capture device.Capture
-	tree    *protocol.Tree
-	digest  [32]byte
+	decorations map[string][]int
+	capture     device.Capture
+	tree        *protocol.Tree
+	digest      [32]byte
 }
 
 // waitFrameSource is the closed set of origins of the frame a wait publishes.
@@ -324,7 +325,7 @@ func (e *Engine) pollWaitConditions(work *workState, session *sessionState,
 			if work.Ctx.Err() != nil {
 				return "", nil, stoppedWaitError()
 			}
-			q, err := matcher.EvaluateContext(work.Ctx, observation.ProjectCompactTree(frame.tree))
+			q, err := matcher.EvaluateContext(work.Ctx, observation.ProjectCompactTreeWithDecorations(frame.tree, frame.decorations))
 			if err != nil || work.Ctx.Err() != nil {
 				return "", nil, stoppedWaitError()
 			}
@@ -412,7 +413,7 @@ func (e *Engine) sampleWaitFrame(work *workState, session *sessionState,
 	if frameCtx.Err() != nil || !time.Now().Before(deadline) {
 		return nil, true, true
 	}
-	return &waitFrame{capture: cap, tree: projection.Tree, digest: digest}, false, true
+	return &waitFrame{capture: cap, tree: projection.Tree, decorations: projection.DecorationSource, digest: digest}, false, true
 }
 
 // completeWaitCapture runs the verification acquisition that publishes the one

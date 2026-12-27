@@ -69,7 +69,11 @@ func compactKnownDefaultState(n *protocol.ReadNode) bool {
 // pass omits names using only delivered text. A missing or degenerate root
 // rectangle skips the rules that need a screen rectangle.
 func ProjectCompactTree(t *protocol.Tree) *protocol.ReadTree {
-	return projectCompactTree(t, nil)
+	return ProjectCompactTreeWithDecorations(t, nil)
+}
+
+func ProjectCompactTreeWithDecorations(t *protocol.Tree, d map[string][]int) *protocol.ReadTree {
+	return compactWithOrigins(t, nil, d)
 }
 
 // Only text inspection asks for provenance. A label part belongs to its
@@ -78,13 +82,18 @@ func ProjectCompactTree(t *protocol.Tree) *protocol.ReadTree {
 type labelOrigins map[string][]string
 
 func projectCompactTree(t *protocol.Tree, origins labelOrigins) *protocol.ReadTree {
+	return compactWithOrigins(t, origins, nil)
+}
+
+func compactWithOrigins(t *protocol.Tree, origins labelOrigins, d map[string][]int) *protocol.ReadTree {
 	if t == nil || t.Root == nil {
 		return nil
 	}
 	screen := newCompactProjection(t.Root)
 	screen.origins = origins
+	screen.decorations = d
 	root := projectCompactNodes(t.Root, screen, nil)[0]
-	omitNamedResources(root)
+	omitNamedResources(root, d)
 	return &protocol.ReadTree{
 		Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact,
 		Root: root,
@@ -112,6 +121,7 @@ func ProjectDetailedNode(n *protocol.Node) *protocol.ReadNode {
 // compactProjection carries the fixed screen facts of one compact projection.
 // screenKnown is false for a missing or degenerate synthetic root rectangle.
 type compactProjection struct {
+	decorations map[string][]int
 	screen      protocol.Bounds
 	screenKnown bool
 	origins     labelOrigins
@@ -167,6 +177,10 @@ func projectCompactNodes(n *protocol.Node, screen compactProjection,
 	originalHasChildren := hasNonNilChild(n)
 	out := copyReadFields(n)
 
+	if screen.decorations[n.Ref] != nil {
+		out.Bounds = compactBounds(n)
+		return []*protocol.ReadNode{out}
+	}
 	if !originalHasChildren && compactSliverCanPrune(n, out, screen) {
 		return nil
 	}
@@ -213,7 +227,7 @@ func projectCompactNodes(n *protocol.Node, screen compactProjection,
 	if out.Bounds.Kind == protocol.GeometryHidden && AnonymousPlain(out) && len(out.Children) > 0 {
 		return out.Children
 	}
-	if compactHoistsTextChildren(out) {
+	if compactHoistsTextChildren(out, screen.decorations) {
 		hoisted := make([]string, 0, len(out.Children))
 		for _, child := range out.Children {
 			for _, part := range child.Label {
@@ -317,7 +331,7 @@ func isPlainPassiveTextLeaf(n *protocol.ReadNode) bool {
 // compactHoistsTextChildren reports whether one compact view is an unlabeled
 // tappable shell whose every direct child is a plain passive text leaf. Hoisting
 // folds that two-row shell into one readable button.
-func compactHoistsTextChildren(n *protocol.ReadNode) bool {
+func compactHoistsTextChildren(n *protocol.ReadNode, d map[string][]int) bool {
 	if n == nil || n.Context || n.Role != protocol.RoleView {
 		return false
 	}
@@ -328,7 +342,7 @@ func compactHoistsTextChildren(n *protocol.ReadNode) bool {
 		return false
 	}
 	for _, child := range n.Children {
-		if !isPlainPassiveTextLeaf(child) {
+		if d[child.Ref] != nil || !isPlainPassiveTextLeaf(child) {
 			return false
 		}
 	}
@@ -366,7 +380,10 @@ func compactResourceTail(resource string) string {
 
 // omitNamedResources runs after every structural decision. A target may use
 // passive descendants to describe itself but never names its own parent.
-func omitNamedResources(n *protocol.ReadNode) bool {
+func omitNamedResources(n *protocol.ReadNode, d map[string][]int) bool {
+	if d[n.Ref] != nil {
+		return false
+	}
 	named := n.Hint != nil && resourceNameEvidence(*n.Hint)
 	for _, label := range n.Label {
 		if resourceNameEvidence(label) {
@@ -375,7 +392,7 @@ func omitNamedResources(n *protocol.ReadNode) bool {
 		}
 	}
 	for _, child := range n.Children {
-		if omitNamedResources(child) {
+		if omitNamedResources(child, d) {
 			named = true
 		}
 	}

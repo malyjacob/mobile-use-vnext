@@ -51,6 +51,8 @@ public final class SnapFixtureActivity extends Activity {
                 SnapFixtureActivity scene = (SnapFixtureActivity) owner;
                 if (!scene.apply(mode)) return;
                 setResultData(scene.report());
+            } else if ("decoration".equals(mode)) {
+                owner.startActivity(new Intent(owner, DecorationActivity.class));
             } else if ("open".equals(mode)) {
                 owner.startActivity(new Intent(owner, SnapFixtureActivity.class));
                 setResultData("SNAP_OPEN");

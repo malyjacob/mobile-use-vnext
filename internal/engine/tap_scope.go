@@ -110,6 +110,9 @@ type tapPublicInfo struct {
 }
 
 type tapPublicView struct {
+	decorations     map[string][]int
+	members         map[*protocol.Node]int
+	expanded        map[*protocol.Node][]*protocol.Node
 	stopped         func() bool
 	tree            *protocol.Tree
 	capture         *device.Capture
@@ -149,6 +152,7 @@ type tapCarrier struct {
 }
 
 type tapScope struct {
+	view           *tapPublicView
 	internalBlocks []tapBlockedRect
 	delegateParent *tapScope
 	relaxLevel     int
@@ -310,7 +314,7 @@ func collectTapPublicView(obs *observationState) (*tapPublicView, *protocol.APIE
 		capture.Display.Height != obs.Screen.Height {
 		return nil, tapHierarchyError()
 	}
-	v, err := buildTapPublicView(obs.Projection.Tree, capture, obs.Projection.Source)
+	v, err := buildProjectionView(obs.Projection, capture)
 	if v != nil {
 		v.stopped = obs.planningStopped
 	}
@@ -322,6 +326,14 @@ func collectTapPublicView(obs *observationState) (*tapPublicView, *protocol.APIE
 // duplicate refs, nil children and multiple parents.
 func buildTapPublicView(tree *protocol.Tree, capture *device.Capture,
 	source map[string]int) (*tapPublicView, *protocol.APIError) {
+	return buildDecorationView(tree, capture, source, nil)
+}
+
+func buildProjectionView(p *Projection, c *device.Capture) (*tapPublicView, *protocol.APIError) {
+	return buildDecorationView(p.Tree, c, p.Source, p.DecorationSource)
+}
+
+func buildDecorationView(tree *protocol.Tree, capture *device.Capture, source map[string]int, decorations map[string][]int) (*tapPublicView, *protocol.APIError) {
 	if tree == nil || tree.Root == nil || capture == nil || len(capture.Nodes) == 0 ||
 		capture.Display.Width <= 0 || capture.Display.Height <= 0 {
 		return nil, tapHierarchyError()
@@ -330,10 +342,14 @@ func buildTapPublicView(tree *protocol.Tree, capture *device.Capture,
 		return nil, tapHierarchyError()
 	}
 	view := &tapPublicView{
-		tree: tree, capture: capture, source: source,
+		tree: tree, capture: capture, source: source, decorations: decorations,
 		byRef: map[string]*protocol.Node{},
 		info:  map[*protocol.Node]*tapPublicInfo{},
 		byRaw: map[int]*protocol.Node{},
+	}
+	if len(decorations) > 0 {
+		view.members = make(map[*protocol.Node]int)
+		view.expanded = make(map[*protocol.Node][]*protocol.Node)
 	}
 	limit := len(capture.Nodes) + 1
 	var walk func(node, parent *protocol.Node, depth int) *protocol.APIError
@@ -348,17 +364,49 @@ func buildTapPublicView(tree *protocol.Tree, capture *device.Capture,
 			return tapHierarchyError()
 		}
 		view.byRef[node.Ref] = node
+		if indices, ok := decorations[node.Ref]; ok {
+			if parent == nil || len(indices) == 0 || node.Context || node.Role != protocol.RoleText || len(node.Children) != 0 || len(node.Actions) != 0 || len(indices) > limit-len(view.nodes) {
+				return tapHierarchyError()
+			}
+			if _, mapped := source[node.Ref]; mapped {
+				return tapHierarchyError()
+			}
+			for _, i := range indices {
+				if i < 0 || i >= len(capture.Nodes) || len(capture.Nodes[i].Children) != 0 || capture.Nodes[i].Parent != capture.Nodes[indices[0]].Parent {
+					return tapHierarchyError()
+				}
+				member := *node
+				member.Bounds = nil
+				if r := capture.Nodes[i].Bounds.Intersect(capture.Display.Bounds()); !r.Empty() {
+					b := snapBounds(r)
+					member.Bounds = &b
+				}
+				view.members[&member] = i
+				view.info[&member] = &tapPublicInfo{node: &member, parent: parent, depth: depth, order: len(view.nodes), rawIndex: i}
+				view.nodes = append(view.nodes, &member)
+			}
+			return nil
+		}
 		view.info[node] = &tapPublicInfo{
 			node: node, parent: parent, depth: depth, order: len(view.nodes),
 			rawIndex: -1,
 		}
 		view.nodes = append(view.nodes, node)
-		for _, child := range node.Children {
+		for j, child := range node.Children {
+			first := len(view.nodes)
 			if child == nil {
 				return tapHierarchyError()
 			}
 			if apiErr := walk(child, node, depth+1); apiErr != nil {
 				return apiErr
+			}
+			if decorations[child.Ref] != nil {
+				if view.expanded[node] == nil {
+					view.expanded[node] = append([]*protocol.Node(nil), node.Children[:j]...)
+				}
+				view.expanded[node] = append(view.expanded[node], view.nodes[first:]...)
+			} else if view.expanded[node] != nil {
+				view.expanded[node] = append(view.expanded[node], child)
 			}
 		}
 		return nil
@@ -366,7 +414,29 @@ func buildTapPublicView(tree *protocol.Tree, capture *device.Capture,
 	if apiErr := walk(tree.Root, nil, 0); apiErr != nil {
 		return nil, apiErr
 	}
+	for ref := range decorations {
+		if view.byRef[ref] == nil {
+			return nil, tapHierarchyError()
+		}
+	}
 	return view, nil
+}
+
+// Only geometry walkers see the member leaves. byRef keeps the inert summary,
+// and the projection's Source never acquires synthetic targets.
+func (v *tapPublicView) children(n *protocol.Node) []*protocol.Node {
+	if v != nil && v.expanded[n] != nil {
+		return v.expanded[n]
+	}
+	return n.Children
+}
+
+func (v *tapPublicView) sourceIndex(n *protocol.Node) (int, bool) {
+	if i, ok := v.members[n]; ok {
+		return i, true
+	}
+	i, ok := v.source[n.Ref]
+	return i, ok
 }
 
 // checkTapSourceMapping validates the complete source map and fills the
@@ -403,7 +473,7 @@ func checkTapSourceMapping(view *tapPublicView, topology *tapRawTopology,
 	}
 	for _, info := range view.info {
 		node := info.node
-		index, mapped := view.source[node.Ref]
+		index, mapped := view.sourceIndex(node)
 		if node.Context {
 			if mapped {
 				return tapSourceDamaged
@@ -610,7 +680,7 @@ func collectTapScope(input *tapInput) (*tapScope, *protocol.APIError) {
 		return nil, tapTargetGeometryError()
 	}
 	scope := &tapScope{
-		target: input.target, base: base,
+		target: input.target, base: base, view: input.view,
 		carrierByRef:  map[string]*tapCarrier{},
 		carrierByNode: map[*protocol.Node]*tapCarrier{},
 	}
@@ -655,11 +725,13 @@ func collectTapScope(input *tapInput) (*tapScope, *protocol.APIError) {
 					rawIndex: info.rawIndex, order: order,
 				}
 				scope.carriers = append(scope.carriers, carrier)
-				scope.carrierByRef[node.Ref] = carrier
+				if input.view.decorations[node.Ref] == nil {
+					scope.carrierByRef[node.Ref] = carrier
+				}
 				scope.carrierByNode[node] = carrier
 			}
 		}
-		for _, child := range node.Children {
+		for _, child := range scope.view.children(node) {
 			if apiErr := walk(child, depth+1, blockedHere, owner,
 				ownerDepth, ownerOrder); apiErr != nil {
 				return apiErr
@@ -667,7 +739,7 @@ func collectTapScope(input *tapInput) (*tapScope, *protocol.APIError) {
 		}
 		return nil
 	}
-	for _, child := range input.target.Children {
+	for _, child := range input.view.children(input.target) {
 		if apiErr := walk(child, 1, false, nil, -1, -1); apiErr != nil {
 			return nil, apiErr
 		}
@@ -1449,7 +1521,7 @@ func colocatedTapRound(scope *tapScope, view *tapPublicView,
 	return 0, 0, "", nil, false, false
 }
 
-func subtreeIntersectsRect(root *protocol.Node, base device.Rect) bool {
+func subtreeIntersectsRect(view *tapPublicView, root *protocol.Node, base device.Rect) bool {
 	if root == nil || base.Empty() {
 		return false
 	}
@@ -1471,7 +1543,7 @@ func subtreeIntersectsRect(root *protocol.Node, base device.Rect) bool {
 				return true
 			}
 		}
-		for _, child := range current.Children {
+		for _, child := range view.children(current) {
 			stack = append(stack, child)
 		}
 	}
@@ -1495,16 +1567,16 @@ func topLevelTapScopeBlockers(scope *tapScope, parent *protocol.Node) []*protoco
 		}
 		visited[node] = struct{}{}
 		if isTouchInteractive(node) || node.Context {
-			if subtreeIntersectsRect(node, scope.base) {
+			if subtreeIntersectsRect(scope.view, node, scope.base) {
 				blockers = append(blockers, node)
 			}
 			return
 		}
-		for _, child := range node.Children {
+		for _, child := range scope.view.children(node) {
 			walk(child)
 		}
 	}
-	for _, child := range parent.Children {
+	for _, child := range scope.view.children(parent) {
 		walk(child)
 	}
 	return blockers
@@ -1617,7 +1689,7 @@ func tapSubtreePointOwners(scope *tapScope, x, y int) (*protocol.Node, []*protoc
 				}
 			}
 		}
-		for _, child := range node.Children {
+		for _, child := range scope.view.children(node) {
 			if !walk(child, depth+1) {
 				return false
 			}
@@ -1690,7 +1762,7 @@ func classifyTapStaticPoint(view *tapPublicView, scope *tapScope,
 		return tapStaticPointFailure{kind: tapStaticReasonAmbiguous}
 	}
 	if hit != object {
-		carrier := scope.carrierByRef[hit.Ref]
+		carrier := scope.carrierByNode[hit]
 		if carrier == nil || carrier.node != hit {
 			return tapStaticPointFailure{
 				kind: tapStaticReasonOwnerMismatch, related: []*protocol.Node{hit},
@@ -2901,6 +2973,9 @@ func staticTapRefCheckWithOptions(obs *observationState, operation *protocol.Ope
 	if operation.Type == "long_press" {
 		action = protocol.ActionLongPress
 	}
+	if view.decorations[target.Ref] != nil {
+		return nil, nil, nil, newTapStaticUnsupportedError(tapStaticReasonTargetMissingAction, action, tapStaticScopeTarget, target.Ref, nil, nil, "")
+	}
 	screen := screenRectFromDisplay(obs.Screen)
 	if target.Role == protocol.RoleRoot {
 		return nil, nil, nil, newTapInvalidTargetError(tapStaticReasonRoot,
@@ -3058,6 +3133,9 @@ func staticTextRefCheck(obs *observationState, operation *protocol.Operation) (
 	target := view.byRef[operation.Target.Ref]
 	if target == nil {
 		return nil, nil, nil, protocol.NewError(409, protocol.CodeNodeNotFound, "目标节点不存在")
+	}
+	if view.decorations[target.Ref] != nil {
+		return nil, nil, nil, staticTextError(textReasonTargetNotEditable)
 	}
 	screen := screenRectFromDisplay(obs.Screen)
 	if target.Role == protocol.RoleRoot {

@@ -1,0 +1,5 @@
+<resources>
+    <item type="id" name="obfuscated" />
+    <item type="id" name="normal_control" />
+    <item type="id" name="fixed_label" />
+</resources>

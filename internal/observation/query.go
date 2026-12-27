@@ -68,9 +68,13 @@ func (q *Query) EvaluateContext(ctx context.Context, compact *protocol.ReadTree)
 // Inspect verifies text sources against the retained snapshot. Never infer
 // ownership from equal text or proximity in a different tree.
 func (q *Query) Inspect(tree *protocol.Tree, compact *protocol.ReadTree) (QueryResult, error) {
+	return q.InspectWithDecorations(tree, compact, nil)
+}
+
+func (q *Query) InspectWithDecorations(tree *protocol.Tree, compact *protocol.ReadTree, d map[string][]int) (QueryResult, error) {
 	origins := make(labelOrigins)
 	if q.target.Text != "" {
-		check := projectCompactTree(tree, origins)
+		check := compactWithOrigins(tree, origins, d)
 		if compact == nil || check == nil || check.View != compact.View ||
 			check.Scope != compact.Scope || check.Format != compact.Format ||
 			!equalReadNode(compact.Root, check.Root) {

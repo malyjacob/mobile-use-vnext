@@ -27,12 +27,15 @@ type Snapshot struct {
 	// actionable, so they stay out of Source; continuity still needs their raw
 	// evidence to keep the reading ancestry stable.
 	ContextSource map[string]int
+	// DecorationSource maps each synthetic summary to its immutable raw sibling range.
+	DecorationSource map[string][]int
 	// Refs lists the public refs in preorder.
 	Refs []string
 }
 
 // unit is the projection decision for one capture node.
 type unit struct {
+	members   []int
 	published bool // has its own public node (never true for the raw root)
 	context   bool // kept only to preserve reading ancestry
 	role      protocol.Role
@@ -143,11 +146,17 @@ func (b *Builder) buildAgainst(ctx context.Context, prev *Snapshot, cap *device.
 		return nil, 0, matchStats{}, invalidTree("capture root has a parent")
 	}
 
-	cap, err := PrepareTap(cap, nil)
+	cap, err := PrepareTap(cap, func() bool { return ctx.Err() != nil })
+	if ctx.Err() != nil {
+		return nil, 0, matchStats{}, ctx.Err()
+	}
 	if err != nil {
 		return nil, 0, matchStats{}, err
 	}
 	units := project(cap)
+	if err := foldDecorations(ctx, cap, units); err != nil {
+		return nil, 0, matchStats{}, err
+	}
 
 	// Refs are computed against the previous snapshot, per raw node, so newly
 	// published units get monotonic numbers in preorder.
@@ -160,6 +169,7 @@ func (b *Builder) buildAgainst(ctx context.Context, prev *Snapshot, cap *device.
 	// Build in source preorder and attach every published unit to its nearest
 	// published ancestor so descendants across unpublished wrappers remain
 	// reachable in source reading order.
+	decorations := make(map[string][]int)
 	public := make([]*protocol.Node, len(cap.Nodes))
 	root := newRootNode(cap.Display, refs[cap.Root])
 	public[cap.Root] = root
@@ -167,6 +177,11 @@ func (b *Builder) buildAgainst(ctx context.Context, prev *Snapshot, cap *device.
 	order := preorder(cap)
 	for _, i := range order {
 		if i == cap.Root || !units[i].published {
+			continue
+		}
+		if members := units[i].members; len(members) > 0 {
+			decorations[refs[i]] = members
+			public[i] = decorationNode(cap, members, refs[i])
 			continue
 		}
 		public[i] = newPublicNode(cap, i, units[i], refs[i])
@@ -185,16 +200,20 @@ func (b *Builder) buildAgainst(ctx context.Context, prev *Snapshot, cap *device.
 	// The parent/child links are complete now, so every scroll container sees
 	// its published children. Axis evidence is projected before the snapshot is
 	// handed out because published nodes are immutable.
-	populateScrollAxes(cap, public, order)
+	populateScrollAxes(cap, public, order, decorations)
 
 	snap := &Snapshot{
-		Capture:       cap,
-		Source:        make(map[string]int),
-		ContextSource: make(map[string]int),
+		Capture:          cap,
+		DecorationSource: decorations,
+		Source:           make(map[string]int),
+		ContextSource:    make(map[string]int),
 	}
 	snap.Source[root.Ref] = cap.Root
 	for _, i := range order {
 		if i == cap.Root || public[i] == nil {
+			continue
+		}
+		if units[i].members != nil {
 			continue
 		}
 		if units[i].context {
@@ -206,6 +225,9 @@ func (b *Builder) buildAgainst(ctx context.Context, prev *Snapshot, cap *device.
 	snap.Tree = &protocol.Tree{Format: "full", Scope: protocol.Scope, Root: root}
 	collectRefs(root, &snap.Refs)
 
+	if err := ctx.Err(); err != nil {
+		return nil, nextRef, stats, err
+	}
 	return snap, nextRef, stats, nil
 }
 
@@ -557,7 +579,7 @@ func newPublicNode(cap *device.Capture, index int, u unit, ref string) *protocol
 // as a source hint (design §4.1: only for unlabelled interactive units or
 // unknown drawn views; never as identity, never as an action selector).
 func needsResourceHint(raw *device.RawNode, noLabel bool) bool {
-	if !noLabel {
+	if !noLabel || placeholderResource(raw.ResourceID) {
 		return false
 	}
 	return raw.EffectiveTap()
@@ -657,7 +679,7 @@ const (
 // yields the same axis and no extra device read is involved. Child layout
 // evidence wins over the class name; when neither proves a single axis the
 // field stays empty (unknown) and the tree omits it.
-func populateScrollAxes(cap *device.Capture, public []*protocol.Node, order []int) {
+func populateScrollAxes(cap *device.Capture, public []*protocol.Node, order []int, decorations map[string][]int) {
 	if cap == nil {
 		return
 	}
@@ -669,7 +691,7 @@ func populateScrollAxes(cap *device.Capture, public []*protocol.Node, order []in
 		if node == nil || node.Context || node.Role != protocol.RoleScroll || node.Bounds == nil {
 			continue
 		}
-		if axis := inferScrollAxisFromChildren(node); axis != "" {
+		if axis := inferScrollAxisFromChildren(node, cap, decorations); axis != "" {
 			node.Axis = axis
 			continue
 		}
@@ -710,13 +732,13 @@ func inferScrollAxisFromClass(class string) protocol.Axis {
 // samples, a layout that is not dominated by one axis (a grid or a
 // two-dimensional canvas) and inconsistent cross-axis overlaps leave the axis
 // unknown.
-func inferScrollAxisFromChildren(node *protocol.Node) protocol.Axis {
+func inferScrollAxisFromChildren(node *protocol.Node, cap *device.Capture, decorations map[string][]int) protocol.Axis {
 	if node == nil {
 		return ""
 	}
-	items := scrollAxisSamples(node.Children)
+	items := scrollAxisSamples(node.Children, cap, decorations)
 	if len(items) == 1 && items[0].Role != protocol.RoleScroll {
-		items = scrollAxisSamples(items[0].Children)
+		items = scrollAxisSamples(items[0].Children, cap, decorations)
 	}
 	if len(items) < scrollAxisMinItems {
 		return ""
@@ -765,10 +787,24 @@ func inferScrollAxisFromChildren(node *protocol.Node) protocol.Axis {
 
 // scrollAxisSamples returns the children that can witness a layout direction:
 // public, non-context and with positive-area geometry.
-func scrollAxisSamples(children []*protocol.Node) []*protocol.Node {
+func scrollAxisSamples(children []*protocol.Node, cap *device.Capture, decorations map[string][]int) []*protocol.Node {
 	items := make([]*protocol.Node, 0, len(children))
 	for _, child := range children {
-		if child == nil || child.Context || child.Bounds == nil {
+		if child == nil || child.Context {
+			continue
+		}
+		if members := decorations[child.Ref]; members != nil {
+			for _, i := range members {
+				if len(items) >= scrollAxisMaxSamples {
+					return items
+				}
+				if b := displayBounds(cap, &cap.Nodes[i]); b != nil {
+					items = append(items, &protocol.Node{Role: protocol.RoleText, Bounds: b})
+				}
+			}
+			continue
+		}
+		if child.Bounds == nil {
 			continue
 		}
 		if child.Bounds.Width() <= 0 || child.Bounds.Height() <= 0 {

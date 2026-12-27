@@ -1424,7 +1424,7 @@ func (e *Engine) revalidateBubbleTapFrame(ctx context.Context,
 		projection.Capture == nil {
 		return nil, tapHierarchyError()
 	}
-	view, apiErr := buildTapPublicView(projection.Tree, fresh, projection.Source)
+	view, apiErr := buildProjectionView(projection, fresh)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1598,7 +1598,7 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 		projection.Capture == nil {
 		return nil, tapHierarchyError()
 	}
-	view, apiErr := buildTapPublicView(projection.Tree, fresh, projection.Source)
+	view, apiErr := buildProjectionView(projection, fresh)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -1772,7 +1772,7 @@ func (e *Engine) revalidateColocatedTapFrame(ctx context.Context,
 		projection.Capture == nil {
 		return nil, tapHierarchyError()
 	}
-	view, apiErr := buildTapPublicView(projection.Tree, fresh, projection.Source)
+	view, apiErr := buildProjectionView(projection, fresh)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -2033,7 +2033,7 @@ func (e *Engine) revalidateTapTargetFrameWith(ctx context.Context,
 		projection.Capture == nil {
 		return nil, tapHierarchyError()
 	}
-	view, apiErr := buildTapPublicView(projection.Tree, fresh, projection.Source)
+	view, apiErr := buildProjectionView(projection, fresh)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -2120,7 +2120,7 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 					!carrierPublic.Context &&
 					carrierPublic.Role != protocol.RoleRoot &&
 					carrierPublic.Bounds != nil {
-					fixedCarrier = strict.carrierByRef[carrierPublic.Ref]
+					fixedCarrier = strict.carrierByNode[carrierPublic]
 				}
 			}
 		case actProbeCancelled:

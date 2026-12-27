@@ -70,7 +70,7 @@ func parseSnapLayout(output string) (snapLayout, bool) {
 
 func (s *snapRun) drive(mode string) *checkError {
 	switch mode {
-	case "open", "report", "base", "move20", "move21", "price", "model", "order", "landscape", "reverse", "portraitLater":
+	case "decoration", "open", "report", "base", "move20", "move21", "price", "model", "order", "landscape", "reverse", "portraitLater":
 	default:
 		return failf("unsupported_scene")
 	}
@@ -133,7 +133,7 @@ func (s *snapRun) observe() *checkError {
 	return nil
 }
 
-func (s *snapRun) open() *checkError {
+func (s *snapRun) launch(scene string) *checkError {
 	if s.start.Mode != "virtual" || s.appTarget != controlledAppPackage {
 		return failf("requires_controlled_virtual_task")
 	}
@@ -146,8 +146,14 @@ func (s *snapRun) open() *checkError {
 		return failf("fixture_open_not_owned", field("code", codeOf(opened.view)))
 	}
 	s.display, s.task = *a.DisplayID, *a.TaskID
-	if failure := s.drive("open"); failure != nil {
+	if failure := s.drive(scene); failure != nil {
 		return failure
+	}
+	return nil
+}
+func (s *snapRun) open() *checkError {
+	if err := s.launch("open"); err != nil {
+		return err
 	}
 	if !snapPause(s.ctx, 1100*time.Millisecond) {
 		return failf("fixture_cancelled")

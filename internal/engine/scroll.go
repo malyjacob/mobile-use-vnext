@@ -469,6 +469,9 @@ func resolveScrollRefPlan(obs *observationState, view *tapPublicView,
 	if target == nil {
 		return nil, protocol.NewError(409, protocol.CodeNodeNotFound, "目标节点不存在")
 	}
+	if projection.DecorationSource[ref] != nil {
+		return nil, newScrollUnsupportedError(staticReasonNotScrollable, tapStaticScopeTarget, ref, "", nil, nil)
+	}
 	if target.Role == protocol.RoleRoot {
 		return nil, newScrollInvalidTargetError(tapStaticReasonRoot,
 			tapStaticScopeTarget, target.Ref, "")
@@ -1151,7 +1154,7 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	if err != nil || projection == nil || projection.Tree == nil {
 		return capture, nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
 	}
-	view, viewErr := buildTapPublicView(projection.Tree, capture, projection.Source)
+	view, viewErr := buildProjectionView(projection, capture)
 	if viewErr != nil {
 		return capture, nil, viewErr
 	}
@@ -1523,7 +1526,7 @@ func scrollContentUnits(projection *Projection, containerIndex int) []scrollCont
 	var units []scrollContentUnit
 	var walk func(node *protocol.Node) bool
 	walk = func(node *protocol.Node) bool {
-		if node == nil {
+		if node == nil || projection.DecorationSource[node.Ref] != nil {
 			return false
 		}
 		childUnit := false

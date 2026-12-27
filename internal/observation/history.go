@@ -97,6 +97,9 @@ func recoverHistory(ctx context.Context, idx *publicMatchIndex, cap *device.Capt
 		return
 	}
 	blocked := make(map[string]bool, len(idx.prevRef))
+	for ref := range idx.prevDecorations {
+		blocked[ref] = true
+	}
 	for i, ref := range idx.prevRef {
 		if i%256 == 0 && ctx.Err() != nil {
 			return
@@ -114,6 +117,9 @@ func recoverHistory(ctx context.Context, idx *publicMatchIndex, cap *device.Capt
 		visit = func(n *protocol.Node, parent string, pk matchKey) bool {
 			if !spend() {
 				return false
+			}
+			if s.DecorationSource[n.Ref] != nil {
+				return true
 			}
 			var k matchKey
 			if n != s.Tree.Root {

@@ -123,7 +123,7 @@ func (e *Engine) rebindActTarget(work *workState, op *operationState, obs *obser
 	var freshView *tapPublicView
 	if work.Projector != nil {
 		if preview, err := work.Projector.Preview(fresh); err == nil && preview != nil {
-			freshView, _ = buildTapPublicView(preview.Tree, fresh, preview.Source)
+			freshView, _ = buildProjectionView(preview, fresh)
 		}
 	}
 	if apiErr := check(); apiErr != nil {

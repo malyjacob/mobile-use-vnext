@@ -1378,7 +1378,7 @@ func (e *Engine) publicCandidate(cap device.Capture, projection *Projection) (*p
 		return nil, nil, 0,
 			protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
 	}
-	compact := observation.ProjectCompactTree(projection.Tree)
+	compact := observation.ProjectCompactTreeWithDecorations(projection.Tree, projection.DecorationSource)
 	if compact == nil || compact.Validate() != nil {
 		return nil, nil, 0,
 			protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")

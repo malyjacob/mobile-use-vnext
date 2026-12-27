@@ -219,7 +219,7 @@ func controlLabelForPoint(obs *observationState, point *pointCheck) (string, str
 	} else if hits := resolvePointSet(obs.Projection.Tree.Root, point.x, point.y); len(hits) == 1 {
 		node = hits[0]
 	}
-	if node == nil || node.Protected != nil && *node.Protected {
+	if node == nil || obs.Projection.DecorationSource[node.Ref] != nil || node.Protected != nil && *node.Protected {
 		return "", ""
 	}
 	return extractSafeNodeLabel(node), string(node.Role)

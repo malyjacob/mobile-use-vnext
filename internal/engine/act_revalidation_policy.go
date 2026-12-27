@@ -1780,7 +1780,7 @@ func resolveTapScopePoint(scope *tapScope, x, y int) (*protocol.Node, bool) {
 				}
 			}
 		}
-		for _, child := range node.Children {
+		for _, child := range scope.view.children(node) {
 			if !walk(child, depth+1) {
 				return false
 			}

@@ -357,7 +357,8 @@ func (p *observationProjector) Preview(capture *device.Capture) (*engine.Project
 func engineProjection(snapshot *observation.Snapshot) *engine.Projection {
 	return &engine.Projection{
 		Tree: snapshot.Tree, Capture: snapshot.Capture, Source: snapshot.Source,
-		ContextSource: snapshot.ContextSource,
+		ContextSource:    snapshot.ContextSource,
+		DecorationSource: snapshot.DecorationSource,
 	}
 }
 
@@ -371,6 +372,7 @@ func observationSnapshot(projection *engine.Projection) *observation.Snapshot {
 	return &observation.Snapshot{
 		Tree: projection.Tree, Capture: projection.Capture,
 		Source: projection.Source, ContextSource: projection.ContextSource,
+		DecorationSource: projection.DecorationSource,
 	}
 }
 

@@ -521,6 +521,7 @@ func projectionOf(snapshot *observation.Snapshot) *Projection {
 	return &Projection{
 		Tree: snapshot.Tree, Capture: snapshot.Capture, Source: snapshot.Source,
 		ContextSource: snapshot.ContextSource,
+ DecorationSource: snapshot.DecorationSource,
 	}
 }
 
@@ -533,6 +534,7 @@ func projectionSnapshot(projection *Projection) *observation.Snapshot {
 	return &observation.Snapshot{
 		Tree: projection.Tree, Capture: projection.Capture,
 		Source: projection.Source, ContextSource: projection.ContextSource,
+ DecorationSource: projection.DecorationSource,
 	}
 }
 

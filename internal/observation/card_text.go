@@ -17,7 +17,7 @@ func compactCardText(source *protocol.Node, out *protocol.ReadNode, screen compa
 		switch {
 		case cardTap(child) && len(child.Children) == 0 && control == nil:
 			control = child
-		case cardTextLeaf(child):
+		case screen.decorations[child.Ref] == nil && cardTextLeaf(child):
 			text = append(text, child)
 		default:
 			return nil, nil

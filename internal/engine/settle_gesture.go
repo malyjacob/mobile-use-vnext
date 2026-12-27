@@ -144,7 +144,7 @@ func (e *Engine) newSwipeGestureSettleClue(work *workState, capture *device.Capt
 	indices := make([]int, 0, len(hits))
 	seen := make(map[int]struct{}, len(hits))
 	for _, node := range hits {
-		index, mapped := projection.Source[node.Ref]
+		index, mapped := origin.view.sourceIndex(node)
 		if !mapped || index < 0 || index >= len(capture.Nodes) {
 			return nil
 		}
@@ -403,7 +403,7 @@ func (e *Engine) gestureSettleProves(clue *gestureSettleClue, window []*sampleFr
 			if stopped() || clue.scroll.capture.WindowListKnown && !p.Capture.WindowListKnown {
 				return false
 			}
-			pub, err := buildTapPublicView(p.Tree, p.Capture, p.Source)
+			pub, err := buildProjectionView(p, p.Capture)
 			if err != nil {
 				return false
 			}
@@ -1109,7 +1109,7 @@ func gestureSwipeHitSet(clue *swipeSettleClue, frame *sampleFrame,
 	used := make([]bool, len(clue.hitIndices))
 	states := make([]uint8, len(frame.capture.Nodes))
 	for _, node := range hits {
-		index, mapped := frame.projection.Source[node.Ref]
+		index, mapped := origin.view.sourceIndex(node)
 		if !mapped || index < 0 || index >= len(frame.capture.Nodes) {
 			return nil, false
 		}
@@ -1158,7 +1158,7 @@ func gestureSwipeHitSet(clue *swipeSettleClue, frame *sampleFrame,
 }
 
 func swipeSettlePoint(c *device.Capture, p *Projection, x, y int, stopped func() bool) *pointHitFrame {
-	view, err := buildTapPublicView(p.Tree, c, p.Source)
+	view, err := buildProjectionView(p, c)
 	if err != nil {
 		return nil
 	}

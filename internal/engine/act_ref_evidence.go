@@ -180,12 +180,12 @@ func (f *refEvidence) panelAbove(list, back int) (int, bool) {
 					continue
 				}
 				o := f.view.byRaw[other]
-				if o != nil && !isScrollContainer(o) && sidePanel(ns[other].Bounds.Intersect(screen), outer) && isSolidOverlayPanel(o, ns[other].Bounds, screen) {
+				if o != nil && !isScrollContainer(o) && sidePanel(ns[other].Bounds.Intersect(screen), outer) && f.view.isSolidOverlayPanel(o, ns[other].Bounds, screen) {
 					return 0, false
 				}
 			}
 		}
-		extra := !walkScrollOverlayContent(panel, func(n *protocol.Node) (bool, bool) {
+		extra := !f.view.walkScrollOverlayContent(panel, func(n *protocol.Node) (bool, bool) {
 			if n == f.view.byRaw[list] {
 				return false, false
 			}
@@ -197,7 +197,7 @@ func (f *refEvidence) panelAbove(list, back int) (int, bool) {
 			}
 			return true, false
 		})
-		if extra && isSolidOverlayPanel(panel, m, screen) {
+		if extra && f.view.isSolidOverlayPanel(panel, m, screen) {
 			return p, true
 		}
 	}

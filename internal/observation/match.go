@@ -322,19 +322,22 @@ func isAnonymousRole(role protocol.Role) bool {
 // publicMatchIndex captures both the previous published snapshot and the current
 // capture's published hierarchy with public-preorder Euler intervals.
 type publicMatchIndex struct {
-	prevRoot     int
-	prevCount    int
-	prevOrder    []int
-	prevRef      []string
-	prevParent   []int
-	prevChildren [][]int
-	prevTin      []int
-	prevTout     []int
-	prevKey      []matchKey
-	prevPub      []publicKey
-	prevContext  []bool
-	prevBounds   []*protocol.Bounds
-	prevFlags    []matchNodeFlags
+	prevDecorations map[string]string // ref -> public parent ref
+	decorations     []int
+	allocationOrder []int
+	prevRoot        int
+	prevCount       int
+	prevOrder       []int
+	prevRef         []string
+	prevParent      []int
+	prevChildren    [][]int
+	prevTin         []int
+	prevTout        []int
+	prevKey         []matchKey
+	prevPub         []publicKey
+	prevContext     []bool
+	prevBounds      []*protocol.Bounds
+	prevFlags       []matchNodeFlags
 
 	root        int
 	curCount    int
@@ -364,6 +367,9 @@ func buildPublicMatchIndex(prevSnap *Snapshot, cap *device.Capture, units []unit
 	if prevSnap != nil && prevSnap.Tree != nil && prevSnap.Tree.Root != nil {
 		var walkCount func(node *protocol.Node) int
 		walkCount = func(node *protocol.Node) int {
+			if prevSnap.DecorationSource[node.Ref] != nil {
+				return 0
+			}
 			count := 1
 			for _, ch := range node.Children {
 				count += walkCount(ch)
@@ -385,9 +391,14 @@ func buildPublicMatchIndex(prevSnap *Snapshot, cap *device.Capture, units []unit
 		idx.prevBounds = make([]*protocol.Bounds, prevCount)
 		idx.prevFlags = make([]matchNodeFlags, prevCount)
 
+		idx.prevDecorations = make(map[string]string, len(prevSnap.DecorationSource))
 		cursor := 0
 		var walkPrev func(node *protocol.Node, parentPos int)
 		walkPrev = func(node *protocol.Node, parentPos int) {
+			if prevSnap.DecorationSource[node.Ref] != nil {
+				idx.prevDecorations[node.Ref] = idx.prevRef[parentPos]
+				return
+			}
 			pos := cursor
 			cursor++
 			idx.prevOrder = append(idx.prevOrder, pos)
@@ -430,6 +441,7 @@ func buildPublicMatchIndex(prevSnap *Snapshot, cap *device.Capture, units []unit
 	}
 
 	rawOrder := preorder(cap)
+	idx.allocationOrder = rawOrder[:0]
 	curPos := make([]int, len(cap.Nodes))
 	for i := range curPos {
 		curPos[i] = -1
@@ -438,6 +450,11 @@ func buildPublicMatchIndex(prevSnap *Snapshot, cap *device.Capture, units []unit
 	curParentByRaw := make(map[int]int)
 	for _, rawIdx := range rawOrder {
 		if rawIdx != cap.Root && !units[rawIdx].published {
+			continue
+		}
+		idx.allocationOrder = append(idx.allocationOrder, rawIdx)
+		if units[rawIdx].members != nil {
+			idx.decorations = append(idx.decorations, rawIdx)
 			continue
 		}
 		if rawIdx == cap.Root {
@@ -1128,7 +1145,7 @@ func (b *Builder) matchRefs(
 		st.assign(idx.root, idx.prevRoot, sourceRoot)
 	} else {
 		refs[idx.root] = allocate()
-		for _, cur := range idx.order {
+		for _, cur := range idx.allocationOrder {
 			if refs[cur] == "" {
 				refs[cur] = allocate()
 			}
@@ -1213,8 +1230,9 @@ func (b *Builder) matchRefs(
 	if len(history) > 0 && !budget.exhausted() && st.matchCount()+1 < idx.curCount {
 		st.stats.history = recoverHistory(ctx, idx, cap, refs, history, 8*(idx.curCount+1)+65536)
 	}
+	matchDecorations(ctx, prev, cap, units, refs, idx, budget)
 	// Safe degradation assigns sequential fresh refs in public preorder.
-	for _, cur := range idx.order {
+	for _, cur := range idx.allocationOrder {
 		if refs[cur] == "" {
 			refs[cur] = allocate()
 		}

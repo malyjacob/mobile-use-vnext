@@ -338,6 +338,8 @@ type Projection struct {
 	// revalidation still need their raw evidence to keep the reading ancestry
 	// stable.
 	ContextSource map[string]int
+	// DecorationSource holds member indices, never a single action target.
+	DecorationSource map[string][]int
 	// Crops contains only expanded compact leaves of this exact candidate.
 	Crops map[string]protocol.Bounds
 }

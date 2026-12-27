@@ -143,7 +143,7 @@ func resolveObservedPoint(obs *observationState, operation *protocol.Operation) 
 		}
 		// Static labels may retain a source hint; revalidation never treats it as authority.
 		if len(hits) == 1 {
-			if index, ok := obs.Projection.Source[hits[0].Ref]; ok {
+			if index, ok := view.sourceIndex(hits[0]); ok {
 				check.state = pointUnique
 				check.index = index
 				check.indices = []int{index}
@@ -162,11 +162,11 @@ func resolveObservedPoint(obs *observationState, operation *protocol.Operation) 
 	// Preserve the static classification for gesture settling. Even an empty
 	// or oversized hit set must pass the same window check before dispatch.
 	if len(hits) == 1 {
-		if index, ok := obs.Projection.Source[hits[0].Ref]; ok && index >= 0 && index < len(obs.Projection.Capture.Nodes) {
+		if index, ok := view.sourceIndex(hits[0]); ok && index >= 0 && index < len(obs.Projection.Capture.Nodes) {
 			check.state, check.index, check.indices = pointUnique, index, []int{index}
 		}
 	} else if len(hits) > 1 && len(hits) <= maxPointHitSet {
-		if indices, ok := collectPointRawIndices(obs, hits); ok {
+		if indices, ok := collectPointRawIndices(obs, view, hits); ok {
 			check.state, check.indices, check.mode = pointSet, indices, pointModeSet
 		}
 	}
@@ -174,7 +174,7 @@ func resolveObservedPoint(obs *observationState, operation *protocol.Operation) 
 	return check, nil
 }
 
-func collectPointRawIndices(obs *observationState, nodes []*protocol.Node) ([]int, bool) {
+func collectPointRawIndices(obs *observationState, view *tapPublicView, nodes []*protocol.Node) ([]int, bool) {
 	if obs == nil || obs.Projection == nil || obs.Projection.Capture == nil || len(nodes) == 0 {
 		return nil, false
 	}
@@ -185,7 +185,7 @@ func collectPointRawIndices(obs *observationState, nodes []*protocol.Node) ([]in
 		if node == nil || node.Ref == "" {
 			return nil, false
 		}
-		index, mapped := obs.Projection.Source[node.Ref]
+		index, mapped := view.sourceIndex(node)
 		if !mapped || index < 0 || index >= rawCount {
 			return nil, false
 		}
@@ -625,7 +625,7 @@ func pointFallbackOwner(view *tapPublicView, hits []*protocol.Node,
 		}
 	}
 	for _, other := range externalInteractiveOwnersAt(view, owner, x, y) {
-		if frame == nil || !frame.behind(view.source[other.Ref]) {
+		if i, ok := view.sourceIndex(other); frame == nil || !ok || !frame.behind(i) {
 			return nil, false
 		}
 	}
@@ -711,8 +711,7 @@ func (proof *pointProof) provePointOwnerFallback(obs *observationState,
 	if viewErr != nil {
 		return pointFallbackViewError(viewErr)
 	}
-	freshView, viewErr := buildTapPublicView(projection.Tree, proof.fresh,
-		projection.Source)
+	freshView, viewErr := buildProjectionView(projection, proof.fresh)
 	if viewErr != nil {
 		return pointFallbackViewError(viewErr)
 	}

@@ -169,7 +169,7 @@ func actRebindValidatedView(view *tapPublicView, capture *device.Capture) (*tapP
 		return nil, nil, false
 	}
 	if !view.sourceValidated || view.topology == nil || view.topology.capture != capture {
-		local, apiErr := buildTapPublicView(view.tree, capture, view.source)
+		local, apiErr := buildDecorationView(view.tree, capture, view.source, view.decorations)
 		if apiErr != nil {
 			return nil, nil, false
 		}
