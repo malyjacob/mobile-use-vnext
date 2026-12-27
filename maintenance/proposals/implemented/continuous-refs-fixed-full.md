@@ -1,6 +1,7 @@
 # 提案：先按相邻观察和有限历史确定节点编号，再相对已确认 full 生成 delta
 
-状态：提案，未实现。
+状态：已实现（实现提交 a620b60dfb32b96496e5a2564f3e728ae5194ae7，2026-12-27）。
+[实现与验证记录](../../verification/continuous-refs-fixed-full.md)。
 基线提交：`7a1706b187a2db2803da3e44f7e6df976ef5faee`（分支 `master`，`2026-12-27`）。
 适用范围：同一会话中发布树的 start、observe、wait_for、act 及 app 后观察，包括强制 full 和自动选择。
 影响范围：internal/observation/{build,match,doc}.go、internal/engine/{engine,capture,act_wait}.go、cmd/device-service/main.go、相关测试、docs/architecture.md、docs/interface.md 中涉及编号的说明。
@@ -227,6 +228,25 @@
 3. 合并生产投影与差分路径，更新等待、留存和取消测试，完成 T7–T8 及主机系统级对照。
 4. 同步正式文档，独立只读审计并处理发现项。主代理在收敛后执行两份全量脚本和主机基准。按 §8.2 不做实机测试和发布交付。
 5. 先提交实现，提案状态保持不变。再写验证记录、补 §11 与实现 hash、移至 implemented/ 并校正链接，独立提交归档。
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 提案条目 | 代码落点 |
+| --- | --- |
+| §4 来源窗口 | internal/engine/capture.go 的 identityHistory、identityHistoryLocked，沿用已发布 O 的 Revision、Projection 及原留存预算 |
+| §4–5 历史补号 | internal/observation/build.go 的 CandidateWithHistory、match.go 的 matchRefs、history.go 的 recoverHistory。主匹配后对上一树全部 ref 否决，历史只补一次，按原高水位分号 |
+| §5–6 统一投影 | cmd/device-service/main.go 的 observationProjector.Candidate、capture.go 的 projectCaptureContext、publishTreeAttempt、deltaForFullSize 及 act_wait.go 的 prepare |
+| §8 主机验收 | TestBaselineContinuousBanner、TestBaselineHistoricalFullAndForcedAgreement、TestHistory 系列、TestSnapReturningContainerGetsFreshDetail、BenchmarkFixedFull，结果见验证记录 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 审阅 | 采纳 §9.3 四项，上一树歧义不外借、使用已有修订、补全证据边界、区分交付范围。独立复检和正式文档审计均通过。 |
+| 夹具与验证 | 原排序与截图夹具依赖逐基线编号或容器恢复，按统一投影拆分验证。首次引擎全量有一项失败，调整测试后完整复测受影响组。删除以功能用例覆盖，未单独计时。 |
+| 实机与发版 | 用户明确排除，未执行。未改动 APK、探针或依赖方。 |
 
 ---
 
