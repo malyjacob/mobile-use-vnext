@@ -1,6 +1,7 @@
 # 提案：虚屏切换时核对观察来源并限制近期关闭任务的复用
 
-状态：提案，未实现。
+状态：已实现（实现提交 `9e89160532c4d55363c839d222a8aa7c29924e3d`，2026-12-28）。
+实现与验证记录：[virtual-task-transition.md](../../verification/virtual-task-transition.md)。
 基线提交：`3711163d4932b694fd985c15621d23d7cdd7a8c3`（分支 `master`，2026-12-28）。
 适用范围：虚屏 app.open、app.close 的后观察与 open 派发前复用选择。
 影响范围：internal/engine/{engine,app,app_close,openapp,settle,capture}.go、对应测试、正式文档及发布版本源和生成文件。
@@ -179,7 +180,7 @@ A2 仅在虚屏 open、close 有后观察时生效。认领前从输入 O 复制
 
 ### 9.2 未决
 
-用户在实施前确认整份提案，特别是持续强冲突失败、空根按有效样本量报告质量、10s 内冲突拒绝及发布范围。
+用户已在实施前确认整份提案，包括持续强冲突失败、空根按有效样本量报告质量、10s 内冲突拒绝及发布范围。
 
 ## 10. 实施顺序
 
@@ -187,6 +188,26 @@ A2 仅在虚屏 open、close 有后观察时生效。认领前从输入 O 复制
 2. 同步正式文档、版本生成，独立只读文档审计并复检，主代理集中执行两份测试，先提交实现。
 3. 同提交构建并核验清单，OnePlus 单 APK 保数据覆盖，主代理最小实机闭环；核验主机清单、替换 Windows 探针、双端口转发独立验证手机 HTTP MCP。依赖方切换由用户处理。
 4. 记录实际验证、审阅取舍及缺口，按流程另提交归档。
+
+## 11. 实现结果
+
+实现提交：`9e89160532c4d55363c839d222a8aa7c29924e3d`。见[实施与验证记录](../../verification/virtual-task-transition.md)。
+
+### 11.1 已落地
+
+| 提案条目 | 落点 |
+| --- | --- |
+| A2 切换判据 | internal/engine/app_transition.go 的 transitionFrom、classify、stablePair，settle.go 的 captureSample、settleUntilStable、acceptSettleFrame 与 settleCaptureWithGuard |
+| B2 短期限制 | app_close.go 的 appClose、revalidateCloseTarget，app_transition.go 的 rememberClosure、closuresFor、restricted、openBaseline，openapp.go 的 appOpen，engine.go 的会话及工作上下文 |
+| 测试与交付 | transition_test.go、settle_sparse_test.go、app_lifecycle_test.go。双清单、手机覆盖安装、实机闭环、Windows 探针替换与独立验证通过 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 文件组织 | 复用 app.go 和 capture.go 的失败出口，新增 app_transition.go 集中判据，避免重复控制流。判据、契约与时序不变 |
+| 评审 | 采纳完整快照和最终对账、单样本 unknown、窗口与 root/user 边界以保留证据层次。文档审计两项范围修正均采纳，复检 clean |
+| 实机覆盖 | 命中关闭残留，未稳定触发连续旧树及连续空根，保留可控回归证据。外部 Agent 配置与重连由用户处理 |
 
 ## 附：本提案不改变的事项
 
