@@ -53,29 +53,10 @@ func (e *Engine) appOpen(ctx context.Context, op *operationState, req *protocol.
 	}
 	defer e.releaseWork(work)
 
-	// The pre-launch baseline is one whole-device task read: reuse is decided
-	// from the target-display subset, while the complete snapshot is what proves
-	// which task ids are new afterwards. A same-package window on the primary
-	// display is therefore never mistaken for this launch. Reuse is still
-	// decided before any launcher resolution: an unrelated broken launcher entry
-	// must not block an existing window.
-	preAllTasks, preErr := e.dev.TaskList(work.Ctx)
-	if preErr != nil {
-		return e.finishAppError(op, "admission",
-			&protocol.AppView{Kind: req.Kind, Package: req.Target.App},
-			protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取目标屏幕任务"))
+	preAllTasks, reuse, baselineErr := e.openBaseline(work, session, req.Target.App)
+	if baselineErr != nil {
+		return e.finishAppError(op, "admission", &protocol.AppView{Kind: req.Kind, Package: req.Target.App}, baselineErr)
 	}
-	e.mu.Lock()
-	reconciled := e.reconcileEscapedTasksLocked(e.session, session.Display, preAllTasks)
-	e.mu.Unlock()
-	if reconciled > 0 {
-		e.logReconciled("app.open", session.Display.ID, reconciled)
-		e.persistAsync()
-	}
-	preDisplayTasks := tasksOnDisplay(preAllTasks, session.Display.ID)
-	foreground, _ := e.dev.Foreground(work.Ctx, session.Display.ID)
-	reuse := selectReusableTask(preDisplayTasks, req.Target.App, session.Display.ID, foreground)
-
 	component := ""
 	if reuse == nil {
 		resolved, found, resolveErr := e.dev.ResolveLauncher(work.Ctx, req.Target.App)
@@ -156,6 +137,7 @@ func (e *Engine) appOpen(ctx context.Context, op *operationState, req *protocol.
 	}
 
 	e.mu.Lock()
+	work.transition = transitionFrom(session, e.observations[req.Reference])
 	claimErr := e.claimObservationLocked(op, op.Agent, work, e.observations[req.Reference],
 		e.session, time.Now())
 	e.mu.Unlock()
@@ -462,10 +444,10 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 // Virtual launch attribution kinds. The live dual-display fact selects exactly
 // one; only a unique landing is ever registered.
 const (
-	launchNewOnTarget       = "new_on_target"
-	launchPulledFromPrimary = "pulled_from_primary"
-	launchMovedElsewhere    = "moved_elsewhere"
-	launchStayedOnPrimary   = "stayed_on_primary"
+	launchNewOnTarget        = "new_on_target"
+	launchPulledFromPrimary  = "pulled_from_primary"
+	launchMovedElsewhere     = "moved_elsewhere"
+	launchStayedOnPrimary    = "stayed_on_primary"
 	launchAttributionUnknown = "unknown"
 )
 

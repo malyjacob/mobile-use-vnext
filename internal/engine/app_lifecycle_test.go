@@ -397,6 +397,12 @@ func TestAppClosePartialReportsPerItemFacts(t *testing.T) {
 	if result.App.Complete == nil || *result.App.Complete {
 		t.Fatalf("partial close must not report complete")
 	}
+	h.engine.mu.Lock()
+	marks := h.engine.session.closuresFor(one.Package, time.Now())
+	h.engine.mu.Unlock()
+	if len(marks) != 1 || marks[one.TaskID].task.TaskID != one.TaskID {
+		t.Fatal("only the confirmed removal should restrict reuse")
+	}
 	requireAppReplayIsolation(t, h, request, result, "dispatch", func(view *protocol.AppView) {
 		*view.Complete = true
 		*view.Tasks[0].RecentsCleaned = false

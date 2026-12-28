@@ -84,7 +84,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | `find` | 无 | `query` | 否 | 字符串或 1–16 个非空且非全空白字符串，名称或包名子串 OR，数组按包去重（32 KiB 前缀 + `total`/`truncated`），detached `P` |
 | `list` | `reference`（ready `O` 或活动原会话 `P`） | `scope`、`app` | 否 | 缺 `reference` 返回 `422 invalid_request`（`details.field="reference"`）；虚拟会话私屏非控制 live 任务除显式 `borrowed` 外均为 `owned`，主屏任务为 `shared` |
-| `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | 仅以 `target.app` 指定打开目标，顶层 `app` 不生效，不能替代 `target.app`。主屏同包前台保护返回 `409 open_refused_primary_foreground` 或 `409 foreground_unknown`，两者都不消费 `O`；复用保留原 `borrowed`，新建 `owned`，被 `singleTask` 吸回 `borrowed`（`reused=true`），留主屏 `application_moved` |
+| `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | 虚屏近期关闭任务复核冲突可返回 `task_lifecycle_busy`，保留 O，按 `status(P)` 核验。仅以 `target.app` 指定打开目标，顶层 `app` 不生效，不能替代 `target.app`。主屏同包前台保护返回 `409 open_refused_primary_foreground` 或 `409 foreground_unknown`，两者都不消费 `O`；复用保留原 `borrowed`，新建 `owned`，被 `singleTask` 吸回 `borrowed`（`reused=true`），留主屏 `application_moved` |
 | `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `target.task_id` 或 `target.app` 二选一；目标须在主屏且 root 仅含单个 leaf；`task_lifecycle_busy` 由在途迁移或活跃 `CleanupPending` 引用触发 |
 | `handoff` | `reference`（ready `O`）、`target` | `restore_foreground` | 是 | `restore_foreground` 省略为 `false`（`true` 时若主屏未被其他无关应用占用则尽力将本次交还任务切到主屏前台）；虚屏 D 上唯一匹配的非控制 live 任务可交还，仍需 root 仅含单个 leaf 且无在途迁移阻挡 |
 | `close` | `reference`（ready `O`）、`target` | `allow_borrowed` | 是 | 虚屏 D 上匹配的非控制 live 任务可关闭（不要求预登记）；控制 App 报 `control_ui_on_virtual_display`；`close_refused_borrowed` 附 `retry_parameter="allow_borrowed"` |

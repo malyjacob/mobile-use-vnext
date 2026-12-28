@@ -108,7 +108,7 @@ func DefaultSettlePolicies() SettlePolicies {
 			Enabled: true, MinSamples: 2, MaxSamples: 5,
 			MinDwell: 400 * time.Millisecond, MaxBudget: 2 * time.Second,
 		},
-		Start:   SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 300 * time.Millisecond, MaxBudget: 1500 * time.Millisecond},
+		Start: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 300 * time.Millisecond, MaxBudget: 1500 * time.Millisecond},
 		// A newly created virtual display has no task window to wait for; the
 		// create confirmation already triggered its first composition.
 		StartVirtual: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 100 * time.Millisecond, MaxBudget: 1500 * time.Millisecond},
@@ -366,9 +366,10 @@ type sampleFrame struct {
 	// clue. The three-frame displacement proof needs the public tree and its
 	// raw mapping; every other settle run releases it after digesting.
 	projection *Projection
+	transition transitionRisk
 	digest     sampleDigest
 	took       time.Duration // wall-clock cost of reading and digesting this frame
-	readTook time.Duration // wall-clock hierarchy read cost, from
+	readTook   time.Duration // wall-clock hierarchy read cost, from
 	// CapturedAt to the end of the read. It is the time uncertainty of the
 	// content this frame proves.
 	sparse            bool
@@ -423,7 +424,7 @@ func (e *Engine) captureSample(ctx context.Context, work *workState, session *se
 		return nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
 	}
 	frame := &sampleFrame{
-		capture: cap, digest: digest,
+		capture: cap, digest: digest, transition: work.transition.classify(&cap, projection),
 		took: time.Since(started), readTook: readTook,
 	}
 	if needSparse {
@@ -506,6 +507,12 @@ func (e *Engine) settleCaptureWithGuard(ctx context.Context, work *workState, se
 	if apiErr := e.settleUntilStable(ctx, work, session, phase, policy, guard, run); apiErr != nil {
 		return nil, apiErr
 	}
+	if run.frame.transition == transitionOld {
+		if e.workRevoked(work) || ctx.Err() != nil {
+			return nil, stopped
+		}
+		return nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "切换后仍为原应用的节点树")
+	}
 	return run, nil
 }
 
@@ -559,7 +566,7 @@ func (e *Engine) settleUntilStable(ctx context.Context, work *workState, session
 			run.samples++
 			run.sparseSamples++
 			run.lastTook = next.took
-			run.lastPairEqual = next.digest == prev.digest
+			run.lastPairEqual = stablePair(prev, next)
 			run.lastPairSpan = next.capture.CapturedAt.Sub(prev.capture.CapturedAt)
 			run.frame = next
 			run.stable = false
@@ -644,7 +651,7 @@ func (e *Engine) acceptSettleFrame(policy SettlePolicy, run *settleRun,
 			run.window = run.window[len(run.window)-3:]
 		}
 	}
-	if next.digest == previous.digest && run.normalSamples >= policy.MinSamples {
+	if stablePair(previous, next) && run.normalSamples >= policy.MinSamples {
 		run.frame = next
 		run.stable = true
 		run.stopReason = protocol.QualityStopStable

@@ -599,6 +599,7 @@ type sessionState struct {
 	// CloseEligibilities grants short-lived package authorization after close.
 	// It is local to this session and never written to the recovery ledger.
 	CloseEligibilities []closeEligibility
+	recentClosures     []recentClosure
 	// LastWork is the most recently finished ordinary operation of this
 	// session. It is in-memory only and cleared together with the session.
 	LastWork *controlLastWork
@@ -768,6 +769,7 @@ type workState struct {
 	// SettleAnchor is the non-persisted dispatch-confirmation time that
 	// settleCapture deducts from InitialDelay.
 	SettleAnchor time.Time
+	transition   appTransition
 	// Only the owning act goroutine switches stages, under mu. The old
 	// dispatch context keeps its own deadline. STOP cancels both children.
 	actRoot      context.Context
@@ -1222,6 +1224,7 @@ func (e *Engine) revokeSessionLocked(reason string, now time.Time) *sessionState
 	session.hudEvents = nil
 	e.cancelReadsLocked(session, nil)
 	session.CloseEligibilities = nil
+	session.recentClosures = nil
 	session.EndedAt = now
 	session.Reason = reason
 	if e.log != nil {

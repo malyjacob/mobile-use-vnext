@@ -62,6 +62,7 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 	}
 
 	e.mu.Lock()
+	work.transition = transitionFrom(session, e.observations[req.Reference])
 	claimErr := e.claimObservationLocked(op, op.Agent, work, e.observations[req.Reference],
 		e.session, time.Now())
 	e.mu.Unlock()
@@ -73,6 +74,7 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 	identities, execution := e.readCloseIdentities(work, targets)
 	items := make([]protocol.AppCloseTask, 0, len(targets))
 	removed := map[int]bool{}
+	marks := map[int]time.Time{}
 	eligible := map[int]bool{}
 	var firstErr *protocol.APIError
 	halted := false
@@ -92,7 +94,7 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 			halted = true
 			continue
 		}
-		userUnchanged, guardErr := e.revalidateCloseTarget(work, session, target)
+		userUnchanged, rootUnchanged, guardErr := e.revalidateCloseTarget(work, session, target)
 		if guardErr != nil {
 			item.Outcome = OutcomeNotExecuted
 			item.Error = guardErr.Public()
@@ -117,6 +119,9 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 			} else {
 				item.Outcome = OutcomeExecuted
 				removed[target.task.TaskID] = true
+				if userUnchanged && rootUnchanged {
+					marks[target.task.TaskID] = time.Now()
+				}
 				eligible[target.task.TaskID] = userUnchanged && target.ownership == TaskOwned
 			}
 		case device.DispatchNotDispatched:
@@ -179,6 +184,9 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 			task := target.task
 			if !removed[task.TaskID] {
 				continue
+			}
+			if at, ok := marks[task.TaskID]; ok && canEstablish && recentsKnown && !recents[task.TaskID] {
+				e.session.rememberClosure(task, at)
 			}
 			identity := identities[closeIdentityKey{task.Package, task.UserID}]
 			entry := e.sessionTaskLocked(e.session, task.TaskID)
@@ -359,13 +367,13 @@ func (e *Engine) readCloseIdentities(work *workState, targets []closeTarget) (ma
 // revalidateCloseTarget verifies the existing removal guards against the live
 // dual-display fact. It separately reports whether the Android user is still
 // known and unchanged for eligibility.
-func (e *Engine) revalidateCloseTarget(work *workState, session *sessionState, target closeTarget) (bool, *protocol.APIError) {
+func (e *Engine) revalidateCloseTarget(work *workState, session *sessionState, target closeTarget) (bool, bool, *protocol.APIError) {
 	if e.workRevoked(work) {
-		return false, protocol.NewError(409, protocol.CodeStopped, "任务关闭已撤销")
+		return false, false, protocol.NewError(409, protocol.CodeStopped, "任务关闭已撤销")
 	}
 	all, err := e.dev.TaskList(work.Ctx)
 	if err != nil {
-		return false, protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取任务清单")
+		return false, false, protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取任务清单")
 	}
 	var found *device.Task
 	for i := range all {
@@ -374,21 +382,21 @@ func (e *Engine) revalidateCloseTarget(work *workState, session *sessionState, t
 		}
 	}
 	if found == nil || found.DisplayID != session.Display.ID || found.Package != target.task.Package {
-		return false, protocol.NewError(409, protocol.CodeTaskNotTracked, "任务已不在本会话显示屏")
+		return false, false, protocol.NewError(409, protocol.CodeTaskNotTracked, "任务已不在本会话显示屏")
 	}
 	if found.Package == e.cfg.ControlPackage {
-		return false, closeControlUIError()
+		return false, false, closeControlUIError()
 	}
 	e.mu.Lock()
 	ownership, _ := e.effectiveVirtualOwnershipLocked(e.session, *found)
 	protected := e.transferProtectsLocked(target.task.TaskID)
 	e.mu.Unlock()
 	if ownership != TaskOwned && ownership != TaskBorrowed {
-		return false, protocol.NewError(409, protocol.CodeTaskNotTracked, "任务已不再受本会话管理")
+		return false, false, protocol.NewError(409, protocol.CodeTaskNotTracked, "任务已不再受本会话管理")
 	}
 	if protected {
-		return false, protocol.NewError(409, protocol.CodeTaskLifecycleBusy,
+		return false, false, protocol.NewError(409, protocol.CodeTaskLifecycleBusy,
 			"任务仍有未确认的迁移责任")
 	}
-	return target.task.HasUserID && found.HasUserID && found.UserID == target.task.UserID, nil
+	return target.task.HasUserID && found.HasUserID && found.UserID == target.task.UserID, target.task.RootID > 0 && found.RootID == target.task.RootID, nil
 }

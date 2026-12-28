@@ -385,7 +385,7 @@ func TestSparseStatsOfCompactTree(t *testing.T) {
 }
 
 func TestSettleOpenAppSparseBreaksOutAndConverges(t *testing.T) {
-	runCase := func(t *testing.T, sparseEnabled bool) *protocol.Result {
+	runCase := func(t *testing.T, sparseEnabled, empty bool) *protocol.Result {
 		t.Helper()
 		h := newHarness(t)
 		first := h.startSession()
@@ -397,10 +397,16 @@ func TestSettleOpenAppSparseBreaksOutAndConverges(t *testing.T) {
 		}
 		h.engine.cfg.Settle.OpenApp = policy
 		h.device.launchTask = &device.Task{TaskID: 77, Package: "com.example.app"}
+		// A non-empty sparse page isolates the sparse policy from the
+		// independent empty-root guard on a virtual foreground switch.
+		early := sparseMinimalCapture("com.example.app", 77, "Loading", false)
+		if empty {
+			early = sparseEmptyCapture("com.example.app", 77)
+		}
 		h.device.scriptCaptures(
-			sparseEmptyCapture("com.example.app", 77),
-			sparseEmptyCapture("com.example.app", 77),
-			sparseEmptyCapture("com.example.app", 77),
+			early,
+			early,
+			early,
 			sparseRichCapture("com.example.app", 77, "READY"),
 			sparseRichCapture("com.example.app", 77, "READY"),
 		)
@@ -413,7 +419,7 @@ func TestSettleOpenAppSparseBreaksOutAndConverges(t *testing.T) {
 	}
 
 	t.Run("enabled_breaks_out_and_converges", func(t *testing.T) {
-		res := runCase(t, true)
+		res := runCase(t, true, false)
 		requireQuality(t, res.Observation.Quality, protocol.QualityStable, 5, protocol.QualityStopStable)
 		if res.Observation.Tree == nil || res.Observation.Tree.Full == nil ||
 			!readTreeHasLabel(res.Observation.Tree.Full.Root, "Welcome home screen loaded content READY") {
@@ -421,8 +427,12 @@ func TestSettleOpenAppSparseBreaksOutAndConverges(t *testing.T) {
 		}
 	})
 
+	t.Run("disabled_empty_root_still_waits_for_switch", func(t *testing.T) {
+		res := runCase(t, false, true)
+		requireQuality(t, res.Observation.Quality, protocol.QualityStable, 5, protocol.QualityStopStable)
+	})
 	t.Run("disabled_stops_prematurely_reverse_control", func(t *testing.T) {
-		res := runCase(t, false)
+		res := runCase(t, false, false)
 		requireQuality(t, res.Observation.Quality, protocol.QualityStable, 2, protocol.QualityStopStable)
 		if res.Observation.Tree != nil && res.Observation.Tree.Full != nil &&
 			readTreeHasLabel(res.Observation.Tree.Full.Root, "Welcome home screen loaded content READY") {
@@ -1059,7 +1069,7 @@ func TestSettleSparseNotAppliedToExcludedPaths(t *testing.T) {
 		t.Fatal("open_app with allowOpenSparse=false must not enable sparse guard")
 	}
 
-	t.Run("app_open_uncertain_does_not_enable_sparse", func(t *testing.T) {
+	runUncertain := func(t *testing.T, early captureStep, want int) {
 		h := newHarness(t)
 		h.engine.cfg.Settle.OpenApp = policy
 		first := h.startSession()
@@ -1067,8 +1077,8 @@ func TestSettleSparseNotAppliedToExcludedPaths(t *testing.T) {
 		h.device.launchState = device.LaunchUnknown
 		h.device.mu.Unlock()
 		h.device.scriptCaptures(
-			sparseEmptyCapture("com.example.app", 77),
-			sparseEmptyCapture("com.example.app", 77),
+			early,
+			early,
 			sparseRichCapture("com.example.app", 77, "LATE"),
 			sparseRichCapture("com.example.app", 77, "LATE"),
 		)
@@ -1080,7 +1090,13 @@ func TestSettleSparseNotAppliedToExcludedPaths(t *testing.T) {
 		if res.Outcome != OutcomeUncertain {
 			t.Fatalf("outcome = %s, want uncertain", res.Outcome)
 		}
-		requireQuality(t, res.Observation.Quality, protocol.QualityStable, 2, protocol.QualityStopStable)
+		requireQuality(t, res.Observation.Quality, protocol.QualityStable, want, protocol.QualityStopStable)
+	}
+	t.Run("app_open_uncertain_does_not_enable_sparse", func(t *testing.T) {
+		runUncertain(t, sparseMinimalCapture("com.example.app", 77, "Loading", false), 2)
+	})
+	t.Run("app_open_uncertain_guards_empty_switch", func(t *testing.T) {
+		runUncertain(t, sparseEmptyCapture("com.example.app", 77), 4)
 	})
 }
 

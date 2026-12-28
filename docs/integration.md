@@ -464,7 +464,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `422 invalid_coordinates` / `invalid_target` / `ambiguous_point` / `no_safe_trajectory` | 坐标手势静态拒绝：屏外坐标、无可证前台应用窗口、最高层跨窗竞争、两轴行程不足或被异窗阻挡 | 原 `O` 保持 ready；换坐标或显式档位后用同一 `O` + 新 `P` 重试。若伴随 `409 stale_screen`/`foreground_unknown` 或 `503 display_unavailable`/`hierarchy_unavailable`，先 `observe` 恢复现场再发起新手势 |
 | `409 kill_refused_playback` | 播放/前台服务运行中或未知 | 仅当 `details.retry_parameter="allow_stop_playback"` 出现时可显式传 `true` 越过；未知状态不可越过 |
 | `409 kill_refused_*` / `root_unavailable` | 虚屏含非软 owned/借入任务、他屏同包任务或缺少 root | 按受控原因处理，不绕过归属门禁（`close` 后 5 分钟内可凭关闭资格按包 `kill`） |
-| `409 task_lifecycle_busy` | 该 task 仍有在途迁移或活跃 `CleanupPending` 引用 | 用 `status` 与 `app.list` 核验；只限该任务，稍后新 `P` 重试。已停止的退休记录不再阻塞 |
+| `409 task_lifecycle_busy` | 该 task 仍有在途迁移、活跃 `CleanupPending` 引用，或虚屏 `open` 复核近期关闭的任务仍有冲突（最多 10 秒） | 用 `status` 与 `app.list` 核验；迁移与清理保护仅限相应任务。虚屏 `open` 复读后，关闭记录对应的任务身份仍不全时暂缓该包的打开请求。稍后用新 `P` 重试。已停止的退休记录不再阻塞 |
 | `503 app_list_unavailable` | 应用清单读取失败 | 条件恢复后用新 `P` 重试 `app.find` |
 | `504 app_launch_unconfirmed` | `app.open` 已派发但归属未确认 | 按 `recovery` 用新 `P` 调 `observe`/`app.list` 核验（传输超时先查 `status(P)`），不重放启动 |
 | `409 inspection_too_large` | 整树超过 128 KiB 或首个完整展开块连同必要字段超过 32 KiB | 按 `details.limit` 核对预算，换用更具体的 `target` 或子节点 `ref` |

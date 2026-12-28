@@ -62,7 +62,7 @@
 ### 编号与自动观察点
 
 - **不透明编号 `O` / `P`**：引用长度 `1–64`，首字符须为 `O` 或 `P`（客户端预分配 `P` 至少 2 个字符，服务按原值登记）。服务端生成形如 `O<4位>_<seq>` / `P<4位>_<seq>`（4 位无前导零实例标签 + 单调序号；`service_instance_id` 始终为完整 36 字符 UUID）。调用方不得解析编号数值，也不得跨服务实例复用。
-- **收敛采样点**：`start` 首观察、未指定 `wait_for` 的 `act` 后观察与 `app` 五个变更 kind 后观察在树收敛（连续两帧内容身份、公开树与前台/显示语境一致）或该阶段预算耗尽时发布 `O` 并记录 `observation.quality`（普通 `act(image=true)` 另加一次刷新读，预算见 [架构 §4](architecture.md)）。`scroll`/`swipe` 另有连续三帧位移证据路径，满足唯一视口、同轴刚性平移、近期减速与连续几何余量时可在第 3 帧判稳；证据不足回退严格比较。
+- **收敛采样点**：`start` 首观察、未指定 `wait_for` 的 `act` 后观察与 `app` 五个变更 kind 后观察在树收敛（连续两帧内容身份、公开树与前台/显示语境一致）或该阶段预算耗尽时（[虚屏任务切换](#虚屏任务切换)的旧包强冲突除外）发布 `O` 并记录 `observation.quality`（普通 `act(image=true)` 另加一次刷新读，预算见 [架构 §4](architecture.md)）。`scroll`/`swipe` 另有连续三帧位移证据路径，满足唯一视口、同轴刚性平移、近期减速与连续几何余量时可在第 3 帧判稳；证据不足回退严格比较。
 - **无收敛采样点**：`observe`（由调用方传 `wait_ms`/`full`）、`snap`（单张只读图，仅严格节点截图额外读取一次树）、`watch`（只读连续采样不取树）、独立 `wait_for` 和 `act.wait_for`（质量来自等待，见 §14）、`shell`（不发布观察）及 `act` 重验失败交付观察点（直接复用最后一次重验读取帧并发布新 `ready O`，质量固定 `unknown`/`0`/`not_sampled`）。
 
 ---
@@ -704,7 +704,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"77","service_instance_id":"…","release_version":"0.106.0"}
+{"status":"ok","contract_version":"77","service_instance_id":"…","release_version":"0.107.0"}
 ```
 
 ---
@@ -1076,9 +1076,14 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 <details>
 <summary>展开查看：app 五分支隔离校验、关闭资格、kill 整包强停与状态重放细节</summary>
 
+#### 虚屏任务切换
+
+- 虚屏 `open` 认领前，若同会话同显示代次有该包 10 秒内的关闭记录（最多 16 项），任务快照读取失败或不完整返回 `503 device_unavailable`。首选项匹配近期关闭的任务、包、root、用户且未经前台包及任务号共同确认，或记录对应 ID 缺少包、root 或用户时，复读一次。末轮该 ID 身份仍不全，或仍受限且无其他合格同包候选，返回 `409 task_lifecycle_busy`、`not_executed`，保留 O，按 `status(P)` 核验。任务消失时仍须经过主屏保护等启动预检。
+- 虚屏 `open`、`close` 后观察同屏同代且已知前台包及任务号均切换时，[旧包强冲突与空根](architecture.md)均不能判稳。预算或帧数耗尽、后续读取失败时，最后有效帧仍有强冲突则后观察失败（`hierarchy_unavailable`），不发布新 O，保留执行事实。空根按末帧返回，单样本为 `unknown`，多样本为 `unstable`。无任务时允许正常空屏。
+
 1. **校验与三态**：主屏仅允许 `find`/`list`/`open`（窗口操作返回 `409 window_action_not_supported_on_primary_display`）；`list` 缺 `reference` 报 `422 invalid_request`（`details.field="reference"`）。`state_preserved` 与 `restarted` 为可空布尔（证据不足保留显式 `null`）；读取失败省略集合不伪造 `[]`。`open`/`claim`/`handoff`/`close`/`kill` 消费 `O` 提交后均附带原会话屏一次 full 无图后观察（后观察失败保留主 outcome）。
 2. **虚拟屏软所有权与逃逸对账**：活动虚拟会话每次读写任务前以全设备实时任务快照对账。私屏 `D` 上非控制 App 的 live 任务除台账中仍匹配显示代次的显式 `borrowed` 外一律按 `owned` 处理；主屏 `0`（或其他屏）上的任务一律 `shared`，并在 `list`/`open`/`close`/`handoff`/`kill`/`claim` 前把已证伪的台账项剪出（撤销对应包关闭资格，不触发设备命令）。已逃逸任务不参与本会话删除，`end` 收尾跳过它并继续清理其余窗口。
-3. **主屏前台保护与三路归类**：虚屏已有同包窗口时优先复用并保留原归属；无复用且主屏同 Android user 0 存在同包任务时，先读主屏前台——命中该包前台返回 `409 open_refused_primary_foreground`（`details.task_ids`，不消费 `O`、`recovery` 省略），前台不可确认返回 `409 foreground_unknown`（不消费 `O`、`recovery(retry, O, effective)`）。主屏仅后台存在时允许尝试：唯一新建落虚屏记 `owned`；唯一原主屏任务被 `singleTask` 吸进虚屏记 `borrowed`（`reused=true`，`state_preserved` 按前后组件比较）；任务留在主屏或落他屏返回 `409 application_moved`（`reused=false`，对应 `task_id` 或 `details.task_ids`）。`open` 结果不携带 `origin_display`；`app.list` 的借入条目会以 `origin_display=0` 交付。
+3. **主屏前台保护与三路归类**：虚屏已有符合复用条件的同包窗口时优先复用并保留原归属；无复用且主屏同 Android user 0 存在同包任务时，先读主屏前台——命中该包前台返回 `409 open_refused_primary_foreground`（`details.task_ids`，不消费 `O`、`recovery` 省略），前台不可确认返回 `409 foreground_unknown`（不消费 `O`、`recovery(retry, O, effective)`）。主屏仅后台存在时允许尝试：唯一新建落虚屏记 `owned`；唯一原主屏任务被 `singleTask` 吸进虚屏记 `borrowed`（`reused=true`，`state_preserved` 按前后组件比较）；任务留在主屏或落他屏返回 `409 application_moved`（`reused=false`，对应 `task_id` 或 `details.task_ids`）。`open` 结果不携带 `origin_display`；`app.list` 的借入条目会以 `origin_display=0` 交付。
 4. **`close` 边界与资格**：`0` live 目标报 `task_not_found`，`>16` 报 `app_capacity_exceeded`；目标或请求包名为控制 App 时明确报 `409 control_ui_on_virtual_display`；含借入窗口且 `allow_borrowed=false` 整体报 `409 close_refused_borrowed`（`retry_parameter="allow_borrowed"`）。确认移除软 `owned` 窗口时（安装身份已知、无在途迁移、未转为 `borrowed`）建立 5 分钟关闭资格（最多 64 条，绑定会话/显示代次、boot、Android 用户、包与安装身份），即使该任务从未写入 `session.Tasks`。
 5. **`kill` 整包强停**：按任务清单解析并核验的 Android 用户执行一次 `am force-stop --user <id> <pkg>`。`task_id` 入口须精确匹配本屏 live 软 `owned`；`app` 入口在无 live 任务时可凭有效关闭资格进入；两种入口均要求虚屏 D 上该包全部 live 任务为软 `owned`（含 `borrowed` 即 `kill_refused_not_owned`），且他屏存在同包任务时优先 `kill_refused_task_elsewhere` 并撤销关闭资格。控制 App、在途迁移责任（`task_lifecycle_busy`）、已知/未知 FGS 或播放（`kill_refused_playback`；仅已知时附 `retry_parameter="allow_stop_playback"`）及缺失 root（`root_unavailable`）均拒绝；派发前重验任务/用户/安装身份变化则 `not_executed` 零派发。
 6. **重放与错误状态**：`status(P)` 与重复 `P` 对 5 种变更回放定格 `AppView`（仅存内存），查询/`work_deadline` 仅回 `app.kind`；`app_launch_unconfirmed` 为 `504`，清单/设备读取失败为 `503`，业务拒绝为 `409`（`kill_refused_foreground`/`kill_refused_process_shared` 保留为封闭码表成员）。
