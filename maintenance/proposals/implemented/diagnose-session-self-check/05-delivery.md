@@ -69,7 +69,7 @@ $env:GOEXPERIMENT = 'jsonv2'
 
 ## 4. 发布和最小实机闭环
 
-按[发布](../../../docs/release.md)和[运行手册](../../../docs/runbook.md)核对当时脚本。以下为顺序示意，均由主代理执行。
+按[发布](../../../../docs/release.md)和[运行手册](../../../../docs/runbook.md)核对当时脚本。以下为顺序示意，均由主代理执行。
 
 ```powershell
 git status --short
