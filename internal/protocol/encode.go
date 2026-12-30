@@ -321,8 +321,8 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		if err := rejectKeyMembers(op); err != nil {
 			return err
 		}
-		if op.HasAutoSubmit || op.HasSubmitRef {
-			return errors.New("auto_submit and submit_ref are only valid for text")
+		if op.hasSubmit() {
+			return errors.New("submit is only valid for text")
 		}
 		if op.HasBubble && (op.Target == nil || !op.Target.UseRef) {
 			return errors.New("bubble is only valid for a ref target")
@@ -368,19 +368,11 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		if err := writeString(enc, op.Text); err != nil {
 			return err
 		}
-		if op.HasAutoSubmit {
-			if err := writeName(enc, "auto_submit"); err != nil {
+		if op.hasSubmit() {
+			if err := writeName(enc, "submit"); err != nil {
 				return err
 			}
-			if err := writeBool(enc, op.AutoSubmit); err != nil {
-				return err
-			}
-		}
-		if op.HasSubmitRef {
-			if err := writeName(enc, "submit_ref"); err != nil {
-				return err
-			}
-			if err := writeString(enc, op.SubmitRef); err != nil {
+			if err := writeString(enc, op.Submit); err != nil {
 				return err
 			}
 		}
@@ -391,7 +383,7 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		if err := rejectKeyMembers(op); err != nil {
 			return err
 		}
-		if op.Text != "" || op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef {
+		if op.Text != "" || op.HasBubble || op.hasSubmit() {
 			return errors.New("swipe accepts only from, to and duration_ms")
 		}
 		if op.From == nil || op.To == nil {
@@ -425,7 +417,7 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		if err := rejectKeyMembers(op); err != nil {
 			return err
 		}
-		if op.HasBubble || op.HasAssumeAction || op.HasAutoSubmit || op.HasSubmitRef {
+		if op.HasBubble || op.HasAssumeAction || op.hasSubmit() {
 			return errors.New("scroll accepts only target, direction and amount")
 		}
 		if err := rejectSwipeDuration(op); err != nil {
@@ -508,7 +500,7 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 			return err
 		}
 		if op.Target != nil || op.From != nil || op.To != nil || op.Text != "" ||
-			op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef {
+			op.HasBubble || op.hasSubmit() {
 			return errors.New("key accepts only key and modifiers")
 		}
 		if !Keys[op.Key] {
@@ -610,7 +602,7 @@ func rejectGestureForeignMembers(op *Operation) error {
 	if err := rejectKeyMembers(op); err != nil {
 		return err
 	}
-	if op.Text != "" || op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef {
+	if op.Text != "" || op.HasBubble || op.hasSubmit() {
 		return errors.New("gesture operations accept only a coordinate target")
 	}
 	return nil

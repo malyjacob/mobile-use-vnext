@@ -303,7 +303,7 @@ func settleActionForOperation(operation *protocol.Operation) string {
 	case "scroll", "swipe":
 		return settleActionGesture
 	case "text":
-		if !operation.EffectiveAutoSubmit() {
+		if !operation.ShouldSubmit() {
 			return settleActionTextWrite
 		}
 		return settleActionAct

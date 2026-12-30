@@ -1359,9 +1359,9 @@ func TestTextFocusBinding(t *testing.T) {
 			Operation: protocol.Operation{
 				Type:          "text",
 				Target:        &protocol.Target{UseRef: true, Ref: inputNode.Ref},
-				Text:          "hello",
-				AutoSubmit:    true,
-				HasAutoSubmit: true,
+				Text:      "hello",
+				Submit:    protocol.SubmitEnterKey,
+				HasSubmit: true,
 			},
 		})
 		if apiErr != nil || res.Outcome != OutcomeExecuted {
@@ -1593,9 +1593,9 @@ func TestTextFocusBinding(t *testing.T) {
 			Operation: protocol.Operation{
 				Type:          "text",
 				Target:        &protocol.Target{UseRef: true, Ref: firstInput.Ref},
-				Text:          "done",
-				AutoSubmit:    true,
-				HasAutoSubmit: true,
+				Text:      "done",
+				Submit:    protocol.SubmitEnterKey,
+				HasSubmit: true,
 			},
 		})
 		if apiErr != nil || res.Outcome != OutcomePartial {
@@ -1685,9 +1685,9 @@ func TestTextFocusBinding(t *testing.T) {
 			Operation: protocol.Operation{
 				Type:          "text",
 				Target:        &protocol.Target{UseRef: true, Ref: inputNode.Ref},
-				Text:          "query",
-				AutoSubmit:    true,
-				HasAutoSubmit: true,
+				Text:      "query",
+				Submit:    protocol.SubmitEnterKey,
+				HasSubmit: true,
 			},
 		})
 		if apiErr != nil || res.Outcome != OutcomeExecuted {

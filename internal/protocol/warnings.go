@@ -8,8 +8,8 @@ import (
 )
 
 // MaxWarnings bounds one result's controlled warnings: at most two planning
-// warnings plus two runtime text warnings.
-const MaxWarnings = 4
+// warnings plus three runtime text warnings.
+const MaxWarnings = 5
 
 // WarningView describes one controlled planning degradation or runtime text
 // verification fact. Refs always belong to the request observation. Stage,
@@ -97,6 +97,11 @@ func ValidWarnings(v []WarningView) bool {
 			switch w.Reason {
 			case "node_stale", "readback_timeout", "readback_failed":
 			default:
+				return false
+			}
+		case "text_enter_newline":
+			if w.Stage != "submit" || w.Reason != "newline_inserted" ||
+				w.ExpectedLen != nil || w.ActualLen != nil || len(w.Refs) > 0 {
 				return false
 			}
 		default:

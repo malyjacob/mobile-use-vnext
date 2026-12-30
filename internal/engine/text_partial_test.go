@@ -481,8 +481,7 @@ func TestActTextPartialObservationFailureKeepsObserveRecovery(t *testing.T) {
 	h.device.scriptCaptures(textFlowBuild(0, bounds, "", false),
 		textFlowBuild(0, bounds, "", true))
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
-	changed := "different"
-	dev.getSteps = []textGetStep{{result: device.TextResult{CandidateCount: 1, Value: &changed}}}
+	dev.getSteps = []textGetStep{{result: device.TextResult{CandidateCount: 2}}}
 	dev.setHook = func() {
 		h.device.mu.Lock()
 		h.device.captureErrs = true
@@ -506,29 +505,28 @@ func TestActTextPartialObservationFailureKeepsObserveRecovery(t *testing.T) {
 	requireObserveRecovery(t, result.Recovery)
 }
 
-// TestActTextRejectsSubmitRefWithoutAutoSubmitTrue proves submit_ref is
-// rejected before claiming O whenever auto_submit is omitted or false, so no
-// write, tap or ENTER is dispatched and O stays ready.
+// TestActTextRejectsSubmitRefWithoutAutoSubmitTrue proves invalid submit values
+// are rejected before claiming O, so no write, tap or ENTER is dispatched and O stays ready.
 func TestActTextRejectsSubmitRefWithoutAutoSubmitTrue(t *testing.T) {
-	falseValue := false
 	for _, tc := range []struct {
-		name       string
-		autoSubmit *bool
+		name   string
+		submit string
 	}{
-		{name: "omitted", autoSubmit: nil},
-		{name: "explicit_false", autoSubmit: &falseValue},
+		{name: "empty", submit: ""},
+		{name: "wrong_case", submit: "Enter_Key"},
+		{name: "leading_zero", submit: "n0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
 			h, dev, obsRef, ref := newTextFlowHarness(t, bounds)
-			request := textFlowRequest(obsRef, ref, "draft", tc.autoSubmit)
-			request.Operation.SubmitRef, request.Operation.HasSubmitRef = "n99", true
+			request := textFlowRequest(obsRef, ref, "draft", nil)
+			request.Operation.Submit, request.Operation.HasSubmit = tc.submit, true
 			result, apiErr := h.engine.Act(context.Background(), "agent", "PtextRejectSubmitRef", request)
 			if apiErr == nil || apiErr.Code != protocol.CodeInvalidRequest || result != nil {
-				t.Fatalf("rejected submit_ref result=%+v err=%+v, want invalid_request", result, apiErr)
+				t.Fatalf("rejected submit result=%+v err=%+v, want invalid_request", result, apiErr)
 			}
 			if dev.keyCalls != 0 || dev.setCalls != 0 || len(dev.recordedTaps()) != 0 {
-				t.Fatalf("rejected submit_ref touched device: keys=%d sets=%d taps=%v",
+				t.Fatalf("rejected submit touched device: keys=%d sets=%d taps=%v",
 					dev.keyCalls, dev.setCalls, dev.recordedTaps())
 			}
 			requireReadyObservation(t, h, obsRef)
@@ -634,8 +632,7 @@ func TestActTextPartialLiveDeadlineReportsSubmitNotExecuted(t *testing.T) {
 	h.device.scriptCaptures(textFlowBuild(0, bounds, "", false),
 		textFlowBuild(0, bounds, "", true))
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
-	changed := "different"
-	dev.getSteps = []textGetStep{{result: device.TextResult{CandidateCount: 1, Value: &changed}}}
+	dev.getSteps = []textGetStep{{result: device.TextResult{CandidateCount: 2}}}
 	dev.setHook = func() {
 		h.engine.mu.Lock()
 		if h.engine.work != nil {

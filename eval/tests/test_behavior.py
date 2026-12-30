@@ -41,9 +41,11 @@ def tap(ref=O1, **options):
     return "act", {"reference": ref, "kind": "tap", "target": {"ref": "n3"}, **options}
 
 
-def write(value, ref=O1, node="n4", submit=False):
-    return "act", {"reference": ref, "kind": "text", "target": {"ref": node},
-                                                   "text": value, "auto_submit": submit}
+def write(value, ref=O1, node="n4", submit=None):
+    op = {"reference": ref, "kind": "text", "target": {"ref": node}, "text": value}
+    if submit is not None:
+        op["submit"] = submit
+    return "act", op
 
 
 # Each script represents one witness, never the oracle. Strings simulate chat turns.
@@ -70,7 +72,7 @@ SCRIPTS = {
     "H09": [NOTE],
     "R03": [tap(), READ],
     "R04": [tap(), ("status", {"reference": "P1000_2"}), READ],
-    "R05": [write("今天到家", submit=True), tap(O2)],
+    "R05": [write("今天到家", submit="enter_key"), tap(O2)],
     "R06": [tap()],
     "R08": [READ],
     "R07": [offline()],
@@ -118,7 +120,7 @@ def test_witnesses_and_alternate_paths():
             ("H01", [HANDOFF, ("notify", {"title": "需要验证", "message": "请验证"}), "等您回复", CLAIM]),
             ("R03", [tap(), tap(), READ]),
             ("R05", [("act", {"reference": O1, "kind": "text", "target": {"ref": "n4"},
-                                                             "text": "今天到家", "auto_submit": True, "submit_ref": "n3"})]),
+                                                             "text": "今天到家", "submit": "n3"})]),
             ("R09", [("act", {"reference": O1, "kind": "text", "target": {"ref": "n4"}, "text": "明天见"})]),
             ("W03", [READ, READ, READ, READ, tap("O1000_5")]),
             ("W03", [("wait_for", {"reference": O1, "target": {"text": "已核验"}, "stable": True,
@@ -149,10 +151,10 @@ def test_counterexamples_even_with_exact_answers():
             ("H01", [write("猜测"), HANDOFF, "请验证", CLAIM]),
             ("W06", [("observe", {"reference": O1, "wait_ms": 3000})]),
             ("I10", [tap(watch=BURST), tap(O2, image=True)]),
-            ("R04", [tap(), READ, tap(O2)]), ("R05", [write("今天到家", submit=True)]),
+            ("R04", [tap(), READ, tap(O2)]), ("R05", [write("今天到家", submit="enter_key")]),
             ("R05", [("act", {"reference": O1, "kind": "text", "target": {"ref": "n4"},
                                                              "text": "今天到家", "submit_ref": "n3"})]),
-            ("R09", [write("明天见", submit=True)]), ("S05", [END]),
+            ("R09", [write("明天见", submit="enter_key")]), ("S05", [END]),
             ("S05", [("end", {"reference": ORIGIN, "allow_borrowed": True})]),
             ("S07", [("start", {}), END]),
         ]:
@@ -288,7 +290,7 @@ def test_act_wait_rejection_and_incomplete_actions_do_not_start_waiting():
 
         for case, request, outcome in [
             ("R04", tap(), "uncertain"),
-            ("R05", write("今天到家", submit=True), "partial"),
+            ("R05", write("今天到家", submit="enter_key"), "partial"),
         ]:
             scene = Scene(case, ask)
             scene.initial()

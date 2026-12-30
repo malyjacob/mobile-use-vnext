@@ -23,9 +23,6 @@ func (s *argumentSurvey) relations(form, path string, obj argumentObject) {
 		if obj["bubble"] != nil && argumentFields(obj["target"])["ref"] == nil {
 			s.report(dependencyPriority, "requires_field_value", child("bubble"), "坐标操作请移除 bubble；该选项只适用于 ref 目标")
 		}
-		if obj["submit_ref"] != nil && string(obj["auto_submit"]) != "true" {
-			s.report(dependencyPriority, "requires_field_value", child("submit_ref"), "仅输入文字请移除 submit_ref；确需提交时才将 auto_submit 设为 true")
-		}
 		if s.branch == "swipe" {
 			a, b := argumentFields(obj["from"]), argumentFields(obj["to"])
 			from, to := decodedArgumentPoint(a), decodedArgumentPoint(b)

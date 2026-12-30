@@ -71,7 +71,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	} else {
 		t.Logf("SKILL.md bytes = %d", size)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "f9389b81cddbbc8d1f56edafacaec47ba77063bd7c2e8b0d0a8edcc330835277" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "3c00dc37156d926c5af58e5f5703d4f5b7f94f6e58990644ba96aa9f25b13d76" {
 		t.Errorf("skill digest %s", got)
 	}
 
@@ -122,8 +122,8 @@ func skillOmissions(content string) []string {
 			"Repeating an executed action to get a picture is safe",
 			"`partial` or `uncertain` | Check `status(P)` and current page",
 			"complete only a proven missing, authorized step",
-			"Field readback warning | Verify full visible text and destination on latest `O`",
-			"never strip a prefix or guess-rewrite",
+			"Field readback or ENTER newline warning | Verify full visible text and submission state on latest `O`",
+			"never strip a prefix, blindly rewrite, or repeat ENTER after a newline",
 			"Timeout, no match, or unchanged tree | Read the final frame",
 			"`wait.condition`", "wait for a better signal if still loading",
 			"Revocation, cancellation, or `end_refused_borrowed` | Stop device input on revocation",
@@ -141,7 +141,8 @@ func skillOmissions(content string) []string {
 			"### 3. Waiting for Real Completion (`wait_for` / `act`)",
 			"Wait for a unique destination control", "wait for the later signal and verify both on that same `O`",
 			"### 4. Draft vs Search vs Consequential Submit (`act`)",
-			"Keep `auto_submit=false` for drafts and multi-field forms",
+			"Omit `submit` for drafts and multi-field forms",
+			"pass `submit=\"n...\"` (visible button ref) or `submit=\"enter_key\"` (single-line Enter-submit fields only; multiline editors usually insert a newline)",
 			"never submit again after automatic success",
 			"require independent evidence of the final content, destination, and receipt",
 			"### 5. User Handoff, Notifications, and Session Closure (`start` / `app` / `notify` / `keepalive` / `end`)",
@@ -177,8 +178,8 @@ func TestMobileUseSkillCounterexamples(t *testing.T) {
 	for _, tc := range []struct{ before, after string }{
 		{"`snap` reports `target_changed` / `stale_screen` | Refresh with `observe`, then re-locate the object.",
 			"`snap` reports `target_changed` / `stale_screen` | Use the old ref."},
-		{"never strip a prefix or guess-rewrite", "strip any prefix or guess-rewrite"},
-		{"Keep `auto_submit=false` for drafts and multi-field forms", "Auto-submit drafts and multi-field forms"},
+		{"never strip a prefix, blindly rewrite, or repeat ENTER after a newline", "strip any prefix, blindly rewrite, or repeat ENTER after a newline"},
+		{"Omit `submit` for drafts and multi-field forms", "Auto-submit drafts and multi-field forms"},
 		{"never submit again after automatic success", "submit again after automatic success"},
 	} {
 		changed := strings.Replace(content, tc.before, tc.after, 1)

@@ -102,7 +102,7 @@ func (s *argumentSurvey) fieldHint(form, key, path, fieldForm string) string {
 		return path + " 请传含 1–4 个不同修饰键的字符串数组，可选 CTRL、ALT、SHIFT、META"
 	case "x", "y":
 		return path + " 请提供非负整数像素坐标"
-	case "submit_ref":
+	case "submit":
 		return path + " 请传 enter_key 或公开节点编号，例如 n1"
 	case "direction":
 		if s.branch == "pinch" {
@@ -284,13 +284,13 @@ func (s *argumentSurvey) stringValue(form, key, path, val, hint string, obj argu
 		} else if key == "node" && !ValidPublicRef(val) {
 			s.report(valuePriority, "invalid_format", path, hint)
 		}
-	case "submit_ref":
-		if err := checkSubmitRef(val); err != nil {
+	case "submit":
+		if err := checkSubmit(val); err != nil {
 			switch {
 			case val == "":
 				s.report(valuePriority, "empty_value", path, hint)
-			case len(val) > MaxSubmitRefLen:
-				s.length(path, MaxSubmitRefLen, "字节")
+			case len(val) > MaxSubmitLen:
+				s.length(path, MaxSubmitLen, "字节")
 			default:
 				s.report(valuePriority, "invalid_format", path, hint)
 			}

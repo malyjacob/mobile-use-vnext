@@ -24,20 +24,21 @@ const (
 	textUnavailableNodeStale       = "node_stale"
 	textUnavailableReadbackTimeout = "readback_timeout"
 	textUnavailableReadbackFailed  = "readback_failed"
+	textLogReadbackUnavailable     = "readback_unavailable"
+	textLogReadbackMismatch        = "readback_mismatch"
 )
 
 // readbackMatches is the single readback agreement predicate for one write.
-// hintMatchesText is trusted only for an empty write that the device accepted;
-// subsequent read polls carry accepted=false and must reuse the saved write
-// acknowledgement.
+// A write that the device did not accept (writeAccepted == false) never matches.
+// hintMatchesText is trusted only for an empty write that the device accepted.
 func readbackMatches(expected string, value *string, hintMatches bool, writeAccepted bool) bool {
-	if value == nil {
+	if !writeAccepted || value == nil {
 		return false
 	}
 	if *value == expected {
 		return true
 	}
-	return writeAccepted && expected == "" && hintMatches
+	return expected == "" && hintMatches
 }
 
 // classifyReadbackMismatch orders the closed mismatch reasons without exposing
@@ -84,9 +85,9 @@ type textVerifyOutcome struct {
 
 func (o textVerifyOutcome) genericReason() string {
 	if o.unavailable {
-		return textReasonReadbackUnavailable
+		return textLogReadbackUnavailable
 	}
-	return textReasonReadbackMismatch
+	return textLogReadbackMismatch
 }
 
 func (o textVerifyOutcome) warning() *protocol.WarningView {
@@ -344,14 +345,6 @@ func (e *Engine) verifyViaPostWriteRebind(work *workState, op *operationState, s
 	}
 }
 
-func (e *Engine) textVerifyError(op *operationState, reason string, count *int) *protocol.APIError {
-	message := "文字写入结果无法确认"
-	if reason == textReasonReadbackMismatch {
-		message = "目标输入框的完整内容与请求不一致"
-	}
-	return e.textError(op, 409, protocol.CodeTextResultUnknown, message, textStageVerify, reason, OutcomeUncertain, count)
-}
-
 func (e *Engine) textVerifyStopped(op *operationState) *protocol.APIError {
 	return e.textError(op, 409, protocol.CodeStopped, "原工作已撤销",
 		e.textCurrentStage(op), textReasonAuthorizationRevoked, OutcomeUncertain, nil)
@@ -401,11 +394,7 @@ func (e *Engine) logTextVerify(op *operationState, mode string, attempt int, ela
 		resultOutcome = OutcomeExecuted
 		count = intPointer(1)
 	case outcome.writeAccepted:
-		if op != nil && op.TextStage != nil && op.TextStage.autoSubmit {
-			resultOutcome = OutcomePartial
-		} else {
-			resultOutcome = OutcomeExecuted
-		}
+		resultOutcome = OutcomeExecuted
 		reason = outcome.genericReason()
 		count = outcome.count
 	default:
@@ -423,7 +412,7 @@ func (e *Engine) logTextVerify(op *operationState, mode string, attempt int, ela
 	e.log.Event(eventlog.Debug, "engine.text.verify", fields...)
 }
 
-// textSubmitRetryDelay bounds the one post-write re-capture a node submit_ref
+// textSubmitRetryDelay bounds the one post-write re-capture a node submit tap
 // may use. It covers an App enabling a greyed button and the keyboard animation
 // settling without turning a definite rejection into a retry loop.
 const textSubmitRetryDelay = 150 * time.Millisecond
@@ -431,7 +420,7 @@ const textSubmitRetryDelay = 150 * time.Millisecond
 // textSubmitMaxCaptures is the first post-write frame plus at most one retry.
 const textSubmitMaxCaptures = 2
 
-// textSubmitPlan is the immutable static plan of one text submit_ref node.
+// textSubmitPlan is the immutable static plan of one text submit node target.
 // initiallyDisabled records whether the actual execution target was explicitly
 // disabled before the write: only that fact permits (and requires) a fresh
 // disabled->enabled transition after the write.
@@ -441,7 +430,7 @@ type textSubmitPlan struct {
 	initiallyDisabled bool
 }
 
-// planTextSubmitRef statically plans the submit_ref tap through the complete
+// planTextSubmitRef statically plans the submit="n..." tap through the complete
 // tap planner with the bubble=true semantics. It runs before claiming the
 // observation, performs no device I/O, and is the only place that relaxes the
 // initial enabled gate for a text submit target.
@@ -450,8 +439,8 @@ func planTextSubmitRef(obs *observationState,
 	if operation == nil || operation.Type != "text" || !operation.IsSubmitTap() {
 		return nil, nil
 	}
-	ref := operation.EffectiveSubmitRef()
-	if ref == "" || ref == protocol.SubmitRefEnterKey {
+	ref := operation.EffectiveSubmit()
+	if ref == "" || ref == protocol.SubmitEnterKey {
 		return nil, nil
 	}
 	// A synthetic tap operation reuses the one static tap planner: bubble is
@@ -592,6 +581,11 @@ func textWriteBoundsUsable(bounds, screen device.Rect) bool {
 // distance. Empty text is a legal write value and is treated like any other.
 func rebindPostWriteTextTarget(before *device.Capture, want *device.RawNode,
 	afterWrite *device.Capture, text string) (*device.RawNode, bool) {
+	return rebindPostWriteTextTargetWithMode(before, want, afterWrite, text, false)
+}
+
+func rebindPostWriteTextTargetWithMode(before *device.Capture, want *device.RawNode,
+	afterWrite *device.Capture, text string, allowAnchoredTextMismatch bool) (*device.RawNode, bool) {
 	if before == nil || want == nil || afterWrite == nil ||
 		before.Display.ID != afterWrite.Display.ID ||
 		want.DisplayID != afterWrite.Display.ID {
@@ -613,8 +607,10 @@ func rebindPostWriteTextTarget(before *device.Capture, want *device.RawNode,
 		node := &afterWrite.Nodes[i]
 		if node.DisplayID != want.DisplayID || !textWriteCandidateSafe(node) ||
 			node.Package != want.Package || node.ClassName != want.ClassName ||
-			!node.TextSet || node.Text != text ||
 			!textWriteBoundsUsable(node.Bounds, screen) {
+			continue
+		}
+		if !(hasAnchor && allowAnchoredTextMismatch) && (!node.TextSet || node.Text != text) {
 			continue
 		}
 		if hasAnchor && !textWriteAnchorMatch(node, kind, anchor) {
@@ -663,13 +659,6 @@ func (e *Engine) textSubmitError(op *operationState, reason string, count *int) 
 		"文字已写入、提交未执行（提交目标或上下文未确认）；若已返回新 O 请先读新页（否则按 recovery 刷新）核对全文与按钮，仅确认未提交且授权仍在时单独补交，勿重写文字", textStageSubmit, reason, OutcomePartial, count)
 }
 
-// textSubmitVerifyError reports the confirmed write whose submission was
-// withheld at the verify boundary (readback mismatch or unavailable).
-func (e *Engine) textSubmitVerifyError(op *operationState, reason string, count *int) *protocol.APIError {
-	return e.textError(op, 409, protocol.CodeTextSubmitNotExecuted,
-		"文字已写入、提交未执行（读回核验未通过）；若已返回新 O 请先读新页（否则 observe 刷新）核对可见全文与目标，勿删前缀或盲目重写，确认无误且授权仍在后再单独补交", textStageVerify, reason, OutcomePartial, count)
-}
-
 // textSubmitStopped is the STOP-first projection of a confirmed write whose
 // submission definitely never left the engine.
 func (e *Engine) textSubmitStopped(op *operationState, capture *device.Capture) (string, *device.Capture, *protocol.APIError) {
@@ -697,7 +686,7 @@ func focusedSubmitTarget(bound textBinding, fresh *device.Capture, text string) 
 		}
 		return node, true
 	}
-	rebound, ok := rebindPostWriteTextTarget(bound.capture, bound.raw, fresh, text)
+	rebound, ok := rebindPostWriteTextTargetWithMode(bound.capture, bound.raw, fresh, text, true)
 	if !ok || !textWriteCandidateSafe(rebound) {
 		return nil, false
 	}
@@ -705,12 +694,15 @@ func focusedSubmitTarget(bound textBinding, fresh *device.Capture, text string) 
 }
 
 // dispatchTextEnterSubmit runs the enter_key submission path. The write is
-// already confirmed. It performs one foreground check, one exact read of the
-// bound input, keeps the one legacy non-source post-write rebind, optionally
-// rechecks a focus conflict on a fresh frame, and then sends at most one ENTER.
+// already confirmed. It performs one foreground check, one target liveness and
+// focus check (without requiring readback equality), keeps the one legacy
+// non-source post-write rebind (writing it back to bound), optionally rechecks
+// a focus conflict on a fresh frame, supplements a late verify warning only
+// when verify matched, and then sends at most one ENTER.
 func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, session *sessionState,
-	obs *observationState, bound textBinding, text string, writeAccepted bool) (outcome string,
-	outCapture *device.Capture, apiErr *protocol.APIError) {
+	obs *observationState, bound *textBinding, text string, verifyMatched bool,
+	writeBefore *string) (outcome string, outCapture *device.Capture, preEnterValue *string,
+	apiErr *protocol.APIError) {
 	keyAttempted := false
 	defer func() {
 		if !keyAttempted && outcome == OutcomePartial {
@@ -719,28 +711,37 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 			})
 		}
 	}()
+	if bound == nil || bound.raw == nil {
+		return OutcomePartial, nil, nil, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
+	}
 	if !e.textSubmitWorkUsable(work) {
-		return e.textSubmitStopped(op, nil)
+		out, cap, err := e.textSubmitStopped(op, nil)
+		return out, cap, nil, err
 	}
 	if !e.setTextStage(work, op, textStageSubmit) {
-		return e.textSubmitStageLost(work, op, nil)
+		out, cap, err := e.textSubmitStageLost(work, op, nil)
+		return out, cap, nil, err
 	}
 	foreground, foregroundErr := e.dev.Foreground(work.Ctx, session.Display.ID)
 	if foregroundErr != nil || !sameTextTaskContext(obs.Foreground, foreground) {
 		if !e.textSubmitWorkUsable(work) {
-			return e.textSubmitStopped(op, nil)
+			out, cap, err := e.textSubmitStopped(op, nil)
+			return out, cap, nil, err
 		}
-		return OutcomePartial, nil, e.textSubmitError(op,
+		return OutcomePartial, nil, nil, e.textSubmitError(op,
 			textReasonSubmitContextUnconfirmed, nil)
 	}
 	if !e.textSubmitWorkUsable(work) {
-		return e.textSubmitStopped(op, nil)
+		out, cap, err := e.textSubmitStopped(op, nil)
+		return out, cap, nil, err
 	}
 
-	read, readErr := e.dev.GetTextOnDisplay(work.Ctx, textTargetOf(bound.raw, session.Display))
+	read, readErr := e.getTextOnDisplayBounded(work.Ctx, textTargetOf(bound.raw, session.Display))
 	if !e.textSubmitWorkUsable(work) {
-		return e.textSubmitStopped(op, nil)
+		out, cap, err := e.textSubmitStopped(op, nil)
+		return out, cap, nil, err
 	}
+	var finalRead device.TextResult
 	if bound.raw.TextSource != "" {
 		// Source-bound paths never fall into the legacy rebind. Any failure,
 		// including CandidateCount == 0 or a lost focus fact, withholds ENTER.
@@ -750,80 +751,106 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 				c := read.CandidateCount
 				count = &c
 			}
-			return OutcomePartial, nil, e.textSubmitError(op,
+			return OutcomePartial, nil, nil, e.textSubmitError(op,
 				textReasonSubmitTargetUnconfirmed, count)
 		}
 		one := 1
-		if !read.Focused || !readbackMatches(text, read.Value, read.HintMatchesText, writeAccepted) {
-			return OutcomePartial, nil, e.textSubmitError(op,
+		if !read.Focused {
+			return OutcomePartial, nil, nil, e.textSubmitError(op,
 				textReasonSubmitTargetUnconfirmed, &one)
 		}
-	} else if !(readErr == nil && read.CandidateCount == 1 &&
-		readbackMatches(text, read.Value, read.HintMatchesText, writeAccepted)) {
+		finalRead = read
+	} else if readErr == nil && read.CandidateCount == 1 {
+		finalRead = read
+	} else {
 		var count *int
 		if readErr == nil {
 			c := read.CandidateCount
 			count = &c
 		}
 		if readErr != nil || read.CandidateCount != 0 {
-			return OutcomePartial, nil, e.textSubmitError(op,
+			return OutcomePartial, nil, nil, e.textSubmitError(op,
 				textReasonSubmitTargetUnconfirmed, count)
 		}
 
 		afterWrite, captureErr := e.dev.Capture(work.Ctx, session.Display)
 		if captureErr != nil {
 			if !e.textSubmitWorkUsable(work) {
-				return e.textSubmitStopped(op, nil)
+				out, cap, err := e.textSubmitStopped(op, nil)
+				return out, cap, nil, err
 			}
 			zero := 0
-			return OutcomePartial, nil, e.textSubmitError(op,
+			return OutcomePartial, nil, nil, e.textSubmitError(op,
 				textReasonSubmitTargetUnconfirmed, &zero)
 		}
 		if !e.textSubmitWorkUsable(work) {
-			return e.textSubmitStopped(op, &afterWrite)
+			out, cap, err := e.textSubmitStopped(op, &afterWrite)
+			return out, cap, nil, err
 		}
 		if !textSubmitCaptureTrusted(&afterWrite, session.Display) ||
 			!e.textSubmitDisplayCurrent(work, session.Display) {
-			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+			return OutcomePartial, &afterWrite, nil, e.textSubmitError(op,
 				textReasonSubmitContextUnconfirmed, nil)
 		}
 		if _, topologyErr := validateTapRawTopology(&afterWrite); topologyErr != nil {
-			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+			return OutcomePartial, &afterWrite, nil, e.textSubmitError(op,
 				textReasonSubmitTargetUnconfirmed, nil)
 		}
 		if !sameTextTaskContext(obs.Foreground, afterWrite.Foreground) {
-			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+			return OutcomePartial, &afterWrite, nil, e.textSubmitError(op,
 				textReasonSubmitContextUnconfirmed, nil)
 		}
 		if err := prepareCaptureTap(work.Ctx, &afterWrite); err != nil {
 			if !e.textSubmitWorkUsable(work) {
-				return e.textSubmitStopped(op, nil)
+				out, cap, err := e.textSubmitStopped(op, nil)
+				return out, cap, nil, err
 			}
-			return OutcomePartial, nil, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
+			return OutcomePartial, nil, nil, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
 		}
-		rebound, ok := rebindPostWriteTextTarget(bound.capture, bound.raw, &afterWrite, text)
+		rebound, ok := rebindPostWriteTextTargetWithMode(bound.capture, bound.raw, &afterWrite, text, true)
 		if !ok {
 			zero := 0
-			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+			return OutcomePartial, &afterWrite, nil, e.textSubmitError(op,
 				textReasonSubmitTargetUnconfirmed, &zero)
 		}
 		if !e.textSubmitWorkUsable(work) {
-			return e.textSubmitStopped(op, &afterWrite)
+			out, cap, err := e.textSubmitStopped(op, &afterWrite)
+			return out, cap, nil, err
 		}
-		read2, read2Err := e.dev.GetTextOnDisplay(work.Ctx,
+		read2, read2Err := e.getTextOnDisplayBounded(work.Ctx,
 			textTargetOf(rebound, session.Display))
 		if !e.textSubmitWorkUsable(work) {
-			return e.textSubmitStopped(op, &afterWrite)
+			out, cap, err := e.textSubmitStopped(op, &afterWrite)
+			return out, cap, nil, err
 		}
-		if read2Err != nil || read2.CandidateCount != 1 ||
-			!readbackMatches(text, read2.Value, read2.HintMatchesText, writeAccepted) {
+		if read2Err != nil || read2.CandidateCount != 1 {
 			var count2 *int
 			if read2Err == nil {
 				c := read2.CandidateCount
 				count2 = &c
 			}
-			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+			return OutcomePartial, &afterWrite, nil, e.textSubmitError(op,
 				textReasonSubmitTargetUnconfirmed, count2)
+		}
+		bound.raw, bound.capture = rebound, &afterWrite
+		finalRead = read2
+	}
+
+	if finalRead.Value != nil {
+		preEnterValue = stringPointer(*finalRead.Value)
+	}
+	if verifyMatched && !readbackMatches(text, finalRead.Value, finalRead.HintMatchesText, true) {
+		if finalRead.Value != nil {
+			reason, expLen, actLen := classifyWriteMismatch(text, *finalRead.Value, writeBefore)
+			e.recordOperationWarning(work, op, protocol.WarningView{
+				Code: "text_readback_mismatch", Stage: textStageVerify, Reason: reason,
+				ExpectedLen: &expLen, ActualLen: &actLen,
+			})
+		} else {
+			e.recordOperationWarning(work, op, protocol.WarningView{
+				Code: "text_readback_unavailable", Stage: textStageVerify,
+				Reason: textUnavailableReadbackFailed,
+			})
 		}
 	}
 
@@ -835,10 +862,11 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 			if captureErr == nil {
 				capture = &afterConflict
 			}
-			return e.textSubmitStopped(op, capture)
+			out, cap, err := e.textSubmitStopped(op, capture)
+			return out, cap, preEnterValue, err
 		}
 		if captureErr != nil {
-			return OutcomePartial, nil, e.textSubmitError(op,
+			return OutcomePartial, nil, preEnterValue, e.textSubmitError(op,
 				textReasonSubmitContextUnconfirmed, nil)
 		}
 		conflictCapture = &afterConflict
@@ -853,33 +881,135 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 		if trusted {
 			if err := prepareCaptureTap(work.Ctx, conflictCapture); err != nil {
 				if !e.textSubmitWorkUsable(work) {
-					return e.textSubmitStopped(op, conflictCapture)
+					out, cap, err := e.textSubmitStopped(op, conflictCapture)
+					return out, cap, preEnterValue, err
 				}
 				trusted = false
 			}
 		}
 		if !trusted {
-			return OutcomePartial, conflictCapture, e.textSubmitError(op,
+			return OutcomePartial, conflictCapture, preEnterValue, e.textSubmitError(op,
 				textReasonSubmitContextUnconfirmed, nil)
 		}
-		target, ok := focusedSubmitTarget(bound, conflictCapture, text)
+		target, ok := focusedSubmitTarget(*bound, conflictCapture, text)
 		if !ok || target == nil || !target.HasFocused || !target.Focused ||
 			conflictingTextFocus(conflictCapture, target) {
-			return OutcomePartial, conflictCapture, e.textSubmitError(op,
+			return OutcomePartial, conflictCapture, preEnterValue, e.textSubmitError(op,
 				textReasonSubmitContextUnconfirmed, nil)
 		}
 	}
-	return e.dispatchSubmitKey(work, op, session, conflictCapture, &keyAttempted)
+	out, cap, err := e.dispatchSubmitKey(work, op, session, conflictCapture, &keyAttempted)
+	return out, cap, preEnterValue, err
 }
 
-// dispatchTextSubmitTap runs the node submit_ref path. Each attempt reads one
+// singleNewlineInserted reports whether after equals before with exactly one
+// LF ("\n") or CRLF ("\r\n") inserted anywhere in the byte sequence.
+func singleNewlineInserted(before, after string) bool {
+	diff := len(after) - len(before)
+	if diff != 1 && diff != 2 {
+		return false
+	}
+	lcp := 0
+	for lcp < len(before) && lcp < len(after) && before[lcp] == after[lcp] {
+		lcp++
+	}
+	if diff == 1 {
+		return lcp < len(after) && after[lcp] == '\n' && after[lcp+1:] == before[lcp:]
+	}
+	if lcp+2 <= len(after) && after[lcp:lcp+2] == "\r\n" && after[lcp+2:] == before[lcp:] {
+		return true
+	}
+	return lcp >= 1 && lcp+1 <= len(after) && after[lcp-1:lcp+1] == "\r\n" && after[lcp+1:] == before[lcp-1:]
+}
+
+func findPostEnterTextNode(bound *textBinding, postCapture *device.Capture) *device.RawNode {
+	if bound == nil || bound.raw == nil || postCapture == nil {
+		return nil
+	}
+	if bound.raw.TextSource != "" {
+		return uniqueTextSource(postCapture, bound.raw)
+	}
+	kind, anchor, hasAnchor := stableTextAnchor(bound.raw)
+	if !hasAnchor || bound.capture == nil {
+		return nil
+	}
+	if textWriteAnchorCount(bound.capture, bound.raw, kind, anchor) != 1 ||
+		textWriteAnchorCount(postCapture, bound.raw, kind, anchor) != 1 {
+		return nil
+	}
+	var match *device.RawNode
+	for i := range postCapture.Nodes {
+		n := &postCapture.Nodes[i]
+		if n.DisplayID != bound.raw.DisplayID || !n.Editable ||
+			n.Package != bound.raw.Package || n.ClassName != bound.raw.ClassName ||
+			!textWriteAnchorMatch(n, kind, anchor) {
+			continue
+		}
+		if !n.TextSet || !n.HasPassword || n.Password {
+			return nil
+		}
+		if !textWriteGeometryCompatible(bound.raw.Bounds, n.Bounds) &&
+			!expandedTextGeometry(bound.raw.Bounds, n.Bounds) {
+			return nil
+		}
+		if match != nil {
+			return nil
+		}
+		match = n
+	}
+	return match
+}
+
+// detectTextEnterNewline compares the same-source non-password editor value in
+// postObs against the pre-ENTER baseline without issuing any extra device RPC.
+func detectTextEnterNewline(obs *observationState, displayID int, bound *textBinding,
+	preEnterValue *string, verifyMatched bool, writtenText string,
+	postObs *observationState) bool {
+	if obs == nil || bound == nil || bound.raw == nil ||
+		postObs == nil || postObs.Projection == nil || postObs.Projection.Capture == nil {
+		return false
+	}
+	postCapture := postObs.Projection.Capture
+	if postCapture.Display.ID != displayID || postCapture.Display.ID != bound.raw.DisplayID ||
+		!sameTextTaskContext(obs.Foreground, postCapture.Foreground) {
+		return false
+	}
+	var before string
+	switch {
+	case preEnterValue != nil:
+		before = *preEnterValue
+	case verifyMatched:
+		before = writtenText
+	default:
+		return false
+	}
+	afterNode := findPostEnterTextNode(bound, postCapture)
+	if afterNode == nil || !afterNode.TextSet ||
+		!afterNode.HasPassword || afterNode.Password {
+		return false
+	}
+	return singleNewlineInserted(before, afterNode.Text)
+}
+
+// getTextOnDisplayBounded caps a single submit-stage liveness/focus readback to
+// textVerifyMaxElapsed (or the earlier work.Ctx deadline) so a persistently
+// unresponsive read fails promptly as partial submit_target_unconfirmed while
+// leaving work budget to deliver a fresh ready O.
+func (e *Engine) getTextOnDisplayBounded(ctx context.Context, target device.TextTarget) (device.TextResult, error) {
+	readCtx, cancel := context.WithTimeout(ctx, textVerifyMaxElapsed)
+	defer cancel()
+	return e.dev.GetTextOnDisplay(readCtx, target)
+}
+
+// dispatchTextSubmitTap runs the node submit="n..." path. Each attempt reads one
 // fresh frame, proves its window context, revalidates the complete tap plan on
 // that frame, and only a fully fresh safe point may be tapped. A failed attempt
 // is retried at most once after the fixed short delay, and only for reasons the
-// proposal classifies as an unsettled post-write frame.
+// proposal classifies as an unsettled post-write frame. It relies on the button's
+// own fresh revalidation and performs no secondary input readback check.
 func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, session *sessionState,
-	obs *observationState, submit *textSubmitPlan, bound textBinding, text string,
-	writeAccepted bool) (outcome string, outCapture *device.Capture, submitErr *protocol.APIError) {
+	obs *observationState, submit *textSubmitPlan) (outcome string, outCapture *device.Capture,
+	submitErr *protocol.APIError) {
 	var submitHudID int64
 	defer func() {
 		if submitHudID > 0 {
@@ -938,14 +1068,6 @@ func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, sess
 			return e.workRevoked(work)
 		}, work.Projector, obs, &afterWrite, submit.tap, submit.initiallyDisabled)
 		if apiErr == nil && frame != nil {
-			read, err := e.dev.GetTextOnDisplay(work.Ctx, textTargetOf(bound.raw, session.Display))
-			if !e.textSubmitWorkUsable(work) {
-				return e.textSubmitStopped(op, lastCapture)
-			}
-			if err != nil || read.CandidateCount != 1 ||
-				!readbackMatches(text, read.Value, read.HintMatchesText, writeAccepted) {
-				return OutcomePartial, lastCapture, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
-			}
 			e.setDispatchWarnings(work, submit.tap.warnings)
 			return e.dispatchSubmitTapPrimitive(work, op, session, frame, lastCapture, submitHudID)
 		}
@@ -1037,7 +1159,7 @@ func (e *Engine) dispatchSubmitKey(work *workState, op *operationState,
 	return outcome, outCapture, submitErr
 }
 
-// dispatchSubmitTapPrimitive sends the one bounded submit_ref tap at the fresh
+// dispatchSubmitTapPrimitive sends the one bounded submit="n..." tap at the fresh
 // safe point. The tap is never replayed and never followed by an ENTER.
 func (e *Engine) dispatchSubmitTapPrimitive(work *workState, op *operationState,
 	session *sessionState, frame *tapFrame, capture *device.Capture, submitHudID int64) (string, *device.Capture, *protocol.APIError) {

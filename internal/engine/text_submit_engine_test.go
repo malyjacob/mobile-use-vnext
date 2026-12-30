@@ -22,11 +22,12 @@ func submitTextActRequest(obsRef, ref, text string, autoSubmit *bool,
 			Text:   text,
 		},
 	}
-	if autoSubmit != nil {
-		req.Operation.AutoSubmit, req.Operation.HasAutoSubmit = *autoSubmit, true
-	}
-	if submitRef != "" {
-		req.Operation.SubmitRef, req.Operation.HasSubmitRef = submitRef, true
+	if autoSubmit != nil && *autoSubmit {
+		if submitRef != "" {
+			req.Operation.Submit, req.Operation.HasSubmit = submitRef, true
+		} else {
+			req.Operation.Submit, req.Operation.HasSubmit = protocol.SubmitEnterKey, true
+		}
 	}
 	return req
 }
@@ -262,8 +263,8 @@ func TestTextSubmitRefTapOnce(t *testing.T) {
 	}
 	requireSubmitTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
 	tap, set, get, key := dev.counts()
-	if tap != 1 || set != 1 || get != 1 || key != 0 {
-		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 1/1/1/0",
+	if tap != 1 || set != 1 || get != 0 || key != 0 {
+		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 1/1/0/0",
 			tap, set, get, key)
 	}
 	if len(dev.taps) != 1 {
@@ -325,11 +326,9 @@ func TestTextCoordinateWithSubmitRefDispatchesBothTaps(t *testing.T) {
 		Operation: protocol.Operation{
 			Type:          "text",
 			Target:        &protocol.Target{UseRef: false, X: 500, Y: 350},
-			Text:          "hello",
-			AutoSubmit:    true,
-			HasAutoSubmit: true,
-			SubmitRef:     button.Ref,
-			HasSubmitRef:  true,
+			Text:      "hello",
+			Submit:    button.Ref,
+			HasSubmit: true,
 		},
 	}
 	result := h.actWith(t, "Pcoordsubmit", request)
@@ -338,8 +337,8 @@ func TestTextCoordinateWithSubmitRefDispatchesBothTaps(t *testing.T) {
 	}
 	requireSubmitTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
 	tap, set, get, key := dev.counts()
-	if tap != 2 || set != 1 || get != 1 || key != 0 {
-		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 2/1/1/0",
+	if tap != 2 || set != 1 || get != 0 || key != 0 {
+		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 2/1/0/0",
 			tap, set, get, key)
 	}
 	if len(dev.taps) != 2 {
@@ -437,25 +436,25 @@ func TestTextSubmitRefContextSwitchStopsPartial(t *testing.T) {
 	}
 }
 
-// TestTextSubmitRefRejectedWithoutAutoSubmitTrue proves submit_ref is rejected
-// at engine admission whenever auto_submit is omitted or false, leaving O ready
-// and dispatching zero device primitives.
+// TestTextSubmitRefRejectedWithoutAutoSubmitTrue proves invalid submit values
+// are rejected at engine admission, leaving O ready and dispatching zero device primitives.
 func TestTextSubmitRefRejectedWithoutAutoSubmitTrue(t *testing.T) {
-	falseValue := false
 	for _, tc := range []struct {
-		name       string
-		autoSubmit *bool
+		name   string
+		submit string
 	}{
-		{name: "omitted", autoSubmit: nil},
-		{name: "explicit_false", autoSubmit: &falseValue},
+		{name: "empty", submit: ""},
+		{name: "wrong_case", submit: "Enter_Key"},
+		{name: "leading_zero", submit: "n0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bounds := submitTextInputBounds()
 			h, dev, obsRef, ref, _ := newSubmitTextHarness(t,
 				submitTextPageStep(bounds, "", true, true))
 
-			result, apiErr := h.engine.Act(context.Background(), "agent", "Pnosubmit",
-				submitTextActRequest(obsRef, ref, "hello", tc.autoSubmit, "n999"))
+			req := submitTextActRequest(obsRef, ref, "hello", nil, "")
+			req.Operation.Submit, req.Operation.HasSubmit = tc.submit, true
+			result, apiErr := h.engine.Act(context.Background(), "agent", "Pnosubmit", req)
 			if apiErr == nil || apiErr.Code != protocol.CodeInvalidRequest || result != nil {
 				t.Fatalf("result=%+v err=%+v, want invalid_request", result, apiErr)
 			}

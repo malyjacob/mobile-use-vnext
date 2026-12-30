@@ -29,7 +29,7 @@ const (
 // Logical stages of one text action. currentStage is recorded at the boundary
 // that is about to run, so a freeze can report the last timely stage without
 // parsing work.Phase. "submit" names the one bounded submission primitive,
-// whichever physical form it takes (ENTER or a submit_ref tap).
+// whichever physical form it takes (ENTER or a submit="n..." tap).
 const (
 	textStageTarget = "target"
 	textStageFocus  = "focus"
@@ -50,8 +50,7 @@ const (
 	textReasonDispatchNotSent          = "dispatch_not_sent"
 	textReasonReceiptUnknown           = "receipt_unknown"
 	textReasonRPCResultInvalid         = "rpc_result_invalid"
-	textReasonReadbackUnavailable      = "readback_unavailable"
-	textReasonReadbackMismatch         = "readback_mismatch"
+	textReasonWriteRejected            = "write_rejected"
 	textReasonSubmitTargetUnconfirmed  = "submit_target_unconfirmed"
 	textReasonSubmitContextUnconfirmed = "submit_context_unconfirmed"
 	textReasonSubmitDisabled           = "submit_disabled"
@@ -62,8 +61,10 @@ const (
 	textReasonDeadlineExceeded         = "deadline_exceeded"
 )
 
+const textWriteRejectedMessage = "目标控件拒绝了文本写入，结果无法确认；若已返回新 ready O 请先核对现场，勿盲目重复写入，必要时改用按键等受控方式"
+
 // textStage is the bounded cumulative evidence of one claimed text action,
-// including write-only requests (auto_submit omitted or false). It lives on operationState so replacing
+// including write-only requests (submit omitted). It lives on operationState so replacing
 // work.UI cannot erase an earlier primitive fact. It is the engine's original
 // operation fact, not a second authority: it is never persisted as ordinary
 // action history and never grants a dispatch.
@@ -355,6 +356,31 @@ func (e *Engine) setTextWriteNotDispatched(work *workState, op *operationState) 
 	return true
 }
 
+// commitTextWriteRejected records a terminated single-candidate write whose
+// control explicitly rejected ACTION_SET_TEXT (accepted=false). It keeps
+// currentStage at write so foreground delivery and deadline freezes report the
+// same stage, reason and candidate count.
+func (e *Engine) commitTextWriteRejected(work *workState, op *operationState, count int) bool {
+	if op == nil || op.TextStage == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if op.State != OperationRunning || e.work != work ||
+		!e.workAuthorizedLocked(work, time.Now()) || work.Ctx.Err() != nil ||
+		!e.textStageAuthorizedLocked(work) {
+		return false
+	}
+	op.TextStage.dispatchWrite = textDispatchDispatched
+	op.TextStage.write = protocol.TextInputUncertain
+	op.TextStage.currentStage = textStageWrite
+	op.TextStage.failureReason = textReasonWriteRejected
+	op.TextStage.failureCount = count
+	op.TextStage.failureKnown = true
+	e.publishTextInputLocked(op)
+	return true
+}
+
 // commitTextWrite publishes the confirmed write. The explicit-false or
 // !advanceToSubmit branch commits KnownOutcome=executed in the same lock, so
 // STOP cannot split the two facts. When advanceToSubmit is true the submission
@@ -392,7 +418,7 @@ func (e *Engine) commitTextWrite(work *workState, op *operationState, advanceToS
 
 // beginTextSubmit records the one allowed submission attempt and checks the
 // write stage and operation ownership before may_dispatch. It is one gate for
-// both physical submission forms (ENTER and a submit_ref tap), so no call can
+// both physical submission forms (ENTER and a submit="n..." tap), so no call can
 // obtain two submission primitives.
 func (e *Engine) beginTextSubmit(work *workState, op *operationState) bool {
 	if op == nil || op.TextStage == nil {

@@ -314,6 +314,8 @@ func (e *Engine) freezeTextLocked(op *operationState, work *workState) {
 	code, reason, message := protocol.CodeStopped, textReasonAuthorizationRevoked, "原工作已撤销"
 	focusUnconfirmed := sessionValid && deadline &&
 		stage.currentStage == textStageFocus && stage.failureReason == textReasonFocusUnconfirmed
+	writeRejected := sessionValid && deadline &&
+		stage.currentStage == textStageWrite && stage.failureReason == textReasonWriteRejected
 	switch {
 	case sessionValid && deadline && partial:
 		code, reason, message = protocol.CodeTextSubmitNotExecuted, textReasonDeadlineExceeded,
@@ -321,6 +323,9 @@ func (e *Engine) freezeTextLocked(op *operationState, work *workState) {
 	case focusUnconfirmed:
 		code, reason, message = protocol.CodeTextTargetUnknown, textReasonFocusUnconfirmed,
 			"聚焦点击已派发但未确认焦点，未写入文字；若已返回新 ready O 请直接读新页，否则按 recovery 核验现场"
+	case writeRejected:
+		code, reason, message = protocol.CodeTextResultUnknown, textReasonWriteRejected,
+			textWriteRejectedMessage
 	case sessionValid && deadline:
 		code, reason, message = protocol.CodeTextResultUnknown, textReasonDeadlineExceeded,
 			"文字写入结果无法确认"
@@ -336,7 +341,7 @@ func (e *Engine) freezeTextLocked(op *operationState, work *workState) {
 		"reason":   reason,
 		"dispatch": textDispatchSnapshotLocked(op),
 	}
-	if stage.failureKnown {
+	if stage.failureKnown && code != protocol.CodeStopped {
 		details["candidate_count"] = stage.failureCount
 	}
 	op.Error = &protocol.Error{Code: code, Message: message, Details: details}

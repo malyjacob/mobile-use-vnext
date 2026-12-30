@@ -346,6 +346,7 @@ func (w *resultV4Writer) fallback(path string, raw []byte) {
 type resultV4NoteFacts struct {
 	headerState       string
 	headerPhase       string
+	textEnterNewline  bool
 	textPrefix        bool
 	textReadback      bool
 	textFocusConflict bool
@@ -382,11 +383,14 @@ func deriveResultV4Notes(facts resultV4NoteFacts) []resultV4Note {
 	if facts.hasCanonicalImage && !facts.hasImageError && (facts.hasWatchLine || facts.actWatchComplete) {
 		add("contact_sheet", "contact sheet frames are tiled and scaled separately; never use sheet coordinates as screen coordinates")
 	}
+	if facts.textEnterNewline {
+		add("text_enter_newline", "ENTER inserted a newline in the editor instead of submitting; check the latest O and tap the send/publish button rather than repeating ENTER")
+	}
 	if facts.textPrefix {
-		add("text_prefix", "readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text on latest O or strict snap before any authorized submit")
+		add("text_prefix", "readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text and submission state on latest O or strict snap before acting again")
 	}
 	if facts.textReadback {
-		add("text_readback", "write accepted without exact readback confirmation; verify the field on latest O or strict snap before submitting; never rewrite blindly")
+		add("text_readback", "write accepted without exact readback confirmation; verify the field and submission state on latest O or strict snap before acting again; never rewrite blindly")
 	}
 	if facts.textFocusConflict {
 		add("text_focus_conflict", "another editable field also reported focus; verify the intended field on latest O before submitting")
@@ -571,6 +575,8 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 		} else {
 			for _, warning := range warnings {
 				switch warning.Code {
+				case "text_enter_newline":
+					noteFacts.textEnterNewline = true
 				case "text_readback_mismatch":
 					if warning.Reason == "suspected_decorated_prefix" {
 						noteFacts.textPrefix = true

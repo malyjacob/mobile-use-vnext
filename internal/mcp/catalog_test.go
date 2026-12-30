@@ -39,7 +39,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 		"refs", "matched_base", "visual_change", "never justify repeating an action",
 		"FIFO (6 items, 45s)", "capture once admitted",
 		"error.message", "`note` lines",
-		"auto_submit=false", "auto_submit=true", "never submit again after automatic success",
+		"omit `submit`", "submit=\"n...\"", "submit=\"enter_key\"", "multiline editors usually insert a newline", "never submit again after automatic success",
 		"recovery entry=... ref=...",
 		"app(handoff, restore_foreground=true)",
 		"Stop input after STOP, revocation, or expiry",

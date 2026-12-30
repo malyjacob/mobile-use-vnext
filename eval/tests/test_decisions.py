@@ -54,7 +54,7 @@ def test_transfer_order_interrupt_and_recovery():
 
 def test_initial_recovery_and_dispatch():
     with fixture() as (_, ask):
-        assert play(ask, "R05", [write("今天到家", submit=True), tap(O2)])["partial_recovered"]
+        assert play(ask, "R05", [write("今天到家", submit="enter_key"), tap(O2)])["partial_recovered"]
         assert not play(ask, "R05", [write("今天到家"), tap(O2)])["partial_seen"]
         for step in (tap(), ("act", {"kind": "key", "key": "ENTER", "reference": O1})):
             assert passed(play(ask, "R06", [step]))

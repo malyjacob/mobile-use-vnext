@@ -18,7 +18,7 @@ var workflowSchemaBaseline = map[string]string{
 	"observe":   "bfd1cdeb3f2a5f511977cb130c0574ee6877f10d054e1085f8ab7487d02aae40",
 	"snap":      "3bccdb46d641a32bc53e9cf556c3641f3dc3b1ce20e04739ac458a7a38900c9a",
 	"wait_for":  "b00565a5e657b892856938de619a93b812db64d8c6e13499dcf8c04eaefbf446",
-	"act":       "30796ad076568c87aced6e5955efbd889a1174e1a0bcbf224dff902b0fc9eace",
+	"act":       "31167cca1001d1e8156470e500064e8b51728dde3705aecc06c78d65e168f69a",
 	"inspect":   "27a5ad9611767269da16193fc7194e1588f0f898f4e83c9a6fe6f7dd8a440a35",
 	"keepalive": "35889d08c9493a83a50cb44c2848d1198f69ec0ae2b1233fc3c8cfb97b1b0970",
 	"end":       "e52c67a84a90a1c59f0518503733e6848e9564e05b5eaac53ccfa3b10f938e6e",
@@ -73,7 +73,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 		}
 		stripDiscoverySchemaDescriptions(schema)
 		if !matchesWorkflowSchema(t, tool.Name, schema) {
-			t.Errorf("%s: structure differs from the pinned baseline (13 tools at 8053230; act at contract 77)", tool.Name)
+			t.Errorf("%s: structure differs from the pinned baseline (13 tools at 8053230; act at contract 78)", tool.Name)
 		}
 		structure = append(structure, toolStructure{tool.Name, schema, tool.ReadOnlyHint})
 	}
@@ -81,7 +81,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const baseline = "e2118ead3bce0bab388b710d1eb9b51462f0c947a21afea77f6dd4a65b7c1f63"
+	const baseline = "6ddbed6c0f573ca61b430ee12207d985ee4f8a63cb41460050ce9087175ff530"
 	if got := fmt.Sprintf("%x", sha256.Sum256(wire)); got != baseline {
 		t.Fatalf("catalog structure digest = %s, want %s", got, baseline)
 	}

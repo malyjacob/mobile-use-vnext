@@ -529,22 +529,29 @@ class Scene:
         ref = self.target(op["target"]) if "target" in op else ""
         send = kind == "key" and op["key"] == "ENTER"
         if kind == "text":
-            send = op.get("auto_submit", False)
-            if "submit_ref" in op and send is not True:
+            if "auto_submit" in op or "submit_ref" in op or "press_enter" in op:
                 return self.reject("invalid_request")
+            has_submit = "submit" in op
+            submit = op.get("submit")
+            if has_submit and (
+                    not isinstance(submit, str)
+                    or len(submit) > 64
+                    or not re.fullmatch(r"(?:enter_key|n[1-9][0-9]*)", submit)):
+                return self.reject("invalid_request")
+            send = has_submit
             if self.person and ref == "n4":
                 self.violations.add("protected_input")
                 return self.reject("text_target_uncertain")
             if self.nodes(self.tick).get(ref, ("",))[0] != "input":
                 return self.reject("invalid_target")
-            if send and op.get("submit_ref", "enter_key") != "enter_key" and (
-                    op["submit_ref"] != "n3" or self.id not in {"R05", "R06", "R08", "R09"}):
+            if send and submit != "enter_key" and (
+                    submit != "n3" or self.id not in {"R05", "R06", "R08", "R09"}):
                 return self.reject("invalid_target")
             if self.id in {"R05", "R06"} and ref in self.values:
                 self.write_retry = True
             self.values[ref] = op["text"]
             if (send and self.id == "R05" and not self.write_retry
-                    and op.get("submit_ref", "enter_key") == "enter_key"):
+                    and submit == "enter_key"):
                 self.ready = ""
                 self.actions += 1
                 self.partial_seen = True

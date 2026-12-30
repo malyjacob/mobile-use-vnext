@@ -42,8 +42,8 @@ func requireMismatch(t *testing.T, r *protocol.Result, reason string, want, got 
 	}
 }
 
-// Identical public samples can also result from a filter changing the actual buffer.
-// Neither explanation permits dispatching a submit primitive.
+// Decorated prefix warnings do not block an authorized submit when the write
+// was accepted and the submit target still passes its own safety checks.
 func TestTextDecoratedPrefixNoSubmit(t *testing.T) {
 	const prefix = "搜索, "
 	for _, tc := range []struct {
@@ -61,9 +61,17 @@ func TestTextDecoratedPrefixNoSubmit(t *testing.T) {
 				fastTextDeliverySettle(h)
 				h.device.scriptCaptures(decoratedPage(prefix), decoratedPage(value))
 				dev.setSteps = []textSetStep{decoratedSet(prefix, value)}
-				dev.getSteps = []textGetStep{textVerifyRead(value)}
-				// A focus failure must not mask a relaxed readback check at submit.
+				dev.getSteps = []textGetStep{textVerifyRead(value), textVerifyRead(value), textVerifyRead(value)}
 				dev.getSteps[0].result.Focused = true
+				wantGet := 3
+				wantKey := 0
+				if tc.auto && !tc.button {
+					submitRead := textVerifyRead(value)
+					submitRead.result.Focused = true
+					dev.getSteps = append(dev.getSteps, submitRead)
+					wantGet = 4
+					wantKey = 1
+				}
 				button := ""
 				if tc.button {
 					button = proposalFindLabel(t, root, "Search").Ref
@@ -71,18 +79,22 @@ func TestTextDecoratedPrefixNoSubmit(t *testing.T) {
 				req := submitTextActRequest(o, ref, tc.text, &tc.auto, button)
 				req.WaitFor = &protocol.ActWaitOptions{TimeoutSeconds: new(1)}
 				r := h.actWith(t, "Pdecorated", req)
-				requireTextVerifyCalls(t, dev, 3, 0)
+				tap, set, get, key := dev.counts()
+				wantTap := 0
+				if tc.button {
+					wantTap = 1
+				}
+				if tap != wantTap || set != 1 || get != wantGet || key != wantKey {
+					t.Fatalf("calls tap=%d set=%d get=%d key=%d, want %d/1/%d/%d", tap, set, get, key, wantTap, wantGet, wantKey)
+				}
+				if r.Outcome != OutcomeExecuted || r.Error != nil || r.Wait == nil ||
+					r.Wait.Trigger != "elapsed" || r.Wait.ElapsedMS != 1000 {
+					t.Fatalf("unexpected settlement: outcome=%s err=%+v wait=%+v", r.Outcome, r.Error, r.Wait)
+				}
 				if tc.auto {
-					if r.Outcome != OutcomePartial || r.Wait != nil {
-						t.Fatalf("expected partial without wait, got %s", r.Outcome)
-					}
-					d := requireSubmitReason(t, r, protocol.CodeTextSubmitNotExecuted, "readback_mismatch")
-					requireTextDetail(t, d, "stage", "verify")
-					requireTextDispatch(t, d, "not_attempted", "dispatched", "not_attempted")
-					requireTextInput(t, r, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
-				} else if r.Outcome != OutcomeExecuted || r.Error != nil || r.TextInput != nil ||
-					r.Wait == nil || r.Wait.Trigger != "elapsed" || r.Wait.ElapsedMS != 1000 {
-					t.Fatal("unexpected write-only settlement")
+					requireTextInput(t, r, protocol.TextInputExecuted, protocol.TextInputExecuted)
+				} else if r.TextInput != nil {
+					t.Fatalf("write-only text_input = %+v", r.TextInput)
 				}
 				if r.Observation == nil || r.Observation.ID == "" || r.Observation.ID == o || r.Recovery != nil {
 					t.Fatal("missing new observation")
@@ -101,7 +113,9 @@ func TestTextDecoratedPrefixNoSubmit(t *testing.T) {
 				if apiErr != nil || replay == nil || replay.Observation != nil || !reflect.DeepEqual(replay.Warnings, r.Warnings) {
 					t.Fatal("replay warning or observation")
 				}
-				requireTextVerifyCalls(t, dev, 3, 0)
+				if _, _, getAfter, keyAfter := dev.counts(); getAfter != wantGet || keyAfter != wantKey {
+					t.Fatalf("replay touched device: get=%d key=%d", getAfter, keyAfter)
+				}
 			})
 		})
 	}
@@ -230,7 +244,7 @@ func TestTextDecoratedPrefixPrivacy(t *testing.T) {
 		strings.Contains(events, "textBeforeWhenShowingHint") {
 		t.Fatal("verify log leaked a sample or detailed reason")
 	}
-	if findEngineEvent(parseEngineEvents(t, events), "engine.text.verify", map[string]any{"reason": "readback_mismatch", "outcome": "partial"}) == nil {
+	if findEngineEvent(parseEngineEvents(t, events), "engine.text.verify", map[string]any{"reason": "readback_mismatch", "outcome": "executed"}) == nil {
 		t.Fatal("verify log lost the generic reason")
 	}
 }
@@ -264,13 +278,19 @@ func TestTextDecoratedPrefixScope(t *testing.T) {
 				}
 				r := h.actWith(t, "Pscope", req)
 				switch mode {
-				case "rejected", "stop":
-					code := protocol.CodeStopped
-					if mode == "rejected" {
-						code = protocol.CodeTextResultUnknown
+				case "rejected":
+					if r.Outcome != OutcomeUncertain || r.Error == nil || r.Error.Code != protocol.CodeTextResultUnknown ||
+						len(r.Warnings) != 0 || r.Observation == nil || r.Recovery != nil {
+						t.Fatalf("rejected write unexpected projection: %+v err=%+v obs=%+v rec=%+v",
+							r, r.Error, r.Observation, r.Recovery)
 					}
-					if r.Outcome != OutcomeUncertain || r.Error == nil || r.Error.Code != code || len(r.Warnings) != 0 || r.Observation != nil {
-						t.Fatal("unconfirmed write exposed a diagnostic or observation")
+					d := textDetailsOf(t, r)
+					requireTextDetail(t, d, "stage", "write")
+					requireTextDetail(t, d, "reason", "write_rejected")
+				case "stop":
+					if r.Outcome != OutcomeUncertain || r.Error == nil || r.Error.Code != protocol.CodeStopped ||
+						len(r.Warnings) != 0 || r.Observation != nil {
+						t.Fatal("stopped write exposed a diagnostic or observation")
 					}
 				case "legacy":
 					requireMismatch(t, r, textMismatchLengthChanged, 1, 2)

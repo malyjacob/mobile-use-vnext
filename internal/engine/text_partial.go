@@ -419,3 +419,149 @@ func (e *Engine) finishTextFocusUnconfirmedTerminal(work *workState, op *operati
 	}
 	return result
 }
+
+// isWriteRejectedError recognizes the terminated single-candidate write whose
+// control explicitly rejected ACTION_SET_TEXT (accepted=false). Both the
+// already-focused fast path (not_attempted) and tapped focus (dispatched) qualify.
+func isWriteRejectedError(apiErr *protocol.APIError) bool {
+	if apiErr == nil || apiErr.Code != protocol.CodeTextResultUnknown ||
+		apiErr.HTTPStatus != 409 || apiErr.Outcome != OutcomeUncertain || apiErr.Details == nil {
+		return false
+	}
+	stage, _ := apiErr.Details["stage"].(string)
+	reason, _ := apiErr.Details["reason"].(string)
+	count, ok := apiErr.Details["candidate_count"].(int)
+	if stage != textStageWrite || reason != textReasonWriteRejected || !ok || count != 1 {
+		return false
+	}
+	dispatch, ok := apiErr.Details["dispatch"].(map[string]any)
+	if !ok {
+		return false
+	}
+	focus := dispatch["focus"]
+	return (focus == textDispatchNotAttempted || focus == textDispatchDispatched) &&
+		dispatch["write"] == textDispatchDispatched &&
+		dispatch["submit"] == textDispatchNotAttempted
+}
+
+// writeRejectedOutcome recognizes a finished write_rejected uncertain result by
+// its saved public error facts.
+func writeRejectedOutcome(op *operationState) bool {
+	if op == nil || op.Kind != "act" || op.ActAction != "text" ||
+		op.Outcome != OutcomeUncertain || op.Error == nil {
+		return false
+	}
+	if op.Error.Code != protocol.CodeTextResultUnknown || op.Error.Details == nil {
+		return false
+	}
+	stage, _ := op.Error.Details["stage"].(string)
+	reason, _ := op.Error.Details["reason"].(string)
+	return stage == textStageWrite && reason == textReasonWriteRejected
+}
+
+// finishTextWriteRejected delivers the settled current page after a terminated
+// rejected write (accepted=false), using the ActTextWrite settle tier while the
+// original authority still holds.
+func (e *Engine) finishTextWriteRejected(work *workState, op *operationState,
+	session *sessionState, prevObs *observationState, writeEndedAt time.Time,
+	dispatchErr *protocol.APIError, wantImage bool) *protocol.Result {
+	e.clearDispatchUnknown(work)
+	e.mu.Lock()
+	revoked, deadline := e.textDeliveryAuthorityLocked(work, time.Now())
+	e.mu.Unlock()
+	var public *protocol.Observation
+	if !revoked && !deadline {
+		if writeEndedAt.IsZero() {
+			writeEndedAt = time.Now()
+		}
+		work.SettleAnchor = writeEndedAt
+		policy := e.actSettlePolicy(settleActionTextWrite)
+		var postErr *protocol.APIError
+		public, _, postErr = e.captureAndPublishWithOptions(work.Ctx, work, session, false,
+			wantImage, "act", nil, prevObs, &policy, false)
+		if postErr != nil || !deliveredReadyObservation(public) {
+			public = nil
+		}
+	}
+	return e.finishTextWriteRejectedTerminal(work, op, public, dispatchErr)
+}
+
+// finishTextWriteRejectedTerminal saves the one terminal fact of a
+// write_rejected action. STOP wins as control_revoked without candidate_count;
+// a live session whose work budget ran out keeps write_rejected with count=1.
+func (e *Engine) finishTextWriteRejectedTerminal(work *workState, op *operationState,
+	public *protocol.Observation, dispatchErr *protocol.APIError) *protocol.Result {
+	if op == nil {
+		return &protocol.Result{Outcome: OutcomeUncertain}
+	}
+	if dispatchErr == nil || dispatchErr.Code == "" {
+		dispatchErr = e.textError(op, 409, protocol.CodeTextResultUnknown,
+			textWriteRejectedMessage, textStageWrite, textReasonWriteRejected,
+			OutcomeUncertain, intPointer(1))
+	}
+	dispatchErr.Outcome = OutcomeUncertain
+	if dispatchErr.HTTPStatus == 0 {
+		dispatchErr.HTTPStatus = 409
+	}
+
+	now := time.Now()
+	delivered := false
+	revokedTerminal := false
+	e.mu.Lock()
+	if op.State == OperationFinished {
+		public = nil
+		revokedTerminal = op.Error != nil && op.Error.Code == protocol.CodeStopped
+	} else {
+		revoked, deadline := e.textDeliveryAuthorityLocked(work, now)
+		phase := "write_rejected"
+		errToSave := dispatchErr
+		switch {
+		case revoked:
+			phase = "write_rejected_revoked"
+			revokedTerminal = true
+			public = nil
+			errToSave = e.textErrorLocked(op, 409, protocol.CodeStopped, "原工作已撤销",
+				textStageWrite, textReasonAuthorizationRevoked, OutcomeUncertain, nil)
+		case deadline:
+			public = nil
+			errToSave = dispatchErr
+		}
+		if !revokedTerminal && !deadline && public != nil {
+			if deliveredReadyObservation(public) && e.textDeliveryReadyLocked(op, public, now) {
+				op.Delivered = true
+				delivered = true
+			} else {
+				public = nil
+			}
+		} else if !revokedTerminal && !deadline {
+			public = nil
+		}
+		e.finishOperationLocked(op, OutcomeUncertain, phase, errToSave)
+	}
+	outcome := op.Outcome
+	recovery := op.Recovery
+	var savedErr *protocol.Error
+	if op.Error != nil {
+		cloned := *op.Error
+		cloned.Details = protocol.CloneErrorDetails(op.Error.Details)
+		savedErr = &cloned
+	}
+	e.mu.Unlock()
+
+	if delivered && public != nil {
+		e.logDelivery(work, "published_write_rejected", "", treeFormat(public))
+	}
+	result := e.newResult(op)
+	result.Outcome = outcome
+	if savedErr != nil {
+		result.Error = savedErr
+	}
+	if !revokedTerminal && public != nil {
+		result.Observation = public
+	}
+	result.Recovery = recovery
+	if revokedTerminal {
+		e.addSessionIfEnded(result)
+	}
+	return result
+}

@@ -31,7 +31,7 @@ func TestDecodeActDoubleTapSchema(t *testing.T) {
 			}
 			if op.Direction != "" || op.Amount != "" ||
 				op.From != nil || op.To != nil || op.Key != "" || op.Text != "" ||
-				op.DurationMS != 0 || op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef ||
+				op.DurationMS != 0 || op.HasBubble || op.HasSubmit || op.Submit != "" ||
 				op.HasModifiers || op.Modifiers != nil {
 				t.Fatalf("double_tap carried a foreign member: %#v", op)
 			}
@@ -77,8 +77,9 @@ func TestDecodeActDoubleTapSchema(t *testing.T) {
 		{"bubble true", `{"kind":"double_tap","target":{"x":1,"y":2},"bubble":true}`},
 		{"bubble false", `{"kind":"double_tap","target":{"x":1,"y":2},"bubble":false}`},
 		{"bubble null", `{"kind":"double_tap","target":{"x":1,"y":2},"bubble":null}`},
-		{"auto_submit false", `{"kind":"double_tap","target":{"x":1,"y":2},"auto_submit":false}`},
-		{"submit_ref", `{"kind":"double_tap","target":{"x":1,"y":2},"submit_ref":"enter_key"}`},
+		{"submit", `{"kind":"double_tap","target":{"x":1,"y":2},"submit":"enter_key"}`},
+		{"auto_submit retired", `{"kind":"double_tap","target":{"x":1,"y":2},"auto_submit":false}`},
+		{"submit_ref retired", `{"kind":"double_tap","target":{"x":1,"y":2},"submit_ref":"enter_key"}`},
 		{"unknown member", `{"kind":"double_tap","target":{"x":1,"y":2},"count":2}`},
 	}
 	for _, tc := range rejected {
@@ -129,7 +130,7 @@ func TestDecodeActPinchSchema(t *testing.T) {
 			}
 			if op.From != nil || op.To != nil || op.Key != "" ||
 				op.Text != "" || op.DurationMS != 0 || op.HasBubble ||
-				op.HasAutoSubmit || op.HasSubmitRef || op.HasModifiers || op.Modifiers != nil {
+				op.HasSubmit || op.Submit != "" || op.HasModifiers || op.Modifiers != nil {
 				t.Fatalf("pinch carried a foreign member: %#v", op)
 			}
 		})
@@ -177,8 +178,9 @@ func TestDecodeActPinchSchema(t *testing.T) {
 		{"duration", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","duration_ms":300}`},
 		{"bubble true", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","bubble":true}`},
 		{"bubble false", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","bubble":false}`},
-		{"auto_submit false", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","auto_submit":false}`},
-		{"submit_ref", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","submit_ref":"enter_key"}`},
+		{"submit", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","submit":"enter_key"}`},
+		{"auto_submit retired", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","auto_submit":false}`},
+		{"submit_ref retired", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","submit_ref":"enter_key"}`},
 		{"unknown member", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","count":2}`},
 	}
 	for _, tc := range rejected {
@@ -310,8 +312,9 @@ func TestActGestureEncoderRejectsInvalidShapes(t *testing.T) {
 		{Type: "double_tap", Target: point, Text: "x"},
 		{Type: "double_tap", Target: point, DurationMS: 300},
 		{Type: "double_tap", Target: point, Bubble: false, HasBubble: true},
-		{Type: "double_tap", Target: point, AutoSubmit: false, HasAutoSubmit: true},
-		{Type: "double_tap", Target: point, SubmitRef: "enter_key", HasSubmitRef: true},
+		{Type: "double_tap", Target: point, Submit: "enter_key", HasSubmit: true},
+		{Type: "double_tap", Target: point, Submit: "enter_key"},
+		{Type: "double_tap", Target: point, HasSubmit: true},
 		{Type: "pinch", Direction: GestureDirectionExpand},
 		{Type: "pinch", Target: &Target{UseRef: true, Ref: "n1"}, Direction: GestureDirectionExpand},
 		{Type: "pinch", Target: point},
@@ -326,9 +329,11 @@ func TestActGestureEncoderRejectsInvalidShapes(t *testing.T) {
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand, DurationMS: 300},
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand, Bubble: true, HasBubble: true},
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand,
-			AutoSubmit: true, HasAutoSubmit: true},
+			Submit: "enter_key", HasSubmit: true},
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand,
-			SubmitRef: "enter_key", HasSubmitRef: true},
+			Submit: "enter_key"},
+		{Type: "pinch", Target: point, Direction: GestureDirectionExpand,
+			HasSubmit: true},
 	}
 	for index, operation := range operations {
 		if _, err := (&ActRequest{Reference: "O1", Operation: operation}).Encode(); err == nil {

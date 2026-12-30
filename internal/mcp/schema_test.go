@@ -50,7 +50,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 			"motion starting at action confirmation", "without rotating", "crop=[l,t,r,b]", "full screen when absent"},
 		{"Act, verify, and recover", "Explore with plain `act`", "`wait_for` at the top level",
 			"starts after confirmed execution, default 5s", "may predate the action", "share `target`/`state`",
-			"unique` counts targets before state", "stable=true` cannot prove readiness", "auto_submit=false", "auto_submit=true",
+			"unique` counts targets before state", "stable=true` cannot prove readiness", "omit `submit`", "submit=\"n...\"", "submit=\"enter_key\"", "multiline editors usually insert a newline",
 			"never submit again after automatic success", "omitted on `ok`+`executed` without `state`", "`tree_change`",
 			"`unchanged`/`detail_only`/`matched_base`", "`visual_change` alone never justify repeating an action",
 			"Read `error.message` and `note` lines", "recovery entry=... ref=...", "Never repeat an `executed` action",
@@ -72,7 +72,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 			}
 		}
 	}
-	for _, fragment := range []string{"auto_submit=false", "auto_submit=true"} {
+	for _, fragment := range []string{"omit `submit`", "submit=\"n...\"", "submit=\"enter_key\""} {
 		requireTestContains(t, sections[3], fragment)
 	}
 	for _, retired := range []string{
@@ -92,7 +92,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"result v3",
 		"floor(l+", "floor(t+",
 		"suspected_decorated_prefix", "focus_unconfirmed",
-		"text_readback_mismatch", "text_readback_unavailable", "text_focus_conflict",
+		"text_readback_mismatch", "text_readback_unavailable", "text_focus_conflict", "text_enter_newline",
 		"end_refused_borrowed", "allow_borrowed=true", "retry_parameter",
 	} {
 		if strings.Contains(instructions, retired) {
@@ -431,9 +431,9 @@ var descriptionDecisions = map[string][]string{
 		"wait_for at the top level", "watch={fps,frames}", "motion from action confirmation",
 		"bubble (default true) and assume_action (default false) are ref-only",
 		"independent evidence the target itself responds", "never use routinely or to bypass a safety error", "Verify the effect before retrying.", "never force coordinates through blockers",
-		"auto_submit=false (default) leaves drafts unsent",
-		"auto_submit=true allows one authorized submit",
-		"submit_ref requires explicit auto_submit=true",
+		"Omit submit (default) to leave drafts unsent",
+		"pass submit=\"n...\" for one authorized visible button click (no ENTER fallback)",
+		"submit=\"enter_key\" only for single-line Enter-submit fields (multiline editors usually insert a newline)",
 		"never re-submit after automatic success", "follow error.message and note lines"},
 	"inspect": {"stored details of a retained O", "without refreshing the screen", "preserves O",
 		"active-session read renews lease", "detailed-only nodes",
@@ -486,8 +486,8 @@ func TestDescriptionCounterexamples(t *testing.T) {
 		{"snap", "on target_changed, stale_screen, or foreground_changed, refresh with observe", "on target_changed, stale_screen, or foreground_changed, reuse the old ref"},
 		{"notify", "state=queued confirms queuing only", "state=queued confirms delivery"},
 		{"act", "never use routinely or to bypass a safety error", "use on every tap"},
-		{"act", "submit_ref requires explicit auto_submit=true", "submit_ref is always allowed"},
-		{"act", "auto_submit=true allows one authorized submit", "auto_submit=true allows repeated submits"},
+		{"act", "submit=\"n...\" for one authorized visible button click (no ENTER fallback)", "submit=\"n...\" falls back to ENTER"},
+		{"act", "submit=\"enter_key\" only for single-line Enter-submit fields (multiline editors usually insert a newline)", "submit=\"enter_key\" works on all editors"},
 	} {
 		d := testDefinitionByName(t, tc.name).description
 		if len(missingDecisions(tc.name, d)) != 0 || len(missingDecisions(tc.name, strings.Replace(d, tc.before, tc.after, 1))) == 0 {

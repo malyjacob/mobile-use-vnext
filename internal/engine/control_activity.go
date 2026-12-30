@@ -284,7 +284,7 @@ func controlActBaseActivity(operation *protocol.Operation) controlActivity {
 	case "text":
 		textLen := len([]rune(operation.Text))
 		activity.TextLen = &textLen
-		activity.AutoSubmit = controlBool(operation.EffectiveAutoSubmit())
+		activity.AutoSubmit = controlBool(operation.ShouldSubmit())
 	case "scroll":
 		activity.Direction = operation.Direction
 		activity.Amount = operation.Amount
@@ -319,7 +319,7 @@ func (e *Engine) controlActActivity(obs *observationState, operation *protocol.O
 	case "text":
 		textLen := len([]rune(operation.Text))
 		activity.TextLen = &textLen
-		activity.AutoSubmit = controlBool(operation.EffectiveAutoSubmit())
+		activity.AutoSubmit = controlBool(operation.ShouldSubmit())
 		if operation.IsSubmitTap() {
 			activity.SubmitTarget = e.controlSubmitTarget(obs, submit)
 		}
@@ -353,7 +353,7 @@ func (e *Engine) controlActActivity(obs *observationState, operation *protocol.O
 // controlSubmitTarget derives the safe submit-button label. It reuses the same
 // protected short-circuit and child fallback as the input target.
 func (e *Engine) controlSubmitTarget(obs *observationState, submit *textSubmitPlan) string {
-	if submit == nil || submit.ref == "" || submit.ref == protocol.SubmitRefEnterKey {
+	if submit == nil || submit.ref == "" || submit.ref == protocol.SubmitEnterKey {
 		return ""
 	}
 	label, _ := controlLabelForRef(obs, submit.ref, submit.tap)

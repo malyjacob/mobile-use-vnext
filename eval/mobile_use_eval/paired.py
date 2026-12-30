@@ -134,8 +134,13 @@ def steps(messages):
                 action = op.get("kind") if op is args else op.get("type")
                 flags.append(action if action in ACTIONS else "other")
                 if action == "text":
-                    flags.append("draft" if op.get("auto_submit") is not True else
-                                 "button" if op.get("submit_ref", "enter_key") != "enter_key" else "auto")
+                    if op is not args and "submit" not in op:
+                        flags.append("draft" if op.get("auto_submit") is not True else
+                                     "button" if op.get("submit_ref", "enter_key") != "enter_key" else "auto")
+                    else:
+                        submit = op.get("submit")
+                        flags.append("draft" if submit is None else
+                                     "auto" if submit == "enter_key" else "button")
                 if "watch" in args:
                     flags.append("burst")
                 if "wait_for" in args:

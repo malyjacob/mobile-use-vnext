@@ -223,7 +223,7 @@ func TestActWaitTextStages(t *testing.T) {
 					dev.setSteps[0].result = exactText("a b")
 					dev.getSteps = []textGetStep{textVerifyRead("a b"), textVerifyRead("a b"), textVerifyRead("a b")}
 				} else if step == "partial" {
-					dev.getSteps[1] = textVerifyRead("different")
+					dev.getSteps[1] = textGetStep{result: device.TextResult{CandidateCount: 2}}
 				}
 				req.WaitFor = &protocol.ActWaitOptions{TimeoutSeconds: new(1)}
 				r := h.actWith(t, "Ptext", req)

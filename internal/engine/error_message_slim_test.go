@@ -22,8 +22,8 @@ const (
 	slimMsgTextTargetFocusUnconfirmed = "聚焦点击已派发但未确认焦点，未写入文字；若已返回新 ready O 请直接读新页，否则按 recovery 核验现场"
 	slimMsgActionFocusUnconfirmed     = "聚焦点击已派发但结果超时未确认，未写入文字；请查 status(P) 或按 recovery 核验现场，勿盲目重写"
 
-	slimMsgTextSubmitVerifyNotExecuted = "文字已写入、提交未执行（读回核验未通过）；若已返回新 O 请先读新页（否则 observe 刷新）核对可见全文与目标，勿删前缀或盲目重写，确认无误且授权仍在后再单独补交"
-	slimMsgTextSubmitNotExecuted       = "文字已写入、提交未执行（提交目标或上下文未确认）；若已返回新 O 请先读新页（否则按 recovery 刷新）核对全文与按钮，仅确认未提交且授权仍在时单独补交，勿重写文字"
+	slimMsgTextWriteRejected     = "目标控件拒绝了文本写入，结果无法确认；若已返回新 ready O 请先核对现场，勿盲目重复写入，必要时改用按键等受控方式"
+	slimMsgTextSubmitNotExecuted = "文字已写入、提交未执行（提交目标或上下文未确认）；若已返回新 O 请先读新页（否则按 recovery 刷新）核对全文与按钮，仅确认未提交且授权仍在时单独补交，勿重写文字"
 
 	slimMsgSnapTargetChanged     = "截图目标已变化且未返回新 O；请先 observe 刷新并重新定位，勿沿用旧 ref 或用普通截图代替定位"
 	slimMsgSnapForegroundChanged = "截图目标的前台或任务已变化且未返回新 O；请先 observe 辨认当前窗口与弹窗，勿跨任务沿用旧目标"
@@ -505,31 +505,29 @@ func TestErrorMessageSlimCanaryFlows(t *testing.T) {
 		requireTextDispatch(t, details, "unknown", "not_attempted", "not_attempted")
 	})
 
-	t.Run("text_submit_not_executed_verify_stage", func(t *testing.T) {
-		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+	t.Run("text_write_rejected_uncertain", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, canaryPage))
 		fastTextDeliverySettle(h)
 		h.device.scriptCaptures(twoTierPage(true, true, false, canaryActual))
 		actual := canaryActual
 		dev.setSteps = []textSetStep{{result: device.TextResult{
-			CandidateCount: 1, Value: &actual, Issued: true, Accepted: true,
+			CandidateCount: 1, Value: &actual, Issued: true, Accepted: false,
 			Focused: true, Receipt: device.DispatchTerminated,
 		}}}
-		dev.getSteps = []textGetStep{
-			textVerifyRead(actual), textVerifyRead(actual), textVerifyRead(actual),
-		}
 		auto := true
-		result := h.actWith(t, "PslimCanaryVerifyPartial",
+		result := h.actWith(t, "PslimCanaryWriteRejected",
 			textFlowRequest(obsRef, ref, canaryExpected, &auto))
-		if result == nil || result.Outcome != OutcomePartial || result.Error == nil ||
-			result.Error.Code != protocol.CodeTextSubmitNotExecuted {
-			t.Fatalf("verify partial result = %+v", result)
+		if result == nil || result.Outcome != OutcomeUncertain || result.Error == nil ||
+			result.Error.Code != protocol.CodeTextResultUnknown {
+			t.Fatalf("write rejected result = %+v", result)
 		}
-		requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitVerifyNotExecuted,
-			canaryActual, canaryExpected, canaryPage, "PslimCanaryVerifyPartial")
+		requireControlledMessage(t, result.Error.Message, slimMsgTextWriteRejected,
+			canaryActual, canaryExpected, canaryPage, "PslimCanaryWriteRejected")
 		details := textDetailsOf(t, result)
-		requireTextDetail(t, details, "stage", "verify")
-		requireTextDetail(t, details, "reason", "readback_mismatch")
-		requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
+		requireTextDetail(t, details, "stage", "write")
+		requireTextDetail(t, details, "reason", "write_rejected")
+		requireTextDetail(t, details, "candidate_count", 1)
+		requireTextInput(t, result, protocol.TextInputUncertain, protocol.TextInputNotExecuted)
 	})
 
 	t.Run("text_submit_not_executed_submit_stage", func(t *testing.T) {

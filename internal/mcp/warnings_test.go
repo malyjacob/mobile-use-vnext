@@ -15,7 +15,7 @@ func TestWarningsTestDecoderStrict(t *testing.T) {
 		"warning code=ambiguous_point code=overlapped_point",
 		"warning refs=n1 code=ambiguous_point",
 		"warning code=ambiguous_point\nwarning code=ambiguous_point",
-		"warning code=ambiguous_point\nwarning code=overlapped_point\nwarning code=overlapped_trajectory\nwarning code=text_focus_conflict stage=focus reason=multiple_focused_editors\nwarning code=text_readback_unavailable stage=verify reason=node_stale",
+		"warning code=ambiguous_point\nwarning code=overlapped_point\nwarning code=overlapped_trajectory\nwarning code=text_focus_conflict stage=focus reason=multiple_focused_editors\nwarning code=text_readback_unavailable stage=verify reason=node_stale\nwarning code=text_enter_newline stage=submit reason=newline_inserted",
 		"warning code=ambiguous_point\njson v1 path=\"/warnings\" value=null",
 		"json v1 path=\"/warnings\" value=null\nwarning code=ambiguous_point",
 		"json v1 path=\"/warnings\" value=[null]\nwarning code=ambiguous_point",
@@ -53,6 +53,7 @@ func TestWarningsModeParity(t *testing.T) {
 		{Code: "text_focus_conflict", Stage: "focus", Reason: "multiple_focused_editors", Refs: []string{"n3708"}},
 		{Code: "text_readback_mismatch", Stage: "verify", Reason: "whitespace_normalized", ExpectedLen: &expectedLen, ActualLen: &actualLen},
 		{Code: "text_readback_unavailable", Stage: "verify", Reason: "node_stale"},
+		{Code: "text_enter_newline", Stage: "submit", Reason: "newline_inserted"},
 	}} {
 		source := &protocol.Result{OperationID: "P1", Outcome: "executed", AutoRecovery: &protocol.AutoRecoveryView{Strategy: protocol.AutoRecoveryTransientRetry, Attempts: 2}, Warnings: warnings, TargetReference: "O2"}
 		before := rmfResultBytes(t, source)
@@ -150,7 +151,7 @@ func TestWarningsDecoratedPrefixModes(t *testing.T) {
 }
 
 func TestWarningsWholeFieldFallback(t *testing.T) {
-	for _, raw := range []string{`null`, `[]`, `[{"code":"ambiguous_point"},{"code":"bad"}]`, `[{"code":"ambiguous_point"},{"code":"ambiguous_point"}]`, `[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"}]`, `[{"code":"overlapped_point","refs":[]}]`, `[{"code":"overlapped_point","refs":["n1","n1"]}]`, `[{"code":"overlapped_point","future":true}]`, `[{"code":"overlapped_point","code":"ambiguous_point"}]`, `[{"code":"text_readback_mismatch","stage":"verify","reason":"length_changed","expected_len":3}]`} {
+	for _, raw := range []string{`null`, `[]`, `[{"code":"ambiguous_point"},{"code":"bad"}]`, `[{"code":"ambiguous_point"},{"code":"ambiguous_point"}]`, `[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"},{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted"}]`, `[{"code":"overlapped_point","refs":[]}]`, `[{"code":"overlapped_point","refs":["n1","n1"]}]`, `[{"code":"overlapped_point","future":true}]`, `[{"code":"overlapped_point","code":"ambiguous_point"}]`, `[{"code":"text_readback_mismatch","stage":"verify","reason":"length_changed","expected_len":3}]`} {
 		text, err := encodeResultText([]byte(`{"warnings":`+raw+`}`), false, "")
 		if err != nil {
 			t.Fatal(err)

@@ -828,7 +828,7 @@ func TestActOutcomes(t *testing.T) {
 		result := callTestTool(t, session, "act", map[string]any{
 			"reference": "O1",
 			"kind":      "text", "target": map[string]any{"ref": "n1"}, "text": "x",
-			"auto_submit": true, "submit_ref": "enter_key",
+			"submit": "enter_key",
 		})
 		if !result.IsError {
 			t.Fatal("partial act should be an error")

@@ -110,8 +110,7 @@ func TestActCoordinateTextRevalidationRelaxesEditableValue(t *testing.T) {
 		Operation: protocol.Operation{
 			Type:       "text",
 			Text:       "new value",
-			Target:     &protocol.Target{X: 500, Y: 350},
-			AutoSubmit: false, HasAutoSubmit: true,
+			Target: &protocol.Target{X: 500, Y: 350},
 		},
 	}
 	result := h.actWith(t, "Ptextpointrelax", request)

@@ -701,7 +701,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "1f76fa2ed10eea34800205e5366a0cf03a9105a78d3dca8071ee5f981444dc28"
+	const baseline = "5b341774621ddf3e1b2b0305b140f50605c72711cb83f48b0c5bb8e21446c4a1"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}
@@ -782,7 +782,7 @@ func TestHTTPTextErrorDetailsAcrossModes(t *testing.T) {
 	})
 	a := &adapter{client: newTestDeviceClient(t, fake)}
 	execution := a.run(context.Background(), testDefinitionByName(t, "act"),
-		[]byte(`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false}`))
+		[]byte(`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x"}`))
 	if execution.result == nil || execution.result.Error == nil {
 		t.Fatalf("HTTP text failure was not projected: %#v", execution)
 	}

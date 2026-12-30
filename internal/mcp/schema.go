@@ -56,7 +56,7 @@ Read ` + "`" + `fg=package#task` + "`" + ` and ` + "`" + `screen=WxH@display_id`
 # Act, verify, and recover
 
 - Explore with plain ` + "`" + `act` + "`" + `; attach ` + "`" + `wait_for` + "`" + ` at the top level only for a known signal (starts after confirmed execution, default 5s; first match may predate the action). ` + "`" + `inspect` + "`" + `, ` + "`" + `wait_for` + "`" + `, and ` + "`" + `act.wait_for` + "`" + ` share ` + "`" + `target` + "`" + `/` + "`" + `state` + "`" + ` on compact objects (` + "`" + `unknown` + "`" + ` != ` + "`" + `false` + "`" + `; ` + "`" + `unique` + "`" + ` counts targets before state; ` + "`" + `stable=true` + "`" + ` cannot prove readiness).
-- Default ` + "`" + `text` + "`" + ` is write-only (` + "`" + `auto_submit=false` + "`" + `). Set ` + "`" + `auto_submit=true` + "`" + ` only for one authorized submission; never submit again after automatic success.
+- Default ` + "`" + `text` + "`" + ` is write-only (omit ` + "`" + `submit` + "`" + `). For one authorized submission, pass ` + "`" + `submit="n..."` + "`" + ` (visible button ref, no ENTER fallback) or ` + "`" + `submit="enter_key"` + "`" + ` (single-line Enter-submit fields only; multiline editors usually insert a newline); never submit again after automatic success.
 - Separate execution (` + "`" + `outcome` + "`" + `, omitted on ` + "`" + `ok` + "`" + `+` + "`" + `executed` + "`" + ` without ` + "`" + `state` + "`" + `), observation, ` + "`" + `wait` + "`" + `/` + "`" + `image` + "`" + `/` + "`" + `act_watch` + "`" + `, and the user's goal. ` + "`" + `tree_change` + "`" + ` (` + "`" + `unchanged` + "`" + `/` + "`" + `detail_only` + "`" + `/` + "`" + `matched_base` + "`" + `) and ` + "`" + `visual_change` + "`" + ` alone never justify repeating an action. Read ` + "`" + `error.message` + "`" + ` and ` + "`" + `note` + "`" + ` lines on warnings, crops, queues, or failures for exact handling.
 - Follow ` + "`" + `recovery entry=... ref=...` + "`" + ` (replace abstract ` + "`" + `O` + "`" + `/` + "`" + `P` + "`" + ` with the real full ID). Never repeat an ` + "`" + `executed` + "`" + ` action for a missing tree or image; on ` + "`" + `partial` + "`" + `/` + "`" + `uncertain` + "`" + `, check ` + "`" + `status(P)` + "`" + ` and the current page and stop if duplication is possible; an unknown ` + "`" + `P` + "`" + ` cannot rule out dispatch. Stop input after STOP, revocation, or expiry; dispatched commands may still take effect.
 
@@ -363,7 +363,7 @@ var toolCatalog = []toolDefinition{
 			"- Evidence: plain act to explore; attach wait_for at the top level for a known signal (default 5s; {} delays 5s; full inside wait_for, image at top level). Use image=true for final look, or watch={fps,frames} for motion from action confirmation (omit wait_for and image=true; image=false allowed).\n" +
 			"- Actions (one kind):\n" +
 			"  - tap / long_press: target {ref} or {x,y}; bubble (default true) and assume_action (default false) are ref-only. Assume only with independent evidence the target itself responds; never use routinely or to bypass a safety error. Verify the effect before retrying. Prefer the node's own action; check declared/inferred taps and never force coordinates through blockers.\n" +
-			"  - text: focuses and replaces field (\"\" clears). auto_submit=false (default) leaves drafts unsent; auto_submit=true allows one authorized submit (omit submit_ref for ENTER, or pass button ref with no ENTER fallback; submit_ref requires explicit auto_submit=true). Write-only omits text_input; never re-submit after automatic success. Involve the user for protected input.\n" +
+			"  - text: focuses and replaces field (\"\" clears). Omit submit (default) to leave drafts unsent; pass submit=\"n...\" for one authorized visible button click (no ENTER fallback), or submit=\"enter_key\" only for single-line Enter-submit fields (multiline editors usually insert a newline). Write-only omits text_input; never re-submit after automatic success. Involve the user for protected input.\n" +
 			"  - swipe: from/to pixels, optional duration_ms (50-2000, default 300).\n" +
 			"  - scroll: target ({ref} of scroll container or item inside it, or {x,y}), content direction to reveal, optional amount (default page). Compare edge items with effect (missing = unknown).\n" +
 			"  - key: 59-key name, optional 1-4 distinct modifiers (HOME/APP_SWITCH forbid modifiers; HOME/APP_SWITCH/META require primary mode).\n" +
@@ -573,7 +573,7 @@ var toolCatalog = []toolDefinition{
         "double_tap",
         "pinch"
       ],
-      "description": "Only use fields for the selected action. tap/long_press: target, optional bubble and assume_action. text: target and text, optional auto_submit and submit_ref. swipe: from and to, optional duration_ms. scroll: target (scroll container, item inside it, or x,y) and direction, optional amount. key: key, optional modifiers. double_tap: target (x,y). pinch: target (x,y) and direction, optional amount."
+      "description": "Only use fields for the selected action. tap/long_press: target, optional bubble and assume_action. text: target and text, optional submit. swipe: from and to, optional duration_ms. scroll: target (scroll container, item inside it, or x,y) and direction, optional amount. key: key, optional modifiers. double_tap: target (x,y). pinch: target (x,y) and direction, optional amount."
     },
     "target": {
       "type": "object",
@@ -609,17 +609,12 @@ var toolCatalog = []toolDefinition{
       "maxLength": 4096,
       "description": "Replacement text (\"\" clears)."
     },
-    "auto_submit": {
-      "type": "boolean",
-      "default": false,
-      "description": "False (default) writes only; true allows one submit."
-    },
-    "submit_ref": {
+    "submit": {
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^(enter_key|n[1-9][0-9]*)$",
-      "description": "Requires explicit auto_submit=true. Omit for ENTER or give button ref (no ENTER fallback)."
+      "description": "Optional single authorized submit after writing (omit for write-only). Use a visible button ref \"n...\" (no ENTER fallback), or \"enter_key\" only for single-line Enter-submit fields (multiline editors usually insert a newline)."
     },
     "from": {
       "type": "object",
@@ -842,23 +837,6 @@ var toolCatalog = []toolDefinition{
         }
       }
     ]
-  },
-  "if": {
-    "required": [
-      "submit_ref"
-    ]
-  },
-  "then": {
-    "required": [
-      "auto_submit"
-    ],
-    "properties": {
-      "auto_submit": {
-        "enum": [
-          true
-        ]
-      }
-    }
   }
 }`),
 	},

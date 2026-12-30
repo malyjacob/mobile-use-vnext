@@ -733,6 +733,8 @@ func TestResultV4DerivedNotesCropAndContactSheet(t *testing.T) {
 
 func TestResultV4DerivedNotesWarnings(t *testing.T) {
 	assertResultV4NoteTail(t, []byte(`{"operation_id":"P20","warnings":[`+
+		`{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted"}]}`), false, "text_enter_newline")
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P20","warnings":[`+
 		`{"code":"text_readback_mismatch","stage":"verify","reason":"suspected_decorated_prefix","expected_len":4,"actual_len":8}]}`), false, "text_prefix")
 	assertResultV4NoteTail(t, []byte(`{"operation_id":"P21","warnings":[`+
 		`{"code":"text_readback_mismatch","stage":"verify","reason":"length_changed","expected_len":7,"actual_len":5}]}`), false, "text_readback")
@@ -747,11 +749,12 @@ func TestResultV4DerivedNotesWarnings(t *testing.T) {
 	// Several warning-derived kinds keep table order and never duplicate kinds.
 	multi := assertResultV4NoteTail(t, []byte(`{"operation_id":"P25","warnings":[`+
 		`{"code":"ambiguous_point","refs":["n1"]},`+
+		`{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted"},`+
 		`{"code":"text_readback_mismatch","stage":"verify","reason":"suspected_decorated_prefix","expected_len":4,"actual_len":8},`+
 		`{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"}]}`), false,
-		"text_prefix", "text_focus_conflict", "touch_warning")
-	if strings.Index(multi, "note text_prefix ") > strings.Index(multi, "note text_focus_conflict ") ||
-		strings.Index(multi, "note text_focus_conflict ") > strings.Index(multi, "note touch_warning ") {
+		"text_enter_newline", "text_prefix", "text_focus_conflict")
+	if strings.Index(multi, "note text_enter_newline ") > strings.Index(multi, "note text_prefix ") ||
+		strings.Index(multi, "note text_prefix ") > strings.Index(multi, "note text_focus_conflict ") {
 		t.Fatalf("warning note order is wrong:\n%s", multi)
 	}
 }

@@ -7,7 +7,10 @@ import (
 )
 
 func TestWarningsRoundTrip(t *testing.T) {
-	raw := []byte(`{"warnings":[{"code":"overlapped_point","refs":["n1"]},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors","refs":["n3708"]},{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":12,"actual_len":12},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"}]}`)
+	if MaxWarnings != 5 {
+		t.Fatalf("MaxWarnings = %d, want 5", MaxWarnings)
+	}
+	raw := []byte(`{"warnings":[{"code":"overlapped_point","refs":["n1"]},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors","refs":["n3708"]},{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":12,"actual_len":12},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"},{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted"}]}`)
 	var r Result
 	if err := json.Unmarshal(raw, &r); err != nil {
 		t.Fatal(err)
@@ -75,7 +78,18 @@ func TestWarningsRejectInvalid(t *testing.T) {
 		`[{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale","expected_len":1,"actual_len":1}]`,
 		`[{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale","refs":["n1"]}]`,
 		`[{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale","reason":"readback_failed"}]`,
-		`[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"}]`,
+		`[{"code":"text_enter_newline"}]`,
+		`[{"code":"text_enter_newline","stage":"verify","reason":"newline_inserted"}]`,
+		`[{"code":"text_enter_newline","stage":"submit","reason":"other"}]`,
+		`[{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted","expected_len":1,"actual_len":2}]`,
+		`[{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted","expected_len":1}]`,
+		`[{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted","actual_len":2}]`,
+		`[{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted","refs":["n1"]}]`,
+		`[{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted","refs":[]}]`,
+		`[{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted","extra":true}]`,
+		`[{"code":"text_enter_newline","stage":null,"reason":"newline_inserted"}]`,
+		`[{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted"},{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted"}]`,
+		`[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"},{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted"}]`,
 	}
 	for _, raw := range cases {
 		var r Result

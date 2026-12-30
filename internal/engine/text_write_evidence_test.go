@@ -261,32 +261,30 @@ func TestTextSetNoUniqueTargetReportsUndispatchedFacts(t *testing.T) {
 	}
 }
 
-// TestTextReadbackMismatchAndUnavailable proves a dispatched write with an
-// persistently unusable readback is uncertain at the verify stage. Three
-// read-only attempts leave the set and ENTER call counts at one and zero.
+// TestTextReadbackMismatchAndUnavailable proves an explicitly rejected write
+// (accepted=false) terminates at stage=write with reason=write_rejected, zero
+// readback polls, zero ENTER calls, and delivers a fresh ready O.
 func TestTextReadbackMismatchAndUnavailable(t *testing.T) {
 	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
 	cases := []struct {
 		name   string
 		result device.TextResult
-		reason string
 	}{
 		{
 			name: "mismatch",
 			result: device.TextResult{CandidateCount: 1, Value: strPtr("other"), Issued: true,
 				Receipt: device.DispatchTerminated},
-			reason: "readback_mismatch",
 		},
 		{
 			name: "unavailable",
 			result: device.TextResult{CandidateCount: 1, Value: nil, Issued: true,
 				Receipt: device.DispatchTerminated},
-			reason: "readback_unavailable",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, dev, obsRef, ref := newTextEvidenceHarness(t, bounds)
+			fastTextDeliverySettle(h)
 			h.device.scriptCaptures(textFlowBuild(0, bounds, "", false),
 				textFlowBuild(0, bounds, "", true))
 			dev.setSteps = []textSetStep{{result: tc.result}}
@@ -302,13 +300,17 @@ func TestTextReadbackMismatchAndUnavailable(t *testing.T) {
 			}
 			requireTextInput(t, result, protocol.TextInputUncertain, protocol.TextInputNotExecuted)
 			details := textDetailsOf(t, result)
-			requireTextDetail(t, details, "stage", "verify")
-			requireTextDetail(t, details, "reason", tc.reason)
+			requireTextDetail(t, details, "stage", "write")
+			requireTextDetail(t, details, "reason", "write_rejected")
 			requireTextDetail(t, details, "candidate_count", 1)
 			requireTextDispatch(t, details, "dispatched", "dispatched", "not_attempted")
+			if result.Observation == nil || result.Recovery != nil {
+				t.Fatalf("observation=%+v recovery=%+v, want delivered O with omitted recovery",
+					result.Observation, result.Recovery)
+			}
 			tap, set, get, key := dev.counts()
-			if tap != 1 || set != 1 || get != 3 || key != 0 {
-				t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 1/1/3/0",
+			if tap != 1 || set != 1 || get != 0 || key != 0 {
+				t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 1/1/0/0",
 					tap, set, get, key)
 			}
 		})
@@ -343,8 +345,8 @@ func TestTextMalformedSetResultIsAnUnknownReceipt(t *testing.T) {
 }
 
 // TestTextSubmitGateRequiresFreshExactValue proves the independent submission
-// probe never dispatches ENTER when the target value no longer matches, and
-// keeps the already-confirmed write as the honest partial fact.
+// probe preserves the foreground guard while allowing a late value change on an
+// alive legacy target with a verify-stage mismatch warning.
 func TestTextSubmitGateRequiresFreshExactValue(t *testing.T) {
 	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
 	t.Run("value_changed", func(t *testing.T) {
@@ -356,11 +358,17 @@ func TestTextSubmitGateRequiresFreshExactValue(t *testing.T) {
 		dev.getSteps = []textGetStep{{result: device.TextResult{CandidateCount: 1, Value: &changed}}}
 		trueValue := true
 		result := h.actWith(t, "PtextSubmitValue", textFlowRequest(obsRef, ref, "hello", &trueValue))
-		requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted,
-			"submit", "submit_target_unconfirmed")
+		if result.Outcome != OutcomeExecuted || result.Error != nil {
+			t.Fatalf("outcome=%q err=%+v, want executed with late warning", result.Outcome, result.Error)
+		}
+		requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
+		if len(result.Warnings) != 1 || result.Warnings[0].Code != "text_readback_mismatch" ||
+			result.Warnings[0].Stage != "verify" || result.Warnings[0].Reason != textMismatchLengthChanged {
+			t.Fatalf("warnings = %+v, want late length_changed warning", result.Warnings)
+		}
 		tap, set, get, key := dev.counts()
-		if tap != 1 || set != 1 || get != 1 || key != 0 {
-			t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 1/1/1/0",
+		if tap != 1 || set != 1 || get != 1 || key != 1 {
+			t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 1/1/1/1",
 				tap, set, get, key)
 		}
 	})
@@ -404,12 +412,13 @@ func TestTextAlreadyFocusedStillRequiresExactSetValue(t *testing.T) {
 		t.Fatalf("outcome = %q, want uncertain (%+v)", result.Outcome, result)
 	}
 	details := textDetailsOf(t, result)
-	requireTextDetail(t, details, "stage", "verify")
-	requireTextDetail(t, details, "reason", "readback_unavailable")
+	requireTextDetail(t, details, "stage", "write")
+	requireTextDetail(t, details, "reason", "write_rejected")
+	requireTextDetail(t, details, "candidate_count", 1)
 	requireTextDispatch(t, details, "not_attempted", "dispatched", "not_attempted")
 	tap, set, get, key := dev.counts()
-	if tap != 0 || set != 1 || get != 3 || key != 0 {
-		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/3/0",
+	if tap != 0 || set != 1 || get != 0 || key != 0 {
+		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/0/0",
 			tap, set, get, key)
 	}
 }
@@ -475,11 +484,10 @@ func TestTextFinishedUncertainPlansObserveForFirstStatusAndDuplicate(t *testing.
 	h, dev, obsRef, ref := newTextEvidenceHarness(t, bounds)
 	h.device.scriptCaptures(textFlowBuild(0, bounds, "", false),
 		textFlowBuild(0, bounds, "", true))
-	dev.setSteps = []textSetStep{{result: device.TextResult{
-		CandidateCount: 1, Value: strPtr("other"), Issued: true, Receipt: device.DispatchTerminated,
-	}}}
-	read := textGetStep{result: device.TextResult{CandidateCount: 1, Value: strPtr("other")}}
-	dev.getSteps = []textGetStep{read, read, read}
+	dev.setSteps = []textSetStep{{
+		result: device.TextResult{Receipt: device.DispatchUnknown},
+		err:    device.ErrTextResultInvalid,
+	}}
 	result := h.actWith(t, "PtextRecovery", textFlowRequest(obsRef, ref, "hello", nil))
 	if result.Outcome != OutcomeUncertain {
 		t.Fatalf("outcome = %q, want uncertain", result.Outcome)
@@ -720,8 +728,8 @@ func TestTextFinishedEventIsBounded(t *testing.T) {
 	want := map[string]any{
 		"operation_id":    "PtextLog",
 		"outcome":         "uncertain",
-		"stage":           "verify",
-		"reason":          "readback_mismatch",
+		"stage":           "write",
+		"reason":          "write_rejected",
 		"focus_dispatch":  "dispatched",
 		"write_dispatch":  "dispatched",
 		"submit_dispatch": "not_attempted",

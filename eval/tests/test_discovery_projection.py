@@ -87,7 +87,7 @@ def expected_projection_losses():
             "if", "then", "properties.target.minProperties", "properties.target.if",
             "properties.target.then", "properties.state.minProperties",
         ))
-    expected.update({"act.if", "act.then", "act.properties.target.minProperties"})
+    expected.add("act.properties.target.minProperties")
     modifiers = "act.properties.modifiers"
     expected.add(f"{modifiers}.uniqueItems")
     for array in ("snap.properties.region.anyOf[1]", "app.properties.query.anyOf[1]", modifiers):
@@ -133,14 +133,14 @@ def test_field_hints_survive_projection(discovery):
         field = act[member]
         assert "minProperties" not in field
         require(field, "{ref}", "{x,y}", "never mix")
-    require(act["submit_ref"], "Requires explicit auto_submit=true")
+    require(act["submit"], "omit for write-only", "enter_key", "single-line")
     require(act["modifiers"], "One to four distinct", "HOME", "APP_SWITCH")
 
 
 def test_discovery_bundle_digest(discovery):
     """Lock the cross-attachment discovery bundle digest from the proposal."""
     _, catalog = discovery
-    assert catalog.digest == "572bb275e3fb653a73905cdb917e0deb9e199235c3aa9234d61031efc94f9961"
+    assert catalog.digest == "009e7a094409f83aae1235745ee4d05041fd439cbe2bc057dd22a1a2c56752bb"
 
 
 @pytest.mark.parametrize("with_skill", [False, True])

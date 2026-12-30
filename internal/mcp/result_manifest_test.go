@@ -1681,6 +1681,7 @@ func rmfResultFixtures() []rmfFixture {
 			{Code: "text_readback_mismatch", Stage: "verify", Reason: "whitespace_normalized",
 				ExpectedLen: rmfPtr(3), ActualLen: rmfPtr(3)},
 			{Code: "text_readback_unavailable", Stage: "verify", Reason: "node_stale"},
+			{Code: "text_enter_newline", Stage: "submit", Reason: "newline_inserted"},
 		}}},
 		full, delta, query, snap, cropped, watch, actWatchComplete, actWatchFailed,
 		appFind, appList, appListUnknownForeground, appOpen, appClaim, appHandoff, appClose, appKill,

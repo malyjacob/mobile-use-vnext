@@ -58,14 +58,15 @@ func submitTestPage(display device.Display, buttonEnabled bool) device.Capture {
 }
 
 func submitTestTextOperation(inputRef, submitRef string) *protocol.Operation {
+	if submitRef == "" {
+		submitRef = protocol.SubmitEnterKey
+	}
 	return &protocol.Operation{
-		Type:          "text",
-		Target:        &protocol.Target{UseRef: true, Ref: inputRef},
-		Text:          "hello",
-		AutoSubmit:    true,
-		HasAutoSubmit: true,
-		SubmitRef:     submitRef,
-		HasSubmitRef:  submitRef != "",
+		Type:      "text",
+		Target:    &protocol.Target{UseRef: true, Ref: inputRef},
+		Text:      "hello",
+		Submit:    submitRef,
+		HasSubmit: true,
 	}
 }
 
@@ -175,9 +176,9 @@ func TestPlanTextSubmitRefNoPlanForEnterKeyOrDisabledSwitch(t *testing.T) {
 		t.Fatalf("enter_key planned %+v error %+v", plan, apiErr)
 	}
 	disabled := submitTestTextOperation(input.Ref, "n999")
-	disabled.AutoSubmit, disabled.HasAutoSubmit = false, true
+	disabled.Submit, disabled.HasSubmit = "", false
 	if plan, apiErr := planTextSubmitRef(obs, disabled); apiErr != nil || plan != nil {
-		t.Fatalf("auto_submit=false planned %+v error %+v", plan, apiErr)
+		t.Fatalf("write-only planned %+v error %+v", plan, apiErr)
 	}
 }
 
@@ -295,11 +296,9 @@ func TestStaticTextCoordinateStillPlansSubmit(t *testing.T) {
 	operation := &protocol.Operation{
 		Type:          "text",
 		Target:        &protocol.Target{UseRef: false, X: 500, Y: 350},
-		Text:          "hello",
-		AutoSubmit:    true,
-		HasAutoSubmit: true,
-		SubmitRef:     button.Ref,
-		HasSubmitRef:  true,
+		Text:      "hello",
+		Submit:    button.Ref,
+		HasSubmit: true,
 	}
 	point, scroll, tap, submit, apiErr := staticActContentCheckWithTap(obs, operation)
 	if apiErr != nil || submit == nil || submit.tap == nil {

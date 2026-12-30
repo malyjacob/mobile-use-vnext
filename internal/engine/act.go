@@ -214,7 +214,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		return e.finishWithError(op, "claim", claimErr), nil
 	}
 	if operation.Type == "text" {
-		op.TextStageAutoSubmit = operation.EffectiveAutoSubmit()
+		op.TextStageAutoSubmit = operation.ShouldSubmit()
 		e.initTextStageLocked(op, session)
 	}
 	// The composite text branch keeps one session for the whole flow. Snapshot
@@ -226,7 +226,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	}
 	e.mu.Unlock()
 
-	if e.visualSampler != nil && (operation.Type != "text" || operation.EffectiveAutoSubmit()) {
+	if e.visualSampler != nil && (operation.Type != "text" || operation.ShouldSubmit()) {
 		work.visual = &actVisual{gesture: operation.Type == "pinch" || operation.Type == "double_tap"}
 		defer func() { work.visual = nil }()
 	}
@@ -543,7 +543,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var outcome string
 	var dispatchErr *protocol.APIError
 	var partialCapture *device.Capture
-	var focusTapEndedAt time.Time
+	var textOut textDispatchResult
 	switch {
 	case gesture != nil:
 		e.updateWorkHud(work, hudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
@@ -563,8 +563,9 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	case operation.Type == "text":
 		// The composite text branch owns its own submission plan and may hand
 		// back the last legal post-write frame for partial delivery.
-		outcome, partialCapture, focusTapEndedAt, dispatchErr = e.dispatchText(work, op, session, obs,
+		textOut = e.dispatchText(work, op, session, obs,
 			&operation, fresh, tapFrame, submit, hudID)
+		outcome, partialCapture, dispatchErr = textOut.outcome, textOut.partialCapture, textOut.apiErr
 	default:
 		if operation.Type == protocol.PreviewHudKindKey {
 			hudID = e.emitWorkHud(work, func(d device.Display) (protocol.PreviewHudEvent, bool) {
@@ -582,8 +583,13 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 				&operation, point)
 		}
 	}
-	if operation.Type == "text" && !focusTapEndedAt.IsZero() && isFocusUnconfirmedError(dispatchErr) {
-		return e.finishTextFocusUnconfirmed(work, op, session, obs, focusTapEndedAt, dispatchErr, req.Image), nil
+	if operation.Type == "text" {
+		switch {
+		case !textOut.actionEndedAt.IsZero() && isFocusUnconfirmedError(dispatchErr):
+			return e.finishTextFocusUnconfirmed(work, op, session, obs, textOut.actionEndedAt, dispatchErr, req.Image), nil
+		case isWriteRejectedError(dispatchErr):
+			return e.finishTextWriteRejected(work, op, session, obs, textOut.actionEndedAt, dispatchErr, req.Image), nil
+		}
 	}
 	if outcome == OutcomeUncertain {
 		e.markDispatchUnknown(work)
@@ -679,6 +685,14 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	}
 	result.Outcome = OutcomeExecuted
 	result.Observation = public
+	if operation.Type == "text" && operation.IsSubmitEnter() && textOut.enterCheck != nil &&
+		detectTextEnterNewline(obs, session.Display.ID, textOut.enterCheck.bound,
+			textOut.enterCheck.preEnterValue, textOut.enterCheck.verifyMatched,
+			operation.Text, postObs) {
+		e.recordOperationWarning(work, op, protocol.WarningView{
+			Code: "text_enter_newline", Stage: textStageSubmit, Reason: "newline_inserted",
+		})
+	}
 	if scroll != nil {
 		state := e.inferScrollEffect(work, frame, postObs, public, scroll.direction)
 		if e.commitScrollEffect(work, op, state) {
@@ -2415,42 +2429,63 @@ func (e *Engine) dispatchAct(work *workState, operation *protocol.Operation,
 	return OutcomeExecuted, nil
 }
 
+type textEnterCheck struct {
+	bound         *textBinding
+	preEnterValue *string
+	verifyMatched bool
+}
+
+type textDispatchResult struct {
+	outcome        string
+	partialCapture *device.Capture
+	actionEndedAt  time.Time
+	enterCheck     *textEnterCheck
+	apiErr         *protocol.APIError
+}
+
 // dispatchText performs at most one focus tap, one display-bound set and one
 // independent submission. A ref that is already focused in the fresh frame and
-// passes the complete binding gate skips the focus tap. A unique issued set
-// requires exact readback, either in its receipt or through bounded read-only
-// verification. The set is never replayed. A confirmed write whose submission
-// definitely never left the engine returns OutcomePartial with the last fresh
-// capture for on-the-spot delivery.
+// passes the complete binding gate skips the focus tap. An unaccepted
+// single-candidate set terminates at stage=write without polling readback; an
+// accepted set verifies readback, records any mismatch/unavailable warning and
+// continues to submission when requested. The set is never replayed. A confirmed
+// write whose submission definitely never left the engine returns OutcomePartial
+// with the last fresh capture for on-the-spot delivery.
 func (e *Engine) dispatchText(work *workState, op *operationState, session *sessionState,
 	obs *observationState, operation *protocol.Operation,
 	fresh *device.Capture, frame *tapFrame,
-	submit *textSubmitPlan, hudID int64) (outcome string, partialCapture *device.Capture,
-	focusTapEndedAt time.Time, dispatchErr *protocol.APIError) {
+	submit *textSubmitPlan, hudID int64) (out textDispatchResult) {
 	writeSettled := false
 	defer func() {
 		if hudID > 0 && !writeSettled {
-			stage := previewHudStageForOutcome(outcome)
-			if outcome == "" && dispatchErr != nil {
-				stage = previewHudStageForOutcome(dispatchErr.Outcome)
+			stage := previewHudStageForOutcome(out.outcome)
+			if out.outcome == "" && out.apiErr != nil {
+				stage = previewHudStageForOutcome(out.apiErr.Outcome)
 			}
 			e.finishWorkHud(work, hudID, stage)
 		}
 	}()
 	if operation == nil || operation.Target == nil || fresh == nil {
-		return OutcomeNotExecuted, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
-			"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
-			OutcomeNotExecuted, nil)
+		return textDispatchResult{
+			outcome: OutcomeNotExecuted,
+			apiErr: e.textError(op, 409, protocol.CodeTextTargetUnknown,
+				"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
+				OutcomeNotExecuted, nil),
+		}
 	}
-	autoSubmit := operation.EffectiveAutoSubmit()
+	autoSubmit := operation.ShouldSubmit()
 
 	var bound textBinding
+	var focusTapEndedAt time.Time
 	var apiErr *protocol.APIError
 	if operation.Target.UseRef {
 		if frame == nil || obs == nil || obs.Projection == nil || obs.Projection.Capture == nil {
-			return OutcomeNotExecuted, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
-				"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
-				OutcomeNotExecuted, nil)
+			return textDispatchResult{
+				outcome: OutcomeNotExecuted,
+				apiErr: e.textError(op, 409, protocol.CodeTextTargetUnknown,
+					"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
+					OutcomeNotExecuted, nil),
+			}
 		}
 		tapX, tapY := frame.x, frame.y
 		want := frame.raw
@@ -2478,7 +2513,7 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 			})
 			bound, focusTapEndedAt, apiErr = e.focusTextRef(work, op, session, fresh, want, tapX, tapY)
 			if apiErr != nil {
-				return apiErr.Outcome, nil, focusTapEndedAt, apiErr
+				return textDispatchResult{outcome: apiErr.Outcome, actionEndedAt: focusTapEndedAt, apiErr: apiErr}
 			}
 		}
 	} else {
@@ -2492,14 +2527,17 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		})
 		bound, focusTapEndedAt, apiErr = e.focusTextPoint(work, op, session, fresh, editor, tapX, tapY)
 		if apiErr != nil {
-			return apiErr.Outcome, nil, focusTapEndedAt, apiErr
+			return textDispatchResult{outcome: apiErr.Outcome, actionEndedAt: focusTapEndedAt, apiErr: apiErr}
 		}
 	}
 	e.setDispatchWarnings(work, nil)
 	if bound.raw == nil || bound.capture == nil {
-		return OutcomeNotExecuted, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
-			"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
-			OutcomeNotExecuted, nil)
+		return textDispatchResult{
+			outcome: OutcomeNotExecuted,
+			apiErr: e.textError(op, 409, protocol.CodeTextTargetUnknown,
+				"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
+				OutcomeNotExecuted, nil),
+		}
 	}
 	if refs, conflict := detectTextFocusConflict(obs, bound.capture, bound.raw); conflict {
 		bound.focusConflict = true
@@ -2511,30 +2549,43 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 	target := textTargetOf(bound.raw, session.Display)
 
 	if !e.setTextStage(work, op, textStageWrite) {
-		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeStopped,
-			"原工作已撤销", e.textCurrentStage(op), textReasonAuthorizationRevoked,
-			OutcomeUncertain, nil)
+		return textDispatchResult{
+			outcome: OutcomeUncertain,
+			apiErr: e.textError(op, 409, protocol.CodeStopped,
+				"原工作已撤销", e.textCurrentStage(op), textReasonAuthorizationRevoked,
+				OutcomeUncertain, nil),
+		}
 	}
 	e.updateWorkHud(work, hudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
 		applyTextWriteHud(d, ev, bound.raw)
 	})
 	if apiErr := e.beginUIDispatchStage(work, "text", "write"); apiErr != nil {
 		if apiErr.Code == protocol.CodeStopped {
-			return e.textFailureOutcome(op), nil, time.Time{}, e.textError(op, 409, protocol.CodeStopped,
-				"输入未派发：原工作已撤销", textStageWrite, textReasonAuthorizationRevoked,
-				e.textFailureOutcome(op), nil)
+			return textDispatchResult{
+				outcome: e.textFailureOutcome(op),
+				apiErr: e.textError(op, 409, protocol.CodeStopped,
+					"输入未派发：原工作已撤销", textStageWrite, textReasonAuthorizationRevoked,
+					e.textFailureOutcome(op), nil),
+			}
 		}
-		return e.textFailureOutcome(op), nil, time.Time{}, e.textError(op, 503, protocol.CodeDeviceUnavailable,
-			"输入未派发", textStageWrite, textReasonDispatchNotSent,
-			e.textFailureOutcome(op), nil)
+		return textDispatchResult{
+			outcome: e.textFailureOutcome(op),
+			apiErr: e.textError(op, 503, protocol.CodeDeviceUnavailable,
+				"输入未派发", textStageWrite, textReasonDispatchNotSent,
+				e.textFailureOutcome(op), nil),
+		}
 	}
 	result, err := e.dev.SetTextOnDisplay(work.Ctx, target, operation.Text)
+	writeEndedAt := time.Now()
 	e.recordUIReceipt(work, result.Receipt)
 	if result.Receipt == device.DispatchNotDispatched {
 		e.commitTextReceipt(work, op, "write", result.Receipt, err)
-		return e.textFailureOutcome(op), nil, time.Time{}, e.textError(op, 503, protocol.CodeDeviceUnavailable,
-			"输入未派发", textStageWrite, textReasonDispatchNotSent,
-			e.textFailureOutcome(op), nil)
+		return textDispatchResult{
+			outcome: e.textFailureOutcome(op),
+			apiErr: e.textError(op, 503, protocol.CodeDeviceUnavailable,
+				"输入未派发", textStageWrite, textReasonDispatchNotSent,
+				e.textFailureOutcome(op), nil),
+		}
 	}
 	if result.Receipt != device.DispatchTerminated {
 		e.commitTextReceipt(work, op, "write", result.Receipt, err)
@@ -2542,8 +2593,11 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		if err != nil && errors.Is(err, device.ErrTextResultInvalid) {
 			reason = textReasonRPCResultInvalid
 		}
-		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextResultUnknown,
-			"文字写入结果无法确认", textStageWrite, reason, OutcomeUncertain, nil)
+		return textDispatchResult{
+			outcome: OutcomeUncertain,
+			apiErr: e.textError(op, 409, protocol.CodeTextResultUnknown,
+				"文字写入结果无法确认", textStageWrite, reason, OutcomeUncertain, nil),
+		}
 	}
 	e.commitTextReceipt(work, op, "write", device.DispatchTerminated, err)
 	if err != nil {
@@ -2551,8 +2605,11 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		if errors.Is(err, device.ErrTextResultInvalid) {
 			reason = textReasonRPCResultInvalid
 		}
-		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextResultUnknown,
-			"文字写入结果无法确认", textStageWrite, reason, OutcomeUncertain, nil)
+		return textDispatchResult{
+			outcome: OutcomeUncertain,
+			apiErr: e.textError(op, 409, protocol.CodeTextResultUnknown,
+				"文字写入结果无法确认", textStageWrite, reason, OutcomeUncertain, nil),
+		}
 	}
 	if result.CandidateCount != 1 {
 		// A complete response with zero or multiple candidates proves the fixed
@@ -2560,69 +2617,98 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		// that nevertheless claims issuance or a value is contradictory and
 		// stays an unknown receipt.
 		if result.Issued || result.Accepted || result.Value != nil {
-			return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextResultUnknown,
-				"文字写入结果无法确认", textStageWrite, textReasonRPCResultInvalid,
-				OutcomeUncertain, nil)
+			return textDispatchResult{
+				outcome: OutcomeUncertain,
+				apiErr: e.textError(op, 409, protocol.CodeTextResultUnknown,
+					"文字写入结果无法确认", textStageWrite, textReasonRPCResultInvalid,
+					OutcomeUncertain, nil),
+			}
 		}
 		e.setTextWriteNotDispatched(work, op)
 		count := result.CandidateCount
-		return e.textFailureOutcome(op), nil, time.Time{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
-			"目标输入对象无法唯一确认", textStageWrite, textReasonNoUniqueTarget,
-			e.textFailureOutcome(op), &count)
+		return textDispatchResult{
+			outcome: e.textFailureOutcome(op),
+			apiErr: e.textError(op, 409, protocol.CodeTextTargetUnknown,
+				"目标输入对象无法唯一确认", textStageWrite, textReasonNoUniqueTarget,
+				e.textFailureOutcome(op), &count),
+		}
 	}
 	if !result.Issued {
 		// The decode layer rejects this contradiction; keep the same unknown
 		// receipt classification if a different adapter ever produces it.
-		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextResultUnknown,
-			"文字写入结果无法确认", textStageWrite, textReasonRPCResultInvalid,
-			OutcomeUncertain, nil)
+		return textDispatchResult{
+			outcome: OutcomeUncertain,
+			apiErr: e.textError(op, 409, protocol.CodeTextResultUnknown,
+				"文字写入结果无法确认", textStageWrite, textReasonRPCResultInvalid,
+				OutcomeUncertain, nil),
+		}
+	}
+	if !result.Accepted {
+		if !e.commitTextWriteRejected(work, op, 1) {
+			return textDispatchResult{
+				outcome: OutcomeUncertain,
+				apiErr: e.textError(op, 409, protocol.CodeStopped,
+					"原工作已撤销", textStageWrite, textReasonAuthorizationRevoked,
+					OutcomeUncertain, nil),
+			}
+		}
+		one := 1
+		return textDispatchResult{
+			outcome:       OutcomeUncertain,
+			actionEndedAt: writeEndedAt,
+			apiErr: e.textError(op, 409, protocol.CodeTextResultUnknown,
+				textWriteRejectedMessage, textStageWrite, textReasonWriteRejected,
+				OutcomeUncertain, &one),
+		}
 	}
 	if !e.noteTextWriteDispatched(work, op) {
-		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeStopped,
-			"原工作已撤销", e.textCurrentStage(op), textReasonAuthorizationRevoked,
-			OutcomeUncertain, nil)
+		return textDispatchResult{
+			outcome: OutcomeUncertain,
+			apiErr: e.textError(op, 409, protocol.CodeStopped,
+				"原工作已撤销", e.textCurrentStage(op), textReasonAuthorizationRevoked,
+				OutcomeUncertain, nil),
+		}
 	}
 	verify := e.verifyTextWriteReadback(work, op, session, obs, &bound, operation.Text, result)
 	if verify.apiErr != nil {
-		return OutcomeUncertain, nil, time.Time{}, verify.apiErr
+		return textDispatchResult{outcome: OutcomeUncertain, apiErr: verify.apiErr}
 	}
-	if verify.matched {
-		if !e.commitTextWrite(work, op, autoSubmit) {
-			return OutcomeUncertain, nil, time.Time{}, e.textPostWriteAuthorityError(op, work)
-		}
-		if autoSubmit || !op.ActWaitRequested {
-			work.SettleAnchor = time.Now()
-		}
-		if !autoSubmit {
-			return OutcomeExecuted, nil, time.Time{}, nil
-		}
-		e.finishWorkHud(work, hudID, protocol.PreviewHudStageSucceeded)
-		writeSettled = true
-		if operation.IsSubmitTap() {
-			outcome, capture, submitErr := e.dispatchTextSubmitTap(work, op, session, obs, submit,
-				bound, operation.Text, result.Accepted)
-			return outcome, capture, time.Time{}, submitErr
-		}
-		outcome, capture, submitErr := e.dispatchTextEnterSubmit(work, op, session, obs,
-			bound, operation.Text, result.Accepted)
-		return outcome, capture, time.Time{}, submitErr
-	}
-	if result.Accepted {
+	if !verify.matched {
 		if warning := verify.warning(); warning != nil {
 			e.recordOperationWarning(work, op, *warning)
 		}
-		if !e.commitTextWrite(work, op, false) {
-			return OutcomeUncertain, nil, time.Time{}, e.textPostWriteAuthorityError(op, work)
-		}
-		if autoSubmit || !op.ActWaitRequested {
-			work.SettleAnchor = time.Now()
-		}
-		if !autoSubmit {
-			return OutcomeExecuted, nil, time.Time{}, nil
-		}
-		return OutcomePartial, nil, time.Time{}, e.textSubmitVerifyError(op, verify.genericReason(), verify.count)
 	}
-	return OutcomeUncertain, nil, time.Time{}, e.textVerifyError(op, verify.genericReason(), verify.count)
+	if !e.commitTextWrite(work, op, autoSubmit) {
+		return textDispatchResult{outcome: OutcomeUncertain, apiErr: e.textPostWriteAuthorityError(op, work)}
+	}
+	if autoSubmit || !op.ActWaitRequested {
+		work.SettleAnchor = time.Now()
+	}
+	if !autoSubmit {
+		return textDispatchResult{outcome: OutcomeExecuted}
+	}
+	e.finishWorkHud(work, hudID, protocol.PreviewHudStageSucceeded)
+	writeSettled = true
+	if operation.IsSubmitTap() {
+		outcome, capture, submitErr := e.dispatchTextSubmitTap(work, op, session, obs, submit)
+		return textDispatchResult{outcome: outcome, partialCapture: capture, apiErr: submitErr}
+	}
+	var writeBefore *string
+	if bound.raw.TextSource != "" && result.Accepted {
+		writeBefore = result.TextBeforeWhenShowingHint
+	}
+	outcome, capture, preEnterValue, submitErr := e.dispatchTextEnterSubmit(work, op, session, obs,
+		&bound, operation.Text, verify.matched, writeBefore)
+	return textDispatchResult{
+		outcome:        outcome,
+		partialCapture: capture,
+		enterCheck: &textEnterCheck{
+			bound:         &bound,
+			preEnterValue: preEnterValue,
+			verifyMatched: verify.matched,
+		},
+		apiErr: submitErr,
+	}
 }
 
 // focusTextRef binds a ref against the frame that authorized its focus point.

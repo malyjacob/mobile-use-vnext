@@ -521,23 +521,18 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 				}
 			}
 			properties := schema.Properties
-			auto, _ := properties["auto_submit"].(map[string]any)
-			if auto["type"] != "boolean" {
-				return failf("act_branch_member_missing", field("member", "auto_submit"))
+			submit, ok := properties["submit"].(map[string]any)
+			if _, found := submit["default"]; found {
+				return failf("act_branch_member_default", field("member", "submit"))
 			}
-			if auto["default"] != false {
-				return failf("act_branch_member_default", field("member", "auto_submit"))
+			if !ok || submit["type"] != "string" || submit["minLength"] != float64(1) || submit["maxLength"] != float64(64) ||
+				submit["pattern"] != "^(enter_key|n[1-9][0-9]*)$" {
+				return failf("act_submit_shape_invalid")
 			}
-			submitRef, ok := properties["submit_ref"].(map[string]any)
-			if _, found := submitRef["default"]; found {
-				return failf("act_branch_member_default", field("member", "submit_ref"))
-			}
-			if !ok || submitRef["type"] != "string" || submitRef["minLength"] != float64(1) || submitRef["maxLength"] != float64(64) ||
-				submitRef["pattern"] != "^(enter_key|n[1-9][0-9]*)$" {
-				return failf("act_submit_ref_shape_invalid")
-			}
-			if _, retired := properties["press_enter"]; retired {
-				return failf("act_retired_press_enter", field("member", "press_enter"))
+			for _, retired := range []string{"press_enter", "auto_submit", "submit_ref"} {
+				if _, found := properties[retired]; found {
+					return failf("act_retired_"+retired, field("member", retired))
+				}
 			}
 		case "app":
 			if failure := checkAppSchema(schema, tree); failure != nil {

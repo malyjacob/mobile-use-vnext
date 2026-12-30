@@ -149,7 +149,7 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 		return failure
 	}
 	props, _ := doc["properties"].(map[string]any)
-	names := []string{"reference", "kind", "image", "watch", "wait_for", "target", "from", "to", "duration_ms", "amount", "direction", "key", "modifiers", "text", "bubble", "assume_action", "auto_submit", "submit_ref"}
+	names := []string{"reference", "kind", "image", "watch", "wait_for", "target", "from", "to", "duration_ms", "amount", "direction", "key", "modifiers", "text", "bubble", "assume_action", "submit"}
 	if doc["type"] != "object" || doc["additionalProperties"] != false || doc["anyOf"] != nil || len(props) != len(names) || !sameStringSet(schemaEnumStrings(doc["required"]), []string{"reference", "kind"}) {
 		return failf("act_schema_invalid")
 	}
@@ -176,21 +176,8 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 	if failure := checkActSelectorSchema(target, "target"); failure != nil {
 		return failure
 	}
-	textIf, okIf := doc["if"].(map[string]any)
-	textThen, okThen := doc["then"].(map[string]any)
-	if !okIf || !okThen || !schemaRequiresString(textIf, "submit_ref") || !schemaRequiresString(textThen, "auto_submit") {
+	if doc["if"] != nil || doc["then"] != nil {
 		return failf("act_text_condition_invalid")
-	}
-	thenAuto, okAuto := schemaProperty(textThen, "auto_submit")
-	if !okAuto {
-		return failf("act_text_condition_invalid")
-	}
-	if _, hasConst := thenAuto["const"]; hasConst {
-		return failf("act_text_then_const_forbidden")
-	}
-	thenEnum, okEnum := thenAuto["enum"].([]any)
-	if !okEnum || len(thenEnum) != 1 || thenEnum[0] != true {
-		return failf("act_text_then_enum_invalid")
 	}
 
 	instances := []struct {
@@ -207,11 +194,10 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 		{"tap_coords_bubble", map[string]any{"kind": "tap", "target": map[string]any{"x": 0, "y": 1}, "bubble": false}, false, false},
 		{"long_press_coords_bubble", map[string]any{"kind": "long_press", "target": map[string]any{"x": 0, "y": 1}, "bubble": true}, false, false},
 		{"text_default", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x"}, true, true},
-		{"text_auto_submit_false", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": false}, true, true},
-		{"text_auto_submit_true", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": true}, true, true},
-		{"text_submit_ref_with_auto_submit", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": true, "submit_ref": "n2"}, true, true},
-		{"text_submit_ref_without_auto_submit", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "submit_ref": "n2"}, false, false},
-		{"text_submit_ref_with_auto_submit_false", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": false, "submit_ref": "n2"}, false, false},
+		{"text_submit_enter_key", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "submit": "enter_key"}, true, true},
+		{"text_submit_ref", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "submit": "n2"}, true, true},
+		{"text_retired_auto_submit", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": false}, false, false},
+		{"text_retired_submit_ref", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "submit_ref": "n2"}, false, false},
 		{"home_modifiers", map[string]any{"kind": "key", "key": "HOME", "modifiers": []any{"CTRL"}}, false, false},
 		{"scroll_down", map[string]any{"kind": "scroll", "target": map[string]any{"ref": "n1"}, "direction": "down"}, true, true},
 		{"scroll_page", map[string]any{"kind": "scroll", "target": map[string]any{"ref": "n1"}, "direction": "down", "amount": "page"}, true, true},
@@ -238,7 +224,7 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 		{"tap_target_empty", map[string]any{"kind": "tap", "target": map[string]any{}}, false, false},
 		{"tap_target_unknown_key", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1", "foo": 1}}, false, false},
 		{"tap_ref_and_coords_bubble", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "bubble": false}, false, false},
-		{"tap_foreign", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1"}, "auto_submit": false}, true, false},
+		{"tap_foreign", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1"}, "submit": "enter_key"}, true, false},
 		{"old", map[string]any{"operation": map[string]any{"type": "key", "key": "BACK"}}, false, false},
 	}
 	for _, tc := range instances {

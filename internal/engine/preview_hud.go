@@ -440,7 +440,7 @@ func (e *Engine) emitStaticFailedHud(obs *observationState, local *observationSt
 	// Resolve any public node bounds outside e.mu using the immutable copy.
 	var fallbackBounds *protocol.Bounds
 	if submitFailed {
-		fallbackBounds = lookupPublicNodeBounds(local, op.EffectiveSubmitRef())
+		fallbackBounds = lookupPublicNodeBounds(local, op.EffectiveSubmit())
 	} else {
 		switch op.Type {
 		case protocol.PreviewHudKindTap, protocol.PreviewHudKindLongPress, protocol.PreviewHudKindText:

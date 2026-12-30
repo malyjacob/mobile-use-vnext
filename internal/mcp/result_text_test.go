@@ -180,6 +180,7 @@ func normalizeShellV2Blocks(text string) (string, error) {
 type canonicalResultV4NoteFacts struct {
 	headerState       string
 	headerPhase       string
+	textEnterNewline  bool
 	textPrefix        bool
 	textReadback      bool
 	textFocusConflict bool
@@ -206,20 +207,22 @@ type resultV4ParsedNote struct {
 var resultV4NoteKindOrder = map[string]int{
 	"crop_map":            1,
 	"contact_sheet":       2,
-	"text_prefix":         3,
-	"text_readback":       4,
-	"text_focus_conflict": 5,
-	"touch_warning":       6,
-	"queued":              7,
-	"wait_timeout_met":    8,
-	"wait_timeout":        9,
+	"text_enter_newline":  3,
+	"text_prefix":         4,
+	"text_readback":       5,
+	"text_focus_conflict": 6,
+	"touch_warning":       7,
+	"queued":              8,
+	"wait_timeout_met":    9,
+	"wait_timeout":        10,
 }
 
 var resultV4NoteKindTexts = map[string]string{
 	"crop_map":            "map image pixel (x,y) to screen: (floor(l+(x+0.5)*(r-l)/W), floor(t+(y+0.5)*(b-t)/H)); do not rotate; input needs a ready O",
 	"contact_sheet":       "contact sheet frames are tiled and scaled separately; never use sheet coordinates as screen coordinates",
-	"text_prefix":         "readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text on latest O or strict snap before any authorized submit",
-	"text_readback":       "write accepted without exact readback confirmation; verify the field on latest O or strict snap before submitting; never rewrite blindly",
+	"text_enter_newline":  "ENTER inserted a newline in the editor instead of submitting; check the latest O and tap the send/publish button rather than repeating ENTER",
+	"text_prefix":         "readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text and submission state on latest O or strict snap before acting again",
+	"text_readback":       "write accepted without exact readback confirmation; verify the field and submission state on latest O or strict snap before acting again; never rewrite blindly",
 	"text_focus_conflict": "another editable field also reported focus; verify the intended field on latest O before submitting",
 	"touch_warning":       "warning refs belong to the request O, not the new O; verify which control responded on the new O",
 	"queued":              "still waiting in the read FIFO (6 items, 45s); device capture has not started yet",
@@ -241,6 +244,9 @@ func expectedCanonicalResultV4Notes(facts canonicalResultV4NoteFacts) []resultV4
 	}
 	if facts.hasCanonicalImage && !facts.hasImageError && (facts.hasWatchLine || facts.actWatchComplete) {
 		add("contact_sheet")
+	}
+	if facts.textEnterNewline {
+		add("text_enter_newline")
 	}
 	if facts.textPrefix {
 		add("text_prefix")
@@ -739,6 +745,8 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 				return bad()
 			}
 			switch w.Code {
+			case "text_enter_newline":
+				noteFacts.textEnterNewline = true
 			case "text_readback_mismatch":
 				if w.Reason == "suspected_decorated_prefix" {
 					noteFacts.textPrefix = true
@@ -755,7 +763,7 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 				noteFacts.touchWarning = true
 			}
 			rows := warningRows
-			if len(rows) >= 4 {
+			if len(rows) >= 5 {
 				return bad()
 			}
 			row := map[string]any{"code": w.Code}

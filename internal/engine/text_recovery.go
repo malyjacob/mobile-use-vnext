@@ -44,7 +44,7 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 	// the caller would not be allowed to use. A failed or read-only placeholder
 	// carries no identity: it is the delivery-failure fact itself and stays on
 	// the result, it simply cannot suppress recovery.
-	if (op.Outcome == OutcomePartial || focusUnconfirmedOutcome(op)) &&
+	if (op.Outcome == OutcomePartial || focusUnconfirmedOutcome(op) || writeRejectedOutcome(op)) &&
 		result.Observation != nil && result.Observation.ID != "" &&
 		!e.textDeliveryReadyLocked(op, result.Observation, now) {
 		result.Observation = nil
@@ -167,7 +167,7 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 	result.Recovery = base
 	result.BlockingCode = ""
 	result.BlockingOperationID = ""
-	if (op.Outcome == OutcomePartial || focusUnconfirmedOutcome(op)) &&
+	if (op.Outcome == OutcomePartial || focusUnconfirmedOutcome(op) || writeRejectedOutcome(op)) &&
 		deliveredReadyObservation(result.Observation) {
 		// The caller already holds the fresh ready observation of a partial or
 		// focus_unconfirmed completion: there is no next semantic step to

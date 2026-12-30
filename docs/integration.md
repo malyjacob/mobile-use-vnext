@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 77`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 78`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -89,7 +89,7 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
 
 - **`act` schema 要点**：
   - `scroll` 分支包含 `target`/`direction`/`amount`（闭合四档 `step`/`half`/`page`/`full`，省略为 `page`，不接受 `duration_ms`，注入时长由服务端按档位固定）；`swipe` 分支包含可选 `duration_ms`。
-  - `text` 分支包含 `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件且服务端认领前严格拒绝在 `auto_submit` 省略或 `false` 时携带；`auto_submit=true` 时省略按 `"enter_key"`，或指定满足 `^n[1-9][0-9]*$` 且 ≤64 字符的公开节点编号）。
+  - `text` 分支使用单一可选字符串字段 `submit`（省略为只写；允许 `"enter_key"` 或 `^n[1-9][0-9]*$` 且 ≤64 字符，无默认值；已废除的 `auto_submit`、`submit_ref` 与 `press_enter` 均按未知字段返回 `422 invalid_request`）。
   - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释。共享的 `target` 属性允许引用，服务端在认领前拒绝这两种动作上的引用和跨动作参数。
 优先使用 ref 的[四级梯队](interface.md#同窗重叠四级梯队)。L2 完全包围层静默让位，L3 局部重叠放行时带 warnings。warnings 提示规划降级或运行期 text 取证事实，outcome 是执行事实，两者都不保证业务成功；应核对后观察。warning.refs 属于请求原 O，不属于响应新 O。必要时可结合截图使用坐标逃生入口，同窗竞争不会单独硬拒，但显示、前台与跨窗检查仍生效。
 
@@ -173,7 +173,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 77
+X-Mobile-Use-Contract: 78
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -181,7 +181,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '77'
+    'X-Mobile-Use-Contract' = '78'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -228,18 +228,18 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 {"reference":"O4821_72","kind":"tap","target":{"x":100,"y":200}}
 {"reference":"O4821_72","kind":"scroll","target":{"ref":"n3"},"direction":"down"}
 {"reference":"O4821_72","kind":"tap","target":{"ref":"n2"},"bubble":false}
-{"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"查询","auto_submit":true}
-{"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"周杰伦","auto_submit":true,"submit_ref":"n7"}
+{"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"查询","submit":"enter_key"}
+{"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"周杰伦","submit":"n7"}
 {"reference":"O4821_72","kind":"double_tap","target":{"x":540,"y":1200}}
 {"reference":"O4821_72","kind":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"small"}
 ```
 
 - **坐标手势**：`double_tap` 只在 `target:{x,y}` 完成两次接触；`pinch` 以 `target` 为两触点固定中点，`direction` 取 `expand`（张开）或 `contract`（收拢），`amount` 取 `small`/`normal`（省略 `normal`）。坐标是 `O.screen` 原始像素，不是 JPEG 像素；用图取点时按 §3.4 从 JPEG 回投到原屏。一次调用消费一个 `O` 并只派发一项手势；应用决定实际缩放比例，效果请用返回的 `O`、`snap` 或 `wait_for` 核验。
 - **智能定位与重试**：遇到静态 `422` 拒绝且 `error.details.candidates` 非空时，先根据行、父节点、附近文案和前后台关系确认候选符合原意，再用其 `executable=true` 的 `ref` 和**同一个 O + 新 P** 重试。重叠按钮可能都可执行，不能按列表顺序盲选。实际接收者由设备决定，点击后应核对业务效果；`422 unsupported_node_action`（`reason=no_interactive_ancestor`）若给出 `error.details.target_center`，可用原 O + 新 P 发起坐标点击（不传 `bubble`）。坐标手势的静态 `422`（`invalid_coordinates`/`invalid_target`/`ambiguous_point`/`no_safe_trajectory`）同样保留 `O`，可换坐标或显式换档后用新 `P` 重试。
-- **文字输入**。默认只写（`auto_submit=false`），适用于填表、草稿和清空，无需先 `tap`。显式 `auto_submit=true` 才可传 `submit_ref`，否则返回 `422 invalid_request`。自动提交默认用 ENTER，也可指定按钮 `submit_ref="n..."`。两者都在写入确认后独立复核原框、全文和提交上下文，最多提交一次。
-- **先看整体结果，再看阶段**。纯写入省略 `text_input`；写入获接受但读回不符/不可用时仍为 `executed` 并附后观察与 `text_readback_*` warning。自动提交读回失败或提交复核失败返回 `partial`（`409 text_submit_not_executed`、`text_input={write:executed,submit:not_executed}`），优先使用返回的新 ready O 与 warning 核对现场，只补缺失的提交，勿重放文字或盲目补交。`focus_unconfirmed`（聚焦点击已派发、未写入）可能直接返回新页面 `ready O` 且省略 `recovery`；失败、重放或 `status(P)` 按 `observe(P, retired)` 处理。
-- **核对有额外前缀的搜索框**。`text_readback_mismatch` 的 `reason=suspected_decorated_prefix` 表示同一次写前提示态的原文恰好出现在请求全文前。真实正文也可能包含前缀。非空覆盖还可能只报 `length_changed`。不要按长度猜测、删除前缀、重写或改用另一种自动提交。`inspect` 和两种 `wait_for` 中的 `state.value` 都精确比较公开展示值。
-- 对已授权的搜索，可用 `auto_submit=false` 写入并在 `act` 顶层请求 `image=true`。若得到 `partial` 且缺少图片，用新 O 的 `snap` 加输入框 `node` 和 `strict=true` 核对，缺少可用 O 则先遵循 `recovery`。确认可见全文、应用和按钮，且提交确定未发生后，才用当前按钮 ref 单独 `act(tap)` 并核对结果。文字被裁切、目标改变或提交不明时停止。消息、发布和交易等还需要独立的内容和目标证据。
+- **文字输入**。默认只写（省略 `submit`），适用于填表、草稿、清空及高后果内容先写后核，无需先 `tap`。仅对一次已授权提交显式传 `submit`：可见按钮编号 `"n..."`（无回车回退），或仅限单行回车提交框的 `"enter_key"`（多行编辑框按回车通常会插入换行，应传发送/发布按钮 ref 或先省略 `submit`）。
+- **先看整体结果，再看阶段**。纯写入省略 `text_input`。控件拒写（`accepted=false`）跳过轮询并返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），原会话有效且未超时时直接交付新 `ready O` 且省略 `recovery`（可改用 `key` 或界面按钮，勿盲目重复写入）。`accepted=true` 遇读回不符/不可用一律记录 `text_readback_*` warning 并继续提交（`submit="n..."` 依赖按钮自身新鲜重验，`submit="enter_key"` 保留同前台与输入框存活/持焦/无冲突门禁）；提交前安全门禁失败返回 `partial`（`409 text_submit_not_executed`、`stage=submit`、`text_input={write:executed,submit:not_executed}`），优先使用返回的新 ready O 与 warning 核对现场，只补缺失的提交，勿重放文字。`submit="enter_key"` 后观察检测到单换行插入时保持 `executed` 并附 `text_enter_newline` warning，应核对新 `O` 后改点发送/发布按钮而非重复回车。`focus_unconfirmed`（聚焦点击已派发、未写入）同样可能直接返回新页面 `ready O` 且省略 `recovery`；失败、重放或 `status(P)` 按 `observe(P, retired)` 处理。
+- **核对有额外前缀的搜索框**。`text_readback_mismatch` 的 `reason=suspected_decorated_prefix` 表示同一次写前提示态的原文恰好出现在请求全文前。真实正文也可能包含前缀。非空覆盖还可能只报 `length_changed`。不要按长度猜测、删除前缀或盲目重写；先在最新 `O` 或严格 `snap` 上核对可见文本与提交状态。`inspect` 和两种 `wait_for` 中的 `state.value` 都精确比较公开展示值。
+- 对高后果或需要提前核对文字的场景，先省略 `submit` 写入并在 `act` 顶层请求 `image=true`。若得到 `partial` 或 `write_rejected` 且缺少图片，用新 O 的 `snap` 加输入框 `node` 和 `strict=true` 核对，缺少可用 O 则先遵循 `recovery`。确认可见全文、应用和按钮，且提交确定未发生后，才用当前按钮 ref 单独 `act(tap)` 并核对结果。文字被裁切、目标改变或提交不明时停止。消息、发布和交易等还需要独立的内容和目标证据。
 - **`P` 的两种引用用法 & `diagnose`**：`observe({"reference":"P7391_4"})` 的 `reference` 指向已有原操作以强制 full，本次请求仍需新 `P`；`status(P7391_4)` 与重发同 `P` 只读已保存事实（5 种 `app` 变更可回放定格 `AppView`，查询类重放仅带 `app.kind`）。`diagnose({})` 默认聚焦本 Agent 未结束会话窗口与 `error_counts`，无活动会话时汇总本人近期操作。历史收尾提示单列在 `historical_issues`，仅主组溢出或字节预算裁剪触发无参截断。传 `reference` 查特定记录时省略汇总计数和历史组。
 
 <details>
@@ -258,8 +258,8 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
    - 直接合法输入框要求 `role=input`、含 `text`、未禁用、正面积几何且 `protected=false`（不要求 `tap`；`protected` 仅用于此类直接输入，`role=input` 缺 `text` 仍报 `target_not_editable`）。
    - 非输入目标按三步硬停顺序定向绑定：包装壳（`<50%` 屏且恰 1 个后代 `RoleInput`）→ 占位子（非交互目标取最近交互祖先，存在交互祖先但不可聚焦即硬停）→ 外部共位吸附（非交互、`<50%` 屏且无交互祖先，统计全树满足共位与反底板守卫的唯一 `RoleInput`）；三步均不绕过受保护或禁用框。未命中报 `422 text_target_uncertain`（`stage=target`、`reason=target_not_editable`，有合法输入框候选时附 `candidates`；`target_protected` 不附）。
    - 同窗同任务内，重复资源名可由唯一 Android 原生来源区分。已聚焦且绑定成功的 ref 免点击，否则最多安全点击一次并只读复查至多 3 次。来源失效或冲突时重新观察，不自动改用坐标。
-   - 写入获接受且即时读回吻合时立即确认；清空还可在获接受且控件上报 `hintMatchesText=true` 时确认。写后刷新不要求保持焦点/启用/可见，提示态或 `getText()==null` 时读回值归为空串。读回不符/不可用按封闭原因记录 `text_readback_mismatch`/`text_readback_unavailable` warning：纯写入仍为 `executed` 并附后观察；自动提交拦截提交并走 `partial`。写前写后均不再使用反射事件监听或主动挪光标探测，确认仅针对取证时刻，应用仍可能改写。写入阶段同屏其他聚焦编辑框不再阻断，附 `text_focus_conflict` warning；`enter_key` 在派发前复核目标持焦与焦点冲突，`submit_ref` 按钮提交不受输入焦点冲突影响。
-   - `submit_ref="n..."` 认领前按不含直接 ref 被动扩展的 `tap` 规划器校验（写前灰置亦接受），写后复核文字并重验按钮启用、遮挡与落点，失败不补发 ENTER。`enter_key` 的来源路径任何读回失败/失焦/零候选均直接走 `partial`，不滑入遗留无来源重绑；仅无来源遗留路径保留一次零候选重绑。详见 [接口契约 §6](interface.md#6-post-apiact)。
+   - 控件拒写（`accepted=false`）跳过读回轮询，返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`）并在活动会话下经 `ActTextWrite` 档判稳交付新 `ready O`。写入获接受且即时读回吻合时立即确认；清空还可在获接受且控件上报 `hintMatchesText=true` 时确认。写后刷新不要求保持焦点/启用/可见，提示态或 `getText()==null` 时读回值归为空串。`accepted=true` 遇读回不符/不可用按封闭原因记录 `text_readback_mismatch`/`text_readback_unavailable` warning 后继续进入提交阶段（无 `stage=verify` 拒提交出口）。写前写后均不再使用反射事件监听或主动挪光标探测，确认仅针对取证时刻，应用仍可能改写。写入阶段同屏其他聚焦编辑框不再阻断，附 `text_focus_conflict` warning；`submit="enter_key"` 在派发前复核同前台、输入框存活持焦与焦点冲突，`submit="n..."` 按钮提交不受输入焦点冲突影响。
+   - `submit="n..."` 认领前按不含直接 ref 被动扩展的 `tap` 规划器校验（写前灰置亦接受），写后仅重验按钮启用、遮挡与落点（不再二次读回输入框），失败不补发 ENTER。`submit="enter_key"` 去掉内容全等校验，来源路径要求存活且持焦，遗留无来源路径在零候选时保留一次写后重绑；后观察检测到单换行插入时保持 `executed` 并附 `text_enter_newline` warning。详见 [接口契约 §6](interface.md#6-post-apiact)。
 4. **阶段错误与 `auto_recovery`**：
    - `text` 派发失败读取 `error.details.stage`/`reason`/`dispatch`（不要解析 `message`）；`tap`/`long_press`/`text`/`scroll`/`swipe`/`double_tap`/`pinch` 的认领后重验 `409 target_changed` 统一使用 `{reason[, blocking_refs][, candidates]}`（不含 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`；`blocking_refs`/`candidates` 仅在 `tap`/`long_press`/`text`/`scroll` 首次成功交付新 `O` 时附带）。
    - 裸 `swipe` 按原起终点派发。起点最高可触窗口同层竞争时，静态 `422 ambiguous_point` 保留 O，可改选起点。重验时换窗或出现最高层竞争返回 `409 target_changed`（`reason=point_changed`），原窗口清单已知而新帧未知返回 `503 hierarchy_unavailable`，均消费 O。同窗切页或自绘浮层可能改变手势接收对象，需要绑定滚动容器时使用 `scroll(target.ref)`。
@@ -439,7 +439,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 
 ## 4. 错误与恢复映射
 
-收到工具参数 `invalid_request` 时，查看 `error.message`、`error.details.reason` 与可选的 `error.details.field`，按提示修改该处后再调用。比如 `field_case / kind` 在只传 `Kind` 时应改名为 `kind`，两种拼写并存时应保留 `kind` 并移除变体；`requires_field_value / submit_ref` 应按输入意图选择，纯文字输入移除该字段，确需自动提交时才设置 `auto_submit=true`。一次拒绝给出一个主因，其余错误可能在修正后出现。[工具参数诊断](interface.md#工具参数诊断)
+收到工具参数 `invalid_request` 时，查看 `error.message`、`error.details.reason` 与可选的 `error.details.field`，按提示修改该处后再调用。比如 `field_case / kind` 在只传 `Kind` 时应改名为 `kind`，两种拼写并存时应保留 `kind` 并移除变体；`invalid_format / submit` 应改为 `"enter_key"` 或可见按钮编号 `"n..."`（纯文字输入则省略 `submit`），已废除的 `auto_submit` 与 `submit_ref` 会归为 `unknown_field`。一次拒绝给出一个主因，其余错误可能在修正后出现。[工具参数诊断](interface.md#工具参数诊断)
 
 | 现象 / 错误码 | 含义 | 推荐处理 |
 | --- | --- | --- |
@@ -470,9 +470,9 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `409 inspection_too_large` | 整树超过 128 KiB 或首个完整展开块连同必要字段超过 32 KiB | 按 `details.limit` 核对预算，换用更具体的 `target` 或子节点 `ref` |
 | `409 node_not_found` / `content_unavailable` | 补看编号不在对应 O 内，或历史树内容已淘汰 | 核对编号和 O 的配对。历史内容丢失时，活动会话可用 `observe` 获取当前状态 |
 | `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。7 种空间动作的 `details` 统一为 `{reason[, blocking_refs][, candidates]}`（不含 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`）；`details.blocking_refs` 与瘦身 `details.candidates`（`{ref, relation, executable[, tap_confidence]}`）仅随 `tap`/`long_press`/`text`/`scroll` 首次成功交付新 `O` 的响应出现：`scroll` 候选保持遮罩/跨窗过滤与面积降序，非 `scroll` 候选按原目标语义、前景窗口、尺寸与距离排序并分层过滤 ≥50% 屏巨型容器与 ≥4 倍包裹祖先，核对 `executable=true` 后使用新 `O` + 新 `P` 重试。 |
-| `409 text_result_uncertain` | 全文证据不足、写入未获接受且读回未吻合，或工作期限到期 | 核对 `text_input.write`（若有）与现场，禁止自动提交；按 `reason`（`readback_mismatch`/`readback_unavailable`/`deadline_exceeded`）与 `recovery` 处理 |
+| `409 text_result_uncertain` | 控件拒绝写入、回执未知/畸形或工作期限到期 | 核对 `text_input.write`（若有）与现场，禁止自动提交；`reason=write_rejected`（`stage=write`、`candidate_count=1`）优先使用返回的新 `ready O`（无新 `O` 按 `observe(P, retired)`）并视情况改用 `key` 或界面按钮，其余按 `reason`（`receipt_unknown`/`rpc_result_invalid`/`deadline_exceeded`）与 `recovery` 处理 |
 | `409 text_target_uncertain`（`focus`/`focus_unconfirmed`） | 聚焦点击已派发但未绑定、未写入；首次响应可能附新页面 `ready O` 并省略 `recovery` | 优先使用返回的新 `O`；无新 `O` 时按 `observe(P, retired)` 重新观察 |
-| `409 text_submit_not_executed` | `text` 写入已确认、提交确定未派发（`outcome=partial`），含 `stage=verify` 读回拦截与 `stage=submit` 复核拦截 | 直接使用结果附带的新 ready `O` 与 warning 继续（无新 `O` 时按 `recovery` 调 `observe`）；不重放原文字或盲目补 submit |
+| `409 text_submit_not_executed` | `text` 写入已确认、提交确定未派发（`outcome=partial`，`stage=submit` 提交前安全复核或按钮重验拦截） | 直接使用结果附带的新 ready `O` 与 warning 继续（无新 `O` 时按 `recovery` 调 `observe`）；不重放原文字或盲目补 submit |
 | `503 delivery_unavailable` | 交付额度不足，或 `act.wait_for` 在动作派发前无法设置写期限 | 额度不足时等待已有传输完成。写期限设置失败时检查 HTTP 服务是否支持按请求设置期限，原 O 未被认领 |
 | `503 image_capture_failed` | `watch` 有效帧不足 2 帧、单帧读取超时，或 `snap`/带图采集读图失败 | 确认屏幕未熄灭且未受 DRM 保护；降低 `fps` 或 `frames` 后用新 `P` 重试 |
 | `409 stale_screen` | 帧尺寸与快照不符，或会话显示 ID、代次、尺寸或旋转变化；坐标手势的采前/采后读数冲突或与 `O.screen` 不符 | 重新 `observe` 取新 `O` 后用新 `P` 重试 |
@@ -495,7 +495,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '77'
+    'X-Mobile-Use-Contract' = '78'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

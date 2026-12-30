@@ -2479,6 +2479,9 @@ func TestResultV4DecodesDerivedNotesPositive(t *testing.T) {
 			"image 100x200 read_only screen=100x200 at=09:08:13\n" +
 			"watch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\n" +
 			probeNoteLine("contact_sheet") + "\nend result\n"},
+		{"text_enter_newline", "result v4 ok\n" +
+			"warning code=text_enter_newline stage=submit reason=newline_inserted\n" +
+			probeNoteLine("text_enter_newline") + "\nend result\n"},
 		{"text_prefix", "result v4 ok\n" +
 			"warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8\n" +
 			probeNoteLine("text_prefix") + "\nend result\n"},

@@ -15,7 +15,9 @@ func TestFlatActContract(t *testing.T) {
 		`{"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}}}`,
 		`{"reference":"O1","type":"tap","target":{"ref":"n6"}}`,
 		tap[:len(tap)-1] + `,"operation":{}}`,
+		tap[:len(tap)-1] + `,"submit":"enter_key"}`,
 		tap[:len(tap)-1] + `,"auto_submit":false}`,
+		tap[:len(tap)-1] + `,"submit_ref":"enter_key"}`,
 		tap[:len(tap)-1] + `,"kind":"tap"}`,
 		tap + `{}`,
 	} {
@@ -63,7 +65,7 @@ func TestFlatActRequiredAndForeignFields(t *testing.T) {
 			if kind == "text" {
 				fields["key"] = "BACK"
 			} else {
-				fields["auto_submit"] = false
+				fields["submit"] = "enter_key"
 			}
 			check(false)
 		})

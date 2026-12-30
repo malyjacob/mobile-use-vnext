@@ -361,16 +361,19 @@ func TestActDirectEntrySharesBooleanBranchValidation(t *testing.T) {
 			Type: "tap", Target: &protocol.Target{X: 1, Y: 2},
 			Bubble: true, HasBubble: true}},
 		{Reference: "O1", Operation: protocol.Operation{
-			Type: "key", Key: "BACK", AutoSubmit: false, HasAutoSubmit: true}},
+			Type: "key", Key: "BACK", Submit: protocol.SubmitEnterKey, HasSubmit: true}},
 		{Reference: "O1", Operation: protocol.Operation{
 			Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
 			Bubble: false, HasBubble: true}},
 		{Reference: "O1", Operation: protocol.Operation{
 			Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
-			SubmitRef: "n2", HasSubmitRef: true}},
+			Submit: "", HasSubmit: true}},
 		{Reference: "O1", Operation: protocol.Operation{
 			Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
-			AutoSubmit: false, HasAutoSubmit: true, SubmitRef: "n2", HasSubmitRef: true}},
+			Submit: "n0", HasSubmit: true}},
+		{Reference: "O1", Operation: protocol.Operation{
+			Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
+			Submit: "Enter_Key", HasSubmit: true}},
 	}
 	for index, request := range cases {
 		_, apiErr := h.engine.Act(context.Background(), "agent", "Pdirect", request)
@@ -476,8 +479,8 @@ func textFlowRequest(obsRef, ref, text string, autoSubmit *bool) *protocol.ActRe
 			Type: "text", Target: &protocol.Target{UseRef: true, Ref: ref}, Text: text,
 		},
 	}
-	if autoSubmit != nil {
-		req.Operation.AutoSubmit, req.Operation.HasAutoSubmit = *autoSubmit, true
+	if autoSubmit != nil && *autoSubmit {
+		req.Operation.Submit, req.Operation.HasSubmit = protocol.SubmitEnterKey, true
 	}
 	return req
 }
@@ -569,10 +572,10 @@ func TestActTextAutoSubmitFalseOnlyInputs(t *testing.T) {
 	}
 }
 
-// TestActTextSubmitReadbackMismatchStopsAsPartial proves the exact readback
-// gate is a hard precondition for the submission. The set call's own refreshed
-// value confirmed the write; the later submission probe sees a different value
-// and stops as the honest partial fact, delivering the fresh ready observation.
+// TestActTextSubmitReadbackMismatchStopsAsPartial proves the submit-stage
+// content equality gate is removed under 2C: after an accepted matching write,
+// a late value change on the legacy alive target still dispatches one ENTER and
+// records the late verify-stage mismatch warning.
 func TestActTextSubmitReadbackMismatchStopsAsPartial(t *testing.T) {
 	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
 	h, dev, obsRef, ref := newTextFlowHarness(t, bounds)
@@ -587,13 +590,16 @@ func TestActTextSubmitReadbackMismatchStopsAsPartial(t *testing.T) {
 	)
 	trueValue := true
 	result := h.actWith(t, "PtextMismatch", textFlowRequest(obsRef, ref, "hello", &trueValue))
-	requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted,
-		"submit", "submit_target_unconfirmed")
-	requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitNotExecuted,
-		"hello", "different", "PtextMismatch", "agent")
-	requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
-	if dev.keyCalls != 0 {
-		t.Fatalf("readback mismatch sent %d ENTER calls, want 0", dev.keyCalls)
+	if result.Outcome != OutcomeExecuted || result.Error != nil {
+		t.Fatalf("outcome=%q err=%+v, want executed with late warning", result.Outcome, result.Error)
+	}
+	requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != "text_readback_mismatch" ||
+		result.Warnings[0].Stage != "verify" || result.Warnings[0].Reason != textMismatchLengthChanged {
+		t.Fatalf("warnings = %+v, want late text_readback_mismatch(length_changed)", result.Warnings)
+	}
+	if dev.keyCalls != 1 {
+		t.Fatalf("late readback mismatch sent %d ENTER calls, want 1", dev.keyCalls)
 	}
 }
 

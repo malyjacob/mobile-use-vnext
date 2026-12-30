@@ -13,6 +13,7 @@
     <item name="editor_trunc" type="id" />
     <item name="editor_keep_nl" type="id" />
     <item name="editor_reject" type="id" />
+    <item name="editor_reject_empty" type="id" />
     <item name="fake_input_btn" type="id" />
     <item name="target_real_editor" type="id" />
     <item name="password_editor" type="id" />

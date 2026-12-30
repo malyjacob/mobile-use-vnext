@@ -258,6 +258,7 @@ public final class TextRedesignActivity extends Activity {
                     }
                 }});
                 place(keep, left, y(900), width, h(160));
+                placeSubmitButton(1180);
                 break;
             }
             case "write_rejected_false": {
@@ -266,6 +267,11 @@ public final class TextRedesignActivity extends Activity {
                 primary.setText("keep");
                 place(primary, left, y(300), width, h(180));
                 focusEditor = primary;
+                TextProbeEditor empty = editor("reject_empty", R.id.editor_reject_empty, "TR:editor_reject_empty");
+                empty.behavior = "reject_empty";
+                empty.setText("keep");
+                place(empty, left, y(650), width, h(180));
+                placeSubmitButton();
                 break;
             }
             case "fake_box_jump": {
@@ -332,12 +338,16 @@ public final class TextRedesignActivity extends Activity {
     }
 
     private void placeSubmitButton() {
+        placeSubmitButton(1000);
+    }
+
+    private void placeSubmitButton(int topDesign) {
         Button submit = new Button(this);
         submit.setId(R.id.btn_submit);
         submit.setContentDescription("TR:btn_submit");
         submit.setText("Submit");
         submit.setOnClickListener(ignored -> TextRedesignState.submitBtnClicks++);
-        place(submit, x(342), y(1000), w(580), h(160));
+        place(submit, x(342), y(topDesign), w(580), h(160));
     }
 }
 
@@ -346,10 +356,10 @@ final class TextRedesignState {
     static volatile int instance, generation, displayId = -1;
     static volatile String scene = "";
     static volatile boolean ready, mainResumed, targetResumed, targetActivityLaunched;
-    static volatile int primarySetTextCalls, ghostSetTextCalls, selectionCalls;
+    static volatile int primarySetTextCalls, ghostSetTextCalls, selectionCalls, rejectEmptySetTextCalls;
     static volatile int primaryFocusTaps, idChurnCount, enterKeyCalls, submitBtnClicks;
     static volatile int fakeBtnClicks, nonEditableClicks, targetSetTextCalls;
-    static volatile TextProbeEditor primaryEditor, targetEditor;
+    static volatile TextProbeEditor primaryEditor, targetEditor, rejectEmptyEditor;
 
     private TextRedesignState() {}
 
@@ -365,6 +375,7 @@ final class TextRedesignState {
         primarySetTextCalls = 0;
         ghostSetTextCalls = 0;
         selectionCalls = 0;
+        rejectEmptySetTextCalls = 0;
         primaryFocusTaps = 0;
         idChurnCount = 0;
         enterKeyCalls = 0;
@@ -374,6 +385,7 @@ final class TextRedesignState {
         targetSetTextCalls = 0;
         primaryEditor = null;
         targetEditor = null;
+        rejectEmptyEditor = null;
     }
 
     static void bindPrimary(TextProbeEditor editor) {
@@ -382,6 +394,10 @@ final class TextRedesignState {
 
     static void bindTarget(TextProbeEditor editor) {
         targetEditor = editor;
+    }
+
+    static void bindRejectEmpty(TextProbeEditor editor) {
+        rejectEmptyEditor = editor;
     }
 
     private static int codePoints(EditText editor) {
@@ -395,6 +411,7 @@ final class TextRedesignState {
     static String json() {
         TextProbeEditor primary = primaryEditor;
         TextProbeEditor target = targetEditor;
+        TextProbeEditor rejectEmpty = rejectEmptyEditor;
         StringBuilder b = new StringBuilder();
         b.append('{');
         put(b, "instance", instance);
@@ -405,9 +422,11 @@ final class TextRedesignState {
         put(b, "main_resumed", mainResumed);
         put(b, "target_resumed", targetResumed);
         put(b, "primary_set_text_calls", primarySetTextCalls);
+        put(b, "reject_empty_set_text_calls", rejectEmptySetTextCalls);
         put(b, "ghost_set_text_calls", ghostSetTextCalls);
         put(b, "set_selection_calls", selectionCalls);
         put(b, "primary_buffer_len", codePoints(primary));
+        put(b, "reject_empty_buffer_len", codePoints(rejectEmpty));
         put(b, "primary_focused", primary != null && primary.isFocused());
         put(b, "primary_focus_taps", primaryFocusTaps);
         put(b, "id_churn_count", idChurnCount);
@@ -448,12 +467,17 @@ class TextProbeEditor extends EditText {
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         if ("primary".equals(role)) TextRedesignState.bindPrimary(this);
         if ("target".equals(role)) TextRedesignState.bindTarget(this);
+        if ("reject_empty".equals(role)) TextRedesignState.bindRejectEmpty(this);
     }
 
     @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
         if (ghostFocus) {
             info.setFocused(true);
+        }
+        if ("reject_empty".equals(behavior)) {
+            info.setText("");
+            return;
         }
         Editable text = getText();
         boolean empty = text == null || text.length() == 0;
@@ -493,9 +517,10 @@ class TextProbeEditor extends EditText {
         }
         if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
             if ("primary".equals(role)) TextRedesignState.primarySetTextCalls++;
+            else if ("reject_empty".equals(role)) TextRedesignState.rejectEmptySetTextCalls++;
             else if ("ghost".equals(role)) TextRedesignState.ghostSetTextCalls++;
             else if ("target".equals(role)) TextRedesignState.targetSetTextCalls++;
-            if ("reject".equals(behavior)) return false;
+            if ("reject".equals(behavior) || "reject_empty".equals(behavior)) return false;
         }
         return super.performAccessibilityAction(action, arguments);
     }

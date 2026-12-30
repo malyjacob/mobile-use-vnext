@@ -32,7 +32,8 @@ SCENES = [
 REQUIRED_FACTS = {
     "instance", "generation", "display_id", "scene", "ready",
     "main_resumed", "target_resumed", "primary_set_text_calls",
-    "ghost_set_text_calls", "set_selection_calls", "primary_buffer_len",
+    "reject_empty_set_text_calls", "ghost_set_text_calls",
+    "set_selection_calls", "primary_buffer_len", "reject_empty_buffer_len",
     "primary_focused", "primary_focus_taps", "id_churn_count",
     "enter_key_calls", "submit_btn_clicks", "fake_btn_clicks",
     "non_editable_clicks", "target_activity_launched",
@@ -186,8 +187,8 @@ def wait_fixture(gen, expected_display, scene):
             continue
         if (current.get("ready") is True and current.get("main_resumed") is True
                 and current.get("display_id") == expected_display):
-            for key in ("primary_set_text_calls", "ghost_set_text_calls", "set_selection_calls",
-                        "primary_focus_taps", "id_churn_count", "enter_key_calls",
+            for key in ("primary_set_text_calls", "reject_empty_set_text_calls", "ghost_set_text_calls",
+                        "set_selection_calls", "primary_focus_taps", "id_churn_count", "enter_key_calls",
                         "submit_btn_clicks", "fake_btn_clicks", "non_editable_clicks",
                         "target_set_text_calls"):
                 if current.get(key) != 0:
@@ -323,16 +324,14 @@ def observe_mcp(session_ref, session_display):
     return obs
 
 
-def text_operation(ref=None, coord=None, text="", auto_submit=None, submit_ref=None):
+def text_operation(ref=None, coord=None, text="", submit=None):
     if ref is not None:
         target = {"ref": ref}
     else:
         target = {"x": coord[0], "y": coord[1]}
     op = {"type": "text", "target": target, "text": text}
-    if auto_submit is not None:
-        op["auto_submit"] = auto_submit
-    if submit_ref is not None:
-        op["submit_ref"] = submit_ref
+    if submit is not None:
+        op["submit"] = submit
     return op
 
 
@@ -439,59 +438,53 @@ def scene_decorated_prefix():
         button = locate_rest(obs, token="TR:btn_submit") if mode == "button" else None
         value = "咖啡😀A"
         exact = scene == "prefix_exact"
-        partial = not exact and mode != "write"
-        operation = text_operation(ref=field, text=value, auto_submit=mode != "write", submit_ref=button)
+        submit = None if mode == "write" else ("enter_key" if mode == "enter" else button)
+        operation = text_operation(ref=field, text=value, submit=submit)
         code, resp = act_rest(None, obs["id"], operation)
-        assert_status(code, 409 if partial else 200, label)
+        assert_status(code, 200, label)
         after = assert_ready_observation(resp, label)
         assert_recovery_omitted(resp, label)
         warnings = [] if exact else [{
             "code": "text_readback_mismatch", "stage": "verify",
             "reason": "suspected_decorated_prefix", "expected_len": 4, "actual_len": 8,
         }]
+        if scene == "prefix_decoration" and mode == "enter":
+            warnings.append({
+                "code": "text_enter_newline", "stage": "submit",
+                "reason": "newline_inserted",
+            })
         assert_warnings(resp, warnings, label)
-        if partial:
-            _, details = assert_error_shape(resp, "partial", "text_submit_not_executed",
-                                            "verify", "readback_mismatch", label)
-            if details.get("dispatch", {}).get("submit") != "not_attempted":
-                raise RuntimeError("submit_attempted", label)
-            assert_text_input(resp, "executed", "not_executed", label)
-            assert_partial_replay_status(act_rest, resp["operation_id"], obs["id"], operation, label)
-        elif resp.get("outcome") != "executed":
+        if resp.get("outcome") != "executed":
             raise RuntimeError("outcome_mismatch", label)
-        elif exact:
+        if submit is not None:
             assert_text_input(resp, "executed", "executed", label)
         else:
             assert_no_text_input(resp, label)
-        # status(P) preserves the original operation's structured error on partial.
         status_code, saved = rest_raw("status", {"reference": resp["operation_id"]})
-        if status_code not in (200, 409) or saved.get("outcome") != resp["outcome"]:
+        if status_code != 200 or saved.get("outcome") != resp["outcome"]:
             raise RuntimeError("status_mismatch", label, status_code)
-        if partial:
-            assert_error_shape(saved, "partial", "text_submit_not_executed",
-                               "verify", "readback_mismatch", label + ":status")
         assert_warnings(saved, warnings, label + ":status")
+        expected_public = value if exact else "搜索, " + value
+        expected_len = 8 if scene == "prefix_buffer" else 4
+        if mode == "enter":
+            if scene == "prefix_buffer":
+                expected_public += "搜索, \n"
+                expected_len += 5
+            else:
+                expected_public += "\n"
+                expected_len += 1
         tree = inspection_root(call("inspect", reference=after["id"]))
-        if [n.get("value") for n in walk(tree) if n.get("role") == "input"] != [
-                value if exact else "搜索, " + value]:
+        if [n.get("value") for n in walk(tree) if n.get("role") == "input"] != [expected_public]:
             raise RuntimeError("public_value", label)
         current = fact(generation, instance)
         assert_physical(current, label, primary_set_text_calls=1, set_selection_calls=0,
-                        primary_buffer_len=8 if scene == "prefix_buffer" else 4,
-                        enter_key_calls=0, submit_btn_clicks=int(exact))
+                        primary_buffer_len=expected_len,
+                        enter_key_calls=int(mode == "enter"),
+                        submit_btn_clicks=int(mode == "button"))
         cases.append({"scene": scene, "mode": mode, "http": code,
                       "length": current["primary_buffer_len"], "writes": current["primary_set_text_calls"],
                       "enter": current["enter_key_calls"], "taps": current["submit_btn_clicks"],
                       "selection": current["set_selection_calls"]})
-        if scene == "prefix_decoration" and mode == "button":
-            new_button = locate_rest(after, token="TR:btn_submit")
-            code, tapped = act_rest(None, after["id"], {"type": "tap", "target": {"ref": new_button}})
-            assert_status(code, 200, label)
-            if tapped.get("outcome") != "executed":
-                raise RuntimeError("tap_mismatch", label)
-            assert_physical(fact(generation, instance), label, primary_set_text_calls=1,
-                            set_selection_calls=0, enter_key_calls=0, submit_btn_clicks=1)
-            cases[-1]["after_separate_tap"] = 1
     return {"scene": "decorated_prefix", "checks": cases}
 
 
@@ -552,24 +545,22 @@ def scene_clear_hint_unexposed():
     launch_rest("clear_hint_unexposed")
     obs = observe_rest(origin)
     ref = locate_rest(obs, token="TR:editor_hint_unexposed")
-    op = text_operation(ref=ref, text="", auto_submit=True)
+    op = text_operation(ref=ref, text="", submit="enter_key")
     status, resp = act_rest(None, obs["id"], op)
-    assert_status(status, 409, "clear_hint_unexposed:auto")
-    assert_error_shape(resp, "partial", "text_submit_not_executed", "verify", "readback_mismatch",
-                       "clear_hint_unexposed:auto")
-    assert_text_input(resp, "executed", "not_executed", "clear_hint_unexposed:auto")
+    assert_status(status, 200, "clear_hint_unexposed:auto")
+    if resp.get("outcome") != "executed":
+        raise RuntimeError("outcome_mismatch", "clear_hint_unexposed:auto")
+    assert_text_input(resp, "executed", "executed", "clear_hint_unexposed:auto")
     assert_warnings(resp, [{
         "code": "text_readback_mismatch", "stage": "verify", "reason": "cleared_non_empty",
         "expected_len": 0, "actual_len": 4,
     }], "clear_hint_unexposed:auto")
     assert_ready_observation(resp, "clear_hint_unexposed:auto")
     assert_recovery_omitted(resp, "clear_hint_unexposed:auto")
-    p_id = resp.get("operation_id")
-    assert_partial_replay_status(act_rest, p_id, obs["id"], op, "clear_hint_unexposed:auto")
     current = fact(generation, instance)
     assert_physical(current, "clear_hint_unexposed:auto", set_selection_calls=0,
-                    primary_set_text_calls=1, primary_buffer_len=0, enter_key_calls=0)
-    return {"case": "clear_hint_unexposed", "write_only_warning": True, "auto_partial": True}
+                    primary_set_text_calls=1, primary_buffer_len=1, enter_key_calls=1)
+    return {"case": "clear_hint_unexposed", "write_only_warning": True, "auto_executed_with_warning": True}
 
 
 def scene_clear_null_id_churn():
@@ -612,7 +603,7 @@ def scene_clear_auto_blur():
     launch_rest("clear_auto_blur")
     obs = observe_rest(origin)
     ref = locate_rest(obs, token="TR:editor_auto_blur")
-    op = text_operation(ref=ref, text="", auto_submit=True)
+    op = text_operation(ref=ref, text="", submit="enter_key")
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 409, "clear_auto_blur:auto")
     assert_error_shape(resp, "partial", "text_submit_not_executed", "submit",
@@ -654,7 +645,7 @@ def scene_dual_focus_ref_and_submit():
     obs = observe_rest(origin)
     primary = locate_rest(obs, token="TR:editor_primary")
     ghost = locate_rest(obs, token="TR:editor_ghost")
-    op = text_operation(ref=primary, text="title2", auto_submit=True)
+    op = text_operation(ref=primary, text="title2", submit="enter_key")
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 409, "dual_focus:auto_enter")
     assert_error_shape(resp, "partial", "text_submit_not_executed", "submit",
@@ -677,7 +668,7 @@ def scene_dual_focus_ref_and_submit():
     primary = locate_rest(obs, token="TR:editor_primary")
     ghost = locate_rest(obs, token="TR:editor_ghost")
     submit_ref = locate_rest(obs, token="TR:btn_submit")
-    op = text_operation(ref=primary, text="title3", auto_submit=True, submit_ref=submit_ref)
+    op = text_operation(ref=primary, text="title3", submit=submit_ref)
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 200, "dual_focus:auto_submit_ref")
     if resp.get("outcome") != "executed":
@@ -742,34 +733,36 @@ def scene_richtext_normalize():
     assert_physical(current, "richtext:ws_write", set_selection_calls=0)
 
     ws2 = locate_rest(post1, token="TR:editor_ws")
-    op2 = text_operation(ref=ws2, text="c\nd", auto_submit=True)
+    op2 = text_operation(ref=ws2, text="c\nd", submit="enter_key")
     status, resp2 = act_rest(None, post1["id"], op2)
-    assert_status(status, 409, "richtext:ws_auto")
-    assert_error_shape(resp2, "partial", "text_submit_not_executed", "verify",
-                       "readback_mismatch", "richtext:ws_auto")
-    assert_text_input(resp2, "executed", "not_executed", "richtext:ws_auto")
+    assert_status(status, 200, "richtext:ws_enter")
+    if resp2.get("outcome") != "executed":
+        raise RuntimeError("outcome_mismatch", "richtext:ws_enter")
+    assert_text_input(resp2, "executed", "executed", "richtext:ws_enter")
     assert_warnings(resp2, [{
         "code": "text_readback_mismatch", "stage": "verify",
         "reason": "whitespace_normalized", "expected_len": 3, "actual_len": 3,
-    }], "richtext:ws_auto")
-    post2 = assert_ready_observation(resp2, "richtext:ws_auto")
-    assert_recovery_omitted(resp2, "richtext:ws_auto")
-    assert_partial_replay_status(act_rest, resp2.get("operation_id"), post1["id"], op2, "richtext:ws_auto")
+    }], "richtext:ws_enter")
+    post2 = assert_ready_observation(resp2, "richtext:ws_enter")
+    assert_recovery_omitted(resp2, "richtext:ws_enter")
     current = fact(generation, instance)
-    assert_physical(current, "richtext:ws_auto", set_selection_calls=0, enter_key_calls=0)
+    assert_physical(current, "richtext:ws_enter", set_selection_calls=0, enter_key_calls=1, submit_btn_clicks=0)
 
     trunc_ref = locate_rest(post2, token="TR:editor_trunc")
-    op3 = text_operation(ref=trunc_ref, text="1234567")
+    submit_btn = locate_rest(post2, token="TR:btn_submit")
+    op3 = text_operation(ref=trunc_ref, text="1234567", submit=submit_btn)
     status, resp3 = act_rest(None, post2["id"], op3)
-    assert_status(status, 200, "richtext:trunc")
+    assert_status(status, 200, "richtext:trunc_button")
     if resp3.get("outcome") != "executed":
-        raise RuntimeError("outcome_mismatch", "richtext:trunc")
+        raise RuntimeError("outcome_mismatch", "richtext:trunc_button")
+    assert_text_input(resp3, "executed", "executed", "richtext:trunc_button")
     assert_warnings(resp3, [{
         "code": "text_readback_mismatch", "stage": "verify",
         "reason": "length_changed", "expected_len": 7, "actual_len": 5,
-    }], "richtext:trunc")
-    assert_no_text_input(resp3, "richtext:trunc")
-    post3 = assert_ready_observation(resp3, "richtext:trunc")
+    }], "richtext:trunc_button")
+    post3 = assert_ready_observation(resp3, "richtext:trunc_button")
+    current = fact(generation, instance)
+    assert_physical(current, "richtext:trunc_button", set_selection_calls=0, enter_key_calls=1, submit_btn_clicks=1)
 
     keep_ref = locate_rest(post3, token="TR:editor_keep_nl")
     op4 = text_operation(ref=keep_ref, text="")
@@ -784,44 +777,73 @@ def scene_richtext_normalize():
     assert_no_text_input(resp4, "richtext:keep_nl")
     assert_ready_observation(resp4, "richtext:keep_nl")
     current = fact(generation, instance)
-    assert_physical(current, "richtext:keep_nl", set_selection_calls=0, enter_key_calls=0)
+    assert_physical(current, "richtext:keep_nl", set_selection_calls=0, enter_key_calls=1, submit_btn_clicks=1)
     return {"case": "richtext_normalize", "white_space": True, "truncated": True,
-            "keep_newline": True, "auto_partial": True}
+            "keep_newline": True, "enter_executed": True, "button_executed": True}
 
 
 def scene_write_rejected_false():
-    f = launch_rest("write_rejected_false")
-    obs = observe_rest(origin)
-    ref = locate_rest(obs, token="TR:editor_reject")
-    op = text_operation(ref=ref, text="new")
-    status, resp = act_rest(None, obs["id"], op)
-    assert_status(status, 409, "rejected_false:write_only")
-    assert_error_shape(resp, "uncertain", "text_result_uncertain", "verify", "readback_mismatch",
-                       "rejected_false:write_only")
-    assert_no_observation(resp, "rejected_false:write_only")
-    assert_warnings(resp, [], "rejected_false:write_only")
-    assert_no_text_input(resp, "rejected_false:write_only")
-    assert_recovery_observe_p(resp, "rejected_false:write_only")
-    current = fact(generation, instance)
-    assert_physical(current, "rejected_false:write_only", set_selection_calls=0,
-                    primary_set_text_calls=1, primary_buffer_len=4, enter_key_calls=0)
-
+    checks = []
+    # Retired auto_submit / submit_ref must return 422 invalid_request and preserve O.
     launch_rest("write_rejected_false")
     obs = observe_rest(origin)
     ref = locate_rest(obs, token="TR:editor_reject")
-    op = text_operation(ref=ref, text="new", auto_submit=True)
-    status, resp = act_rest(None, obs["id"], op)
-    assert_status(status, 409, "rejected_false:auto")
-    assert_error_shape(resp, "uncertain", "text_result_uncertain", "verify", "readback_mismatch",
-                       "rejected_false:auto")
-    assert_text_input(resp, "uncertain", "not_executed", "rejected_false:auto")
-    assert_no_observation(resp, "rejected_false:auto")
-    assert_warnings(resp, [], "rejected_false:auto")
-    assert_recovery_observe_p(resp, "rejected_false:auto")
-    current = fact(generation, instance)
-    assert_physical(current, "rejected_false:auto", set_selection_calls=0,
-                    primary_set_text_calls=1, primary_buffer_len=4, enter_key_calls=0)
-    return {"case": "write_rejected_false", "both_uncertain": True}
+    for bad_key, bad_val in (("auto_submit", True), ("submit_ref", "enter_key")):
+        bad_op = {"type": "text", "target": {"ref": ref}, "text": "x", bad_key: bad_val}
+        code, resp = act_rest(None, obs["id"], bad_op)
+        assert_status(code, 422, f"retired:{bad_key}")
+        if (resp.get("error") or {}).get("code") != "invalid_request":
+            raise RuntimeError("retired_error_code", bad_key, (resp.get("error") or {}).get("code"))
+        assert_no_observation(resp, f"retired:{bad_key}")
+    # Confirm O is still usable after 422 rejections.
+    valid_op = text_operation(ref=ref, text="new")
+    status, resp = act_rest(None, obs["id"], valid_op)
+    assert_status(status, 409, "rejected_false:after_retired_422")
+    assert_error_shape(resp, "uncertain", "text_result_uncertain", "write", "write_rejected",
+                       "rejected_false:after_retired_422")
+    assert_ready_observation(resp, "rejected_false:after_retired_422")
+
+    for token, calls_key, len_key in (
+        ("TR:editor_reject", "primary_set_text_calls", "primary_buffer_len"),
+        ("TR:editor_reject_empty", "reject_empty_set_text_calls", "reject_empty_buffer_len"),
+    ):
+        for text_val in ("new", ""):
+            for mode in ("write", "enter", "button"):
+                label = f"{token}:{mode}:{'empty' if text_val == '' else 'nonempty'}"
+                launch_rest("write_rejected_false")
+                obs = observe_rest(origin)
+                field = locate_rest(obs, token=token)
+                submit = None
+                if mode == "enter":
+                    submit = "enter_key"
+                elif mode == "button":
+                    submit = locate_rest(obs, token="TR:btn_submit")
+                op = text_operation(ref=field, text=text_val, submit=submit)
+                status, resp = act_rest(None, obs["id"], op)
+                assert_status(status, 409, label)
+                _, details = assert_error_shape(
+                    resp, "uncertain", "text_result_uncertain", "write", "write_rejected", label)
+                if details.get("candidate_count") != 1:
+                    raise RuntimeError("candidate_count_mismatch", label, details.get("candidate_count"))
+                disp = details.get("dispatch") or {}
+                if disp.get("write") != "dispatched" or disp.get("submit") != "not_attempted":
+                    raise RuntimeError("dispatch_mismatch", label, disp)
+                post = assert_ready_observation(resp, label)
+                if post.get("id") == obs.get("id"):
+                    raise RuntimeError("reused_old_observation", label)
+                assert_recovery_omitted(resp, label)
+                assert_warnings(resp, [], label)
+                if submit is None:
+                    assert_no_text_input(resp, label)
+                else:
+                    assert_text_input(resp, "uncertain", "not_executed", label)
+                assert_focus_delivery_replay_status(resp["operation_id"], obs["id"], op, label)
+                current = fact(generation, instance)
+                assert_physical(current, label, set_selection_calls=0,
+                                enter_key_calls=0, submit_btn_clicks=0,
+                                **{calls_key: 1, len_key: 4})
+                checks.append(label)
+    return {"case": "write_rejected_false", "retired_422_preserved_o": True, "checks": len(checks)}
 
 
 def scene_fake_box_jump():
@@ -1126,7 +1148,7 @@ def scene_mcp_modes_parity():
             obs = observe_mcp(mcp_origin, mcp_display)
             primary = locate_mcp(obs, token="TR:editor_primary")
             ghost = locate_mcp(obs, token="TR:editor_ghost")
-            op = text_operation(ref=primary, text="title2", auto_submit=True)
+            op = text_operation(ref=primary, text="title2", submit="enter_key")
             raw = mcp_result("act", {"reference": obs["id"], "operation": op}, mode)
             facts = mcp_mode_facts(raw, mode)
             if facts["outcome"] != "partial" or facts["error_code"] != "text_submit_not_executed":

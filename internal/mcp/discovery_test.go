@@ -22,7 +22,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "45afb26fc553287df08b7d078246c065314f44bd9c735dbf9970a18aba302e00"
+	const want = "fcad2e14f3fbca26c58ca07b916b441b4fbebdd6cbe13d98c9c3d38d4110a0b1"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -232,8 +232,8 @@ func TestPublishedSchemas(t *testing.T) {
 					`{"kind":"long_press","target":{"ref":"n1"},"bubble":false}`,
 					`{"kind":"text","text":"a","target":{"ref":"n1"}}`,
 					`{"kind":"text","text":"a","target":{"x":1,"y":2}}`,
-					`{"kind":"text","text":"","auto_submit":false,"target":{"ref":"n1"}}`,
-					`{"kind":"text","text":"a","auto_submit":true,"target":{"ref":"n1"},"submit_ref":"n2"}`,
+					`{"kind":"text","text":"","submit":"enter_key","target":{"ref":"n1"}}`,
+					`{"kind":"text","text":"a","submit":"n2","target":{"ref":"n1"}}`,
 					`{"kind":"swipe","from":{"x":0,"y":0},"to":{"x":5,"y":5}}`,
 					`{"kind":"scroll","target":{"ref":"n1"},"direction":"down"}`,
 					`{"kind":"scroll","target":{"x":1,"y":2},"direction":"down"}`,
@@ -269,13 +269,13 @@ func TestPublishedSchemas(t *testing.T) {
 				const key = `{"kind":"key","key":"BACK"}`
 				act(`{"kind":"key","key":"A","modifiers":["CTRL"]}`, "", true, true)
 				act(`{"kind":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META"]}`, "", true, true)
-				act(`{"kind":"text","text":"x","target":{"ref":"n1"},"auto_submit":true}`, "", true, true)
+				act(`{"kind":"text","text":"x","target":{"ref":"n1"},"submit":"enter_key"}`, "", true, true)
 				act(key, `,"wait_for":{"timeout_s":1,"stable":false}`, true, true)
 				act(key, `,"wait_for":{"timeout_s":40,"target":{"text":"Loading"},"until":"absent"}`, true, true)
 				act(key, `,"wait_for":{"target":{"text":"[","match":"regex"}}`, true, false)
 				act(key, `,"wait_for":{"timeout_s":2,"timeout_s":2}`, true, false)
 				act(key, `,"wait_for":{},"full":true`, false, false)
-				act(`{"kind":"tap","target":{"ref":"n1"},"auto_submit":false}`, "", true, false)
+				act(`{"kind":"tap","target":{"ref":"n1"},"submit":"enter_key"}`, "", true, false)
 				for _, options := range []string{
 					`null`, `{"timeout_s":null}`, `{"Timeout_s":3}`, `{"timeout_s":"1"}`, `{"timeout_s":0}`, `{"timeout_s":41}`,
 					`{"timeout_s":1,"stable":true}`, `{"image":false}`, `{"reference":"O1"}`, `{"target":{"ref":"n2"}}`,
@@ -304,8 +304,9 @@ func TestPublishedSchemas(t *testing.T) {
 					`{"kind":"long_press","target":{"ref":"n1","x":1,"y":2},"bubble":false}`,
 					`{"kind":"text","text":"a","target":{}}`,
 					`{"kind":"text","text":"a","target":{"z":1}}`,
+					`{"kind":"text","text":"a","target":{"ref":"n1"},"auto_submit":false}`,
 					`{"kind":"text","text":"a","target":{"ref":"n1"},"submit_ref":"n2"}`,
-					`{"kind":"text","text":"","auto_submit":false,"target":{"ref":"n1"},"submit_ref":"n2"}`,
+					`{"kind":"text","text":"","target":{"ref":"n1"},"submit":"enter"}`,
 					`{"kind":"scroll","target":{},"direction":"down"}`,
 					`{"kind":"scroll","target":{"z":1},"direction":"down"}`,
 					`{"kind":"scroll","container":{"ref":"n1"},"direction":"down"}`,

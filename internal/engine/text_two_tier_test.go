@@ -70,8 +70,11 @@ func coordinateTextRequest(obsRef string, x, y int, text string) *protocol.ActRe
 
 func TestReadbackMatchesAndClassification(t *testing.T) {
 	empty, placeholder := "", "占位"
-	if !readbackMatches("", &empty, false, false) {
-		t.Fatal("exact empty readback must match")
+	if readbackMatches("", &empty, false, false) {
+		t.Fatal("rejected empty readback must never match")
+	}
+	if !readbackMatches("", &empty, false, true) {
+		t.Fatal("accepted exact empty readback must match")
 	}
 	if readbackMatches("", nil, true, true) {
 		t.Fatal("nil value matched")
@@ -133,6 +136,15 @@ func TestTextTwoTierMismatchMatrix(t *testing.T) {
 				dev.getSteps = []textGetStep{
 					textVerifyRead(tc.actual), textVerifyRead(tc.actual), textVerifyRead(tc.actual),
 				}
+				wantGet := 3
+				wantKey := 0
+				if autoSubmit {
+					submitRead := textVerifyRead(tc.actual)
+					submitRead.result.Focused = true
+					dev.getSteps = append(dev.getSteps, submitRead)
+					wantGet = 4
+					wantKey = 1
+				}
 				auto := autoSubmit
 				opID := "PtwoTierMismatchWrite"
 				if autoSubmit {
@@ -148,37 +160,20 @@ func TestTextTwoTierMismatchMatrix(t *testing.T) {
 					w.ActualLen == nil || *w.ActualLen != tc.actualLen || len(w.Refs) != 0 {
 					t.Fatalf("warning = %+v", w)
 				}
+				if result.Outcome != OutcomeExecuted || result.Error != nil {
+					t.Fatalf("outcome=%q error=%+v, want executed", result.Outcome, result.Error)
+				}
 				if autoSubmit {
-					if result.Outcome != OutcomePartial || result.Error == nil ||
-						result.Error.Code != protocol.CodeTextSubmitNotExecuted {
-						t.Fatalf("auto outcome=%q error=%+v, want partial", result.Outcome, result.Error)
-					}
-					details := textDetailsOf(t, result)
-					requireTextDetail(t, details, "stage", "verify")
-					requireTextDetail(t, details, "reason", "readback_mismatch")
-					requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitVerifyNotExecuted,
-						tc.expected, tc.actual, opID, "agent")
-					requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
-					if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == "" {
-						t.Fatalf("partial observation = %+v, want ready fresh O", result.Observation)
-					}
-					if result.Recovery != nil {
-						t.Fatalf("partial first response recovery = %+v, want omitted", result.Recovery)
-					}
-				} else {
-					if result.Outcome != OutcomeExecuted || result.Error != nil {
-						t.Fatalf("write-only outcome=%q error=%+v, want executed", result.Outcome, result.Error)
-					}
-					if result.TextInput != nil {
-						t.Fatalf("write-only text_input = %+v, want omitted", result.TextInput)
-					}
-					if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == "" {
-						t.Fatalf("write-only observation = %+v, want ready fresh O", result.Observation)
-					}
+					requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
+				} else if result.TextInput != nil {
+					t.Fatalf("write-only text_input = %+v, want omitted", result.TextInput)
+				}
+				if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == "" {
+					t.Fatalf("observation = %+v, want ready fresh O", result.Observation)
 				}
 				tap, set, get, key := dev.counts()
-				if tap != 0 || set != 1 || get != 3 || key != 0 {
-					t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/3/0", tap, set, get, key)
+				if tap != 0 || set != 1 || get != wantGet || key != wantKey {
+					t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/%d/%d", tap, set, get, key, wantGet, wantKey)
 				}
 			})
 		}
@@ -219,7 +214,18 @@ func TestTextTwoTierUnavailableMatrix(t *testing.T) {
 					CandidateCount: 1, Value: nil, Issued: true, Accepted: true,
 					Receipt: device.DispatchTerminated,
 				}}}
-				dev.getSteps = tc.get
+				dev.getSteps = append([]textGetStep(nil), tc.get...)
+				wantGet := tc.getCalls
+				wantKey := 0
+				if autoSubmit {
+					if tc.reason == textUnavailableNodeStale {
+						dev.getSteps = append(dev.getSteps, textGetStep{result: device.TextResult{CandidateCount: 0}})
+					} else {
+						dev.getSteps = append(dev.getSteps, textGetStep{result: device.TextResult{CandidateCount: 1, Focused: true}})
+						wantKey = 1
+					}
+					wantGet++
+				}
 				auto := autoSubmit
 				opID := "PtwoTierUnavailableWrite"
 				if autoSubmit {
@@ -234,15 +240,15 @@ func TestTextTwoTierUnavailableMatrix(t *testing.T) {
 					w.ExpectedLen != nil || w.ActualLen != nil || len(w.Refs) != 0 {
 					t.Fatalf("warning = %+v", w)
 				}
-				if autoSubmit {
+				if autoSubmit && tc.reason == textUnavailableNodeStale {
 					if result.Outcome != OutcomePartial || result.Error == nil ||
 						result.Error.Code != protocol.CodeTextSubmitNotExecuted {
-						t.Fatalf("auto outcome=%q error=%+v, want partial", result.Outcome, result.Error)
+						t.Fatalf("auto node_stale outcome=%q error=%+v, want partial", result.Outcome, result.Error)
 					}
 					details := textDetailsOf(t, result)
-					requireTextDetail(t, details, "stage", "verify")
-					requireTextDetail(t, details, "reason", "readback_unavailable")
-					requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitVerifyNotExecuted,
+					requireTextDetail(t, details, "stage", "submit")
+					requireTextDetail(t, details, "reason", "submit_target_unconfirmed")
+					requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitNotExecuted,
 						"new", opID, "agent")
 					requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
 					if result.Observation == nil || result.Recovery != nil {
@@ -250,16 +256,19 @@ func TestTextTwoTierUnavailableMatrix(t *testing.T) {
 					}
 				} else {
 					if result.Outcome != OutcomeExecuted || result.Error != nil {
-						t.Fatalf("write-only outcome=%q error=%+v, want executed", result.Outcome, result.Error)
+						t.Fatalf("outcome=%q error=%+v, want executed", result.Outcome, result.Error)
+					}
+					if autoSubmit {
+						requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
 					}
 					if result.Observation == nil || result.Observation.Status != "complete" {
-						t.Fatalf("write-only observation = %+v", result.Observation)
+						t.Fatalf("observation = %+v", result.Observation)
 					}
 				}
 				tap, set, get, key := dev.counts()
-				if tap != 0 || set != 1 || get != tc.getCalls || key != 0 {
-					t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/%d/0",
-						tap, set, get, key, tc.getCalls)
+				if tap != 0 || set != 1 || get != wantGet || key != wantKey {
+					t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/%d/%d",
+						tap, set, get, key, wantGet, wantKey)
 				}
 			})
 		}
@@ -295,10 +304,14 @@ func TestTextTwoTierAcceptedFalseStaysUncertain(t *testing.T) {
 				t.Fatalf("outcome=%q error=%+v, want uncertain", result.Outcome, result.Error)
 			}
 			details := textDetailsOf(t, result)
-			requireTextDetail(t, details, "stage", "verify")
-			requireTextDetail(t, details, "reason", "readback_mismatch")
-			if result.Observation != nil || len(result.Warnings) != 0 {
-				t.Fatalf("observation=%+v warnings=%+v", result.Observation, result.Warnings)
+			requireTextDetail(t, details, "stage", "write")
+			requireTextDetail(t, details, "reason", "write_rejected")
+			requireTextDetail(t, details, "candidate_count", 1)
+			requireControlledMessage(t, result.Error.Message, textWriteRejectedMessage,
+				"new", "other", opID, "agent")
+			if result.Observation == nil || result.Observation.Status != "complete" || result.Recovery != nil ||
+				len(result.Warnings) != 0 {
+				t.Fatalf("observation=%+v recovery=%+v warnings=%+v", result.Observation, result.Recovery, result.Warnings)
 			}
 			if autoSubmit {
 				requireTextInput(t, result, protocol.TextInputUncertain, protocol.TextInputNotExecuted)
@@ -306,8 +319,8 @@ func TestTextTwoTierAcceptedFalseStaysUncertain(t *testing.T) {
 				t.Fatalf("write-only text_input = %+v, want omitted", result.TextInput)
 			}
 			tap, set, get, key := dev.counts()
-			if tap != 0 || set != 1 || get != 3 || key != 0 {
-				t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/3/0", tap, set, get, key)
+			if tap != 0 || set != 1 || get != 0 || key != 0 {
+				t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/0/0", tap, set, get, key)
 			}
 		})
 	}
@@ -371,13 +384,18 @@ func TestTextHintClearTrustRules(t *testing.T) {
 		auto := false
 		result := h.actWith(t, "PhintRejected", textFlowRequest(obsRef, ref, "", &auto))
 		if result.Outcome != OutcomeUncertain || result.Error == nil ||
-			result.Error.Code != protocol.CodeTextResultUnknown || len(result.Warnings) != 0 || result.Observation != nil {
-			t.Fatalf("outcome=%q error=%+v warnings=%+v obs=%+v",
-				result.Outcome, result.Error, result.Warnings, result.Observation)
+			result.Error.Code != protocol.CodeTextResultUnknown || len(result.Warnings) != 0 ||
+			result.Observation == nil || result.Recovery != nil {
+			t.Fatalf("outcome=%q error=%+v warnings=%+v obs=%+v recovery=%+v",
+				result.Outcome, result.Error, result.Warnings, result.Observation, result.Recovery)
 		}
 		details := textDetailsOf(t, result)
-		requireTextDetail(t, details, "stage", "verify")
-		requireTextDetail(t, details, "reason", "readback_mismatch")
+		requireTextDetail(t, details, "stage", "write")
+		requireTextDetail(t, details, "reason", "write_rejected")
+		requireTextDetail(t, details, "candidate_count", 1)
+		if _, _, get, key := dev.counts(); get != 0 || key != 0 {
+			t.Fatalf("get=%d key=%d, want 0/0", get, key)
+		}
 	})
 
 	t.Run("cleared_blur_stays_executed", func(t *testing.T) {
@@ -637,9 +655,15 @@ func TestTextFocusUnknownReceiptDoesNotDeliver(t *testing.T) {
 
 type blockingTextReadDevice struct {
 	*textEvDevice
+	failAfter int
+	calls     int
 }
 
 func (d *blockingTextReadDevice) GetTextOnDisplay(ctx context.Context, target device.TextTarget) (device.TextResult, error) {
+	d.calls++
+	if d.failAfter > 0 && d.calls > d.failAfter {
+		return device.TextResult{CandidateCount: 1, Focused: true}, nil
+	}
 	<-ctx.Done()
 	return device.TextResult{}, ctx.Err()
 }
@@ -654,7 +678,13 @@ func TestTextVerifyReadbackTimeoutBothTiers(t *testing.T) {
 			h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
 			fastTextDeliverySettle(h)
 			h.device.scriptCaptures(twoTierPage(true, true, false, ""))
-			h.engine.dev = &blockingTextReadDevice{textEvDevice: dev}
+			blocker := &blockingTextReadDevice{textEvDevice: dev}
+			if autoSubmit {
+				// Verify hits readback_timeout on its 1000ms readCtx deadline, then the
+				// submit-stage liveness/focus read returns alive+focused immediately.
+				blocker.failAfter = 1
+			}
+			h.engine.dev = blocker
 			dev.setSteps = []textSetStep{{result: device.TextResult{
 				CandidateCount: 1, Value: nil, Issued: true, Accepted: true,
 				Receipt: device.DispatchTerminated,
@@ -672,16 +702,54 @@ func TestTextVerifyReadbackTimeoutBothTiers(t *testing.T) {
 			if w.Code != "text_readback_unavailable" || w.Reason != textUnavailableReadbackTimeout {
 				t.Fatalf("warning = %+v", w)
 			}
+			if result.Outcome != OutcomeExecuted || result.Error != nil {
+				t.Fatalf("outcome=%q error=%+v, want executed", result.Outcome, result.Error)
+			}
 			if autoSubmit {
-				if result.Outcome != OutcomePartial || result.Error == nil ||
-					result.Error.Code != protocol.CodeTextSubmitNotExecuted {
-					t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
-				}
-			} else if result.Outcome != OutcomeExecuted || result.Error != nil {
-				t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+				requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
 			}
 		})
 	}
+	t.Run("auto_persistent_timeout", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+		fastTextDeliverySettle(h)
+		h.device.scriptCaptures(twoTierPage(true, true, false, "new"))
+		blocker := &blockingTextReadDevice{textEvDevice: dev}
+		h.engine.dev = blocker
+		dev.setSteps = []textSetStep{{result: device.TextResult{
+			CandidateCount: 1, Value: nil, Issued: true, Accepted: true,
+			Receipt: device.DispatchTerminated,
+		}}}
+		auto := true
+		start := time.Now()
+		result := h.actWith(t, "PverifyTimeoutAutoPersistent", textFlowRequest(obsRef, ref, "new", &auto))
+		elapsed := time.Since(start)
+		if elapsed >= 5*time.Second {
+			t.Fatalf("persistent submit readback timeout took %s, expected bounded exit", elapsed)
+		}
+		if result.Outcome != OutcomePartial || result.Error == nil ||
+			result.Error.Code != protocol.CodeTextSubmitNotExecuted {
+			t.Fatalf("outcome=%q error=%+v, want partial text_submit_not_executed", result.Outcome, result.Error)
+		}
+		details := textDetailsOf(t, result)
+		requireTextDetail(t, details, "stage", textStageSubmit)
+		requireTextDetail(t, details, "reason", textReasonSubmitTargetUnconfirmed)
+		requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
+		if len(result.Warnings) != 1 || result.Warnings[0].Code != "text_readback_unavailable" ||
+			result.Warnings[0].Reason != textUnavailableReadbackTimeout {
+			t.Fatalf("warnings = %+v, want readback_timeout warning", result.Warnings)
+		}
+		if result.Observation == nil || result.Observation.ID == "" || result.Observation.ID == obsRef {
+			t.Fatalf("partial observation = %+v, want fresh ready O", result.Observation)
+		}
+		if result.Recovery != nil {
+			t.Fatalf("delivered partial observation must omit recovery, got %+v", result.Recovery)
+		}
+		_, _, _, key := dev.counts()
+		if key != 0 {
+			t.Fatalf("key calls = %d, want 0 when submit liveness read times out", key)
+		}
+	})
 }
 
 func TestTextCoordinateDelayedFocusNotEarlyStoppedByElsewhereFocus(t *testing.T) {

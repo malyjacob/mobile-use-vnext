@@ -129,7 +129,8 @@ func TestOperationKeyDirectValidation(t *testing.T) {
 		{Operation{Type: "key", Key: "A", Target: &Target{UseRef: true, Ref: "n1"}}, CodeInvalidRequest},
 		{Operation{Type: "key", Key: "A", DurationMS: 300}, CodeInvalidRequest},
 		{Operation{Type: "tap", Target: &Target{UseRef: true, Ref: "n1"}, Modifiers: []string{"CTRL"}}, CodeInvalidRequest},
-		{Operation{Type: "key", Key: "BACK", HasSubmitRef: true, SubmitRef: SubmitRefEnterKey}, CodeInvalidRequest},
+		{Operation{Type: "key", Key: "BACK", HasSubmit: true, Submit: SubmitEnterKey}, CodeInvalidRequest},
+		{Operation{Type: "key", Key: "BACK", Submit: SubmitEnterKey}, CodeInvalidRequest},
 	}
 	for _, testCase := range rejected {
 		op := testCase.operation

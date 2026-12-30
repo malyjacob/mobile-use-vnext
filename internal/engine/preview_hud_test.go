@@ -503,8 +503,7 @@ func TestPreviewHudTextFastPathSubmitRefEnterAndPartialOrdering(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: inputRef},
-				Text: "hello", AutoSubmit: true, HasAutoSubmit: true,
-				SubmitRef: submitRef, HasSubmitRef: true,
+				Text: "hello", Submit: submitRef, HasSubmit: true,
 			},
 		})
 		if err != nil || res.Outcome != OutcomeExecuted {
@@ -568,8 +567,7 @@ func TestPreviewHudTextFastPathSubmitRefEnterAndPartialOrdering(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: inputRef},
-				Text: "hello", AutoSubmit: true, HasAutoSubmit: true,
-				SubmitRef: protocol.SubmitRefEnterKey, HasSubmitRef: true,
+				Text: "hello", Submit: protocol.SubmitEnterKey, HasSubmit: true,
 			},
 		})
 		if err != nil || res.Outcome != OutcomePartial {
@@ -638,8 +636,7 @@ func TestPreviewHudTextFastPathSubmitRefEnterAndPartialOrdering(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: inputRef},
-				Text: "hi", AutoSubmit: true, HasAutoSubmit: true,
-				SubmitRef: submitRef, HasSubmitRef: true,
+				Text: "hi", Submit: submitRef, HasSubmit: true,
 			},
 		})
 		if err != nil || res.Error == nil {

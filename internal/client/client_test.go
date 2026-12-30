@@ -1075,8 +1075,8 @@ func TestActCandidatesErrorDetailsOverHTTP(t *testing.T) {
 	}
 }
 
-// TestActTextSubmitBody proves the act(text) transport uses the renamed
-// auto_submit/submit_ref members and never publishes the retired press_enter.
+// TestActTextSubmitBody proves the act(text) transport uses the single submit
+// member and never publishes retired auto_submit/submit_ref/press_enter names.
 func TestActTextSubmitBody(t *testing.T) {
 	cases := []struct {
 		name string
@@ -1091,29 +1091,28 @@ func TestActTextSubmitBody(t *testing.T) {
 			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","image":false}`,
 		},
 		{
-			name: "auto_submit false",
+			name: "submit enter_key",
 			op: protocol.Operation{
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
-				AutoSubmit: false, HasAutoSubmit: true,
+				Submit: protocol.SubmitEnterKey, HasSubmit: true,
 			},
-			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"image":false}`,
-		},
-		{
-			name: "auto_submit true",
-			op: protocol.Operation{
-				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
-				AutoSubmit: true, HasAutoSubmit: true,
-			},
-			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"image":false}`,
+			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","submit":"enter_key","image":false}`,
 		},
 		{
 			name: "submit ref node",
 			op: protocol.Operation{
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
-				AutoSubmit: true, HasAutoSubmit: true,
-				SubmitRef: "n5", HasSubmitRef: true,
+				Submit: "n5", HasSubmit: true,
 			},
-			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n5","image":false}`,
+			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","submit":"n5","image":false}`,
+		},
+		{
+			name: "submit without HasSubmit still emits",
+			op: protocol.Operation{
+				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
+				Submit: "n7",
+			},
+			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","submit":"n7","image":false}`,
 		},
 	}
 	for _, tc := range cases {
@@ -1136,8 +1135,10 @@ func TestActTextSubmitBody(t *testing.T) {
 			if capture.body != tc.body {
 				t.Fatalf("body = %s, want %s", capture.body, tc.body)
 			}
-			if strings.Contains(capture.body, "press_enter") {
-				t.Fatal("act body still publishes press_enter")
+			for _, retired := range []string{"press_enter", "auto_submit", "submit_ref"} {
+				if strings.Contains(capture.body, retired) {
+					t.Fatalf("act body still publishes %s", retired)
+				}
 			}
 			if response.Result == nil || response.Result.TextInput == nil ||
 				response.Result.TextInput.Write != protocol.TextInputExecuted ||
@@ -1151,17 +1152,31 @@ func TestActTextSubmitBody(t *testing.T) {
 		op   protocol.Operation
 	}{
 		{
-			name: "submit_ref without auto_submit",
+			name: "empty submit with HasSubmit",
 			op: protocol.Operation{
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
-				SubmitRef: "n5", HasSubmitRef: true,
+				Submit: "", HasSubmit: true,
 			},
 		},
 		{
-			name: "submit_ref with auto_submit false",
+			name: "invalid submit word",
 			op: protocol.Operation{
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
-				AutoSubmit: false, HasAutoSubmit: true, SubmitRef: "n5", HasSubmitRef: true,
+				Submit: "enter", HasSubmit: true,
+			},
+		},
+		{
+			name: "leading zero submit ref",
+			op: protocol.Operation{
+				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
+				Submit: "n01", HasSubmit: true,
+			},
+		},
+		{
+			name: "submit on tap",
+			op: protocol.Operation{
+				Type: "tap", Target: &protocol.Target{UseRef: true, Ref: "n1"},
+				Submit: protocol.SubmitEnterKey, HasSubmit: true,
 			},
 		},
 	} {
@@ -1174,7 +1189,7 @@ func TestActTextSubmitBody(t *testing.T) {
 			defer server.Close()
 			if _, err := newTestClient(t, server.URL).Act(context.Background(),
 				&protocol.ActRequest{Reference: "O1", Operation: rejected.op}, WithOperationID("Ptext")); err == nil {
-				t.Fatal("Act() accepted submit_ref without auto_submit=true")
+				t.Fatalf("Act() accepted invalid submit case %s", rejected.name)
 			}
 			if called {
 				t.Fatal("rejected act(text) request reached the HTTP server")

@@ -325,12 +325,12 @@ func TestDiscoveryMutations(t *testing.T) {
 	act := actToolFrom(t, tools)
 	doc, props := actOperationDocument(t, act)
 	act.InputSchema = doc
-	option := props["auto_submit"].(map[string]any)
-	option["default"] = true
+	option := props["submit"].(map[string]any)
+	option["default"] = "enter_key"
 	if failure := checkSchemas(tools); failure == nil || failure.reason != "act_branch_member_default" {
 		t.Fatalf("failure = %v", failure)
 	}
-	option["default"] = false
+	delete(option, "default")
 	option["description"] = "drift"
 	if failure := checkLiveCatalog(tools); failure == nil || failure.reason != "catalog_schema_mismatch" {
 		t.Fatalf("failure = %v", failure)
@@ -494,19 +494,15 @@ func TestSchemaDialectAndAppQueryMutations(t *testing.T) {
 		}
 	})
 
-	t.Run("act text const rejected by both checkSchemas and checkActSchemas", func(t *testing.T) {
+	t.Run("act text conditional rejected by checkActSchemas", func(t *testing.T) {
 		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
 		doc, _ := actOperationDocument(t, act)
-		then := doc["then"].(map[string]any)
-		thenProps := then["properties"].(map[string]any)
-		thenProps["auto_submit"] = map[string]any{"const": true}
+		doc["if"] = map[string]any{"required": []any{"submit"}}
+		doc["then"] = map[string]any{"required": []any{"text"}}
 		act.InputSchema = doc
-		if failure := checkSchemas(tools); failure == nil || failure.reason != "schema_const_forbidden" {
-			t.Fatalf("checkSchemas failure = %v, want schema_const_forbidden", failure)
-		}
-		if failure := checkActSchemas(act); failure == nil || failure.reason != "act_text_then_const_forbidden" {
-			t.Fatalf("checkActSchemas failure = %v, want act_text_then_const_forbidden", failure)
+		if failure := checkActSchemas(act); failure == nil || failure.reason != "act_text_condition_invalid" {
+			t.Fatalf("checkActSchemas failure = %v, want act_text_condition_invalid", failure)
 		}
 	})
 }

@@ -234,7 +234,7 @@ The engine considers one active baseline and up to four other full trees less th
 
 | Goal | Tool |
 | --- | --- |
-| Fill a field | `act` with `text` focuses the field if needed, writes and reads back the value without submitting by default (`auto_submit=false`). Set `auto_submit=true` to submit (Enter by default, or `submit_ref` for a button). |
+| Fill a field | `act` with `text` focuses the field if needed, writes and reads back the value without submitting by default (omit `submit`). Set `submit` to `"n..."` for a visible button or `"enter_key"` for a single-line Enter-submit field. |
 | Scroll a list | Give `act` a container, direction and distance such as `half`. It reports whether it observed movement. |
 | Wait for results | `wait_for` and `inspect` find the same compact objects by text, role, action and state. Wait for a match, absence, a unique target, stability or a set duration. |
 | Tap and wait for the next screen | Add `wait_for` to `act` to check a page condition after the action is confirmed. The default wait is 5 seconds. Add `image=true` for a screenshot of the final page. |
@@ -263,7 +263,7 @@ A match can predate the tap. If `wait.trigger=timeout`, check the returned page.
 <details>
 <summary>Example MCP arguments for filling a field without submitting</summary>
 
-Pass these arguments to `act`, replacing the observation ID and field reference with those from your current tree. Add `"auto_submit": true` when you want to submit after writing.
+Pass these arguments to `act`, replacing the observation ID and field reference with those from your current tree. Add `"submit": "n..."` (visible button ref) or `"submit": "enter_key"` (single-line Enter-submit fields only) when you want to submit after writing.
 
 ```json
 {

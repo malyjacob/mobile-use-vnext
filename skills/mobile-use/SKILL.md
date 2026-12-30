@@ -16,7 +16,7 @@ Before every call ask: (1) What would prove the task is done? (2) What did the u
 | `not_executed` | Check claim, new `O`, and `recovery`; fix the cause. | Every refusal preserves input rights. |
 | `executed` + missing tree, still, or burst | Recover only missing evidence (`observe` / `snap`); report missed moments. | Repeating an executed action to get a picture is safe. |
 | `partial` or `uncertain` | Check `status(P)` and current page; complete only a proven missing, authorized step. | Visible draft or missing receipt proves nothing was sent. |
-| Field readback warning | Verify full visible text and destination on latest `O` (or strict `snap`); never strip a prefix or guess-rewrite. | Decorated hint prefix is automatically invalid. |
+| Field readback or ENTER newline warning | Verify full visible text and submission state on latest `O` (or strict `snap`); never strip a prefix, blindly rewrite, or repeat ENTER after a newline. | Decorated hint prefix is invalid, or ENTER always submits. |
 | Timeout, no match, or unchanged tree | Read the final frame, `wait.condition`, and `unknown`; wait for a better signal if still loading. | Timeout equals action failure, or empty `unknown` proves business success. |
 | Revocation, cancellation, or `end_refused_borrowed` | Stop device input on revocation; hand off listed borrowed `task_ids` before retrying `end`. | Cancellation undid a dispatched command, or `retry_parameter` grants permission. |
 
@@ -40,7 +40,7 @@ Avoid waiting on a word already on the launching button or a title that loads be
 For two requirements (e.g. "Download" visible and "Preparing" gone), wait for the later signal and verify both on that same `O`.
 
 ### 4. Draft vs Search vs Consequential Submit (`act`)
-Keep `auto_submit=false` for drafts and multi-field forms. Use `auto_submit=true` (or `submit_ref`) only for one authorized submission, and never submit again after automatic success. For messages, posts, or purchases, require independent evidence of the final content, destination, and receipt before acting or reporting completion.
+Omit `submit` for drafts and multi-field forms. For one authorized submission, pass `submit="n..."` (visible button ref) or `submit="enter_key"` (single-line Enter-submit fields only; multiline editors usually insert a newline), and never submit again after automatic success. For messages, posts, or purchases, require independent evidence of the final content, destination, and receipt before acting or reporting completion.
 
 ### 5. User Handoff, Notifications, and Session Closure (`start` / `app` / `notify` / `keepalive` / `end`)
 Check `status({})` before `start({})`, and open known packages directly (`app({"kind":"open","reference":"O1","target":{"app":"com.example.mail"}})`) or look them up with `app({"kind":"find","query":["Mail","com.example.mail"]})`. Use `shell` only for authorized non-UI work, `diagnose` for recurring failures or queue contention, and `keepalive` before a long pause.

@@ -22,9 +22,9 @@ const (
 	// retained matcher memory inside a fixed budget; patterns that expand past
 	// it are rejected at admission.
 	MaxQueryRegexProgram = 4096
-	// MaxSubmitRefLen bounds the text-only submit_ref member on its own; the
+	// MaxSubmitLen bounds the text-only submit member on its own; the
 	// value shares no budget with a session reference or any other member.
-	MaxSubmitRefLen = 64
+	MaxSubmitLen = 64
 
 	// Wait timeout bounds in seconds. The upper bound keeps one synchronous
 	// wait inside the fixed 90s HTTP ceiling once the bounded verification
@@ -356,10 +356,10 @@ const (
 	MaxSwipeDurationMS     = 2000
 )
 
-// SubmitRefEnterKey is the closed submit_ref literal that names the one bounded
+// SubmitEnterKey is the closed submit literal that names the one bounded
 // ENTER submission path. It is a fixed lowercase token and can never collide
 // with the public node-ref grammar (ValidPublicRef).
-const SubmitRefEnterKey = "enter_key"
+const SubmitEnterKey = "enter_key"
 
 // Target is exactly one of a public ref or absolute screen coordinates.
 type Target struct {
@@ -404,17 +404,11 @@ type Operation struct {
 	// AssumeAction applies only to the requested ref, never to a delegate.
 	AssumeAction    bool
 	HasAssumeAction bool
-	// AutoSubmit is the presence-aware text member. Omitted means effective
-	// false (write only). Explicit true allows one bounded submission after
-	// independent rechecking of the field and submit context.
-	AutoSubmit    bool
-	HasAutoSubmit bool
-	// SubmitRef is the presence-aware text member that names the submission
-	// target: SubmitRefEnterKey (the default when AutoSubmit is true) or one
-	// public n-prefixed node ref. Other operation types cannot carry it, and
-	// supplying SubmitRef when AutoSubmit is omitted or false is rejected.
-	SubmitRef    string
-	HasSubmitRef bool
+	// Submit is the presence-aware text member that names the optional single
+	// post-write submission action: SubmitEnterKey or one public n-prefixed
+	// node ref. Omitted means write-only; other operation types cannot carry it.
+	Submit    string
+	HasSubmit bool
 }
 
 // EffectiveBubble returns the branch-qualified value. It is meaningful only
@@ -423,35 +417,38 @@ func (o *Operation) EffectiveBubble() bool {
 	return o == nil || !o.HasBubble || o.Bubble
 }
 
-// EffectiveAutoSubmit returns the branch-qualified submission switch. It is
-// meaningful only for text; callers use ValidateEffectiveDefaults first.
-// Omitted means effective false; only explicit auto_submit=true submits.
-func (o *Operation) EffectiveAutoSubmit() bool {
-	return o != nil && o.HasAutoSubmit && o.AutoSubmit
+func (o *Operation) hasSubmit() bool {
+	return o != nil && (o.HasSubmit || o.Submit != "")
 }
 
-// EffectiveSubmitRef returns the branch-qualified submission selector. An
-// omitted member defaults to SubmitRefEnterKey. It is meaningful only for
-// text with EffectiveAutoSubmit() == true; callers gate submission with
-// EffectiveAutoSubmit and ValidateEffectiveDefaults rejects SubmitRef when
-// AutoSubmit is omitted or false.
-func (o *Operation) EffectiveSubmitRef() string {
-	if o == nil || !o.HasSubmitRef || o.SubmitRef == "" {
-		return SubmitRefEnterKey
+// ShouldSubmit reports whether a text operation requests a post-write submit.
+// Callers use ValidateEffectiveDefaults first so a present value is valid.
+func (o *Operation) ShouldSubmit() bool {
+	return o.hasSubmit() && o.Type == "text"
+}
+
+// EffectiveSubmit returns the text operation's submit selector when present,
+// or "" when omitted or on a non-text branch. Callers use
+// ValidateEffectiveDefaults first so a present value is one of the two
+// admitted shapes.
+func (o *Operation) EffectiveSubmit() string {
+	if !o.ShouldSubmit() {
+		return ""
 	}
-	return o.SubmitRef
+	return o.Submit
 }
 
-// IsSubmitTap reports whether this operation submits by tapping a public node:
-// it is a text operation, AutoSubmit is effectively true, and the effective
-// submit_ref is not SubmitRefEnterKey. It never looks a node up and never
-// proves the ref exists; callers use ValidateEffectiveDefaults first so a
-// present value is one of the two admitted shapes.
+// IsSubmitEnter reports whether this text operation submits with enter_key.
+func (o *Operation) IsSubmitEnter() bool {
+	return o.ShouldSubmit() && o.Submit == SubmitEnterKey
+}
+
+// IsSubmitTap reports whether this text operation submits by tapping a public
+// node ref. It never looks a node up or proves the ref exists; callers use
+// ValidateEffectiveDefaults first so a present value is one of the two
+// admitted shapes.
 func (o *Operation) IsSubmitTap() bool {
-	if o == nil || o.Type != "text" || !o.EffectiveAutoSubmit() {
-		return false
-	}
-	return o.EffectiveSubmitRef() != SubmitRefEnterKey
+	return o.ShouldSubmit() && o.Submit != "" && o.Submit != SubmitEnterKey
 }
 
 // ValidateEffectiveDefaults checks the closed membership rules shared by HTTP
@@ -466,8 +463,8 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 	}
 	switch o.Type {
 	case "tap", "long_press":
-		if o.HasAutoSubmit || o.HasSubmitRef {
-			return Invalid("auto_submit 与 submit_ref 只适用于 text")
+		if o.hasSubmit() {
+			return Invalid("submit 只适用于 text")
 		}
 		if o.HasModifiers || o.Modifiers != nil {
 			return Invalid("modifiers 只适用于 key")
@@ -482,14 +479,8 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 		if o.HasModifiers || o.Modifiers != nil {
 			return Invalid("modifiers 只适用于 key")
 		}
-		// submit_ref is only admitted when auto_submit is explicitly true;
-		// supplying it while auto_submit is omitted or false is rejected before
-		// claiming O so callers never get a silently dropped submission target.
-		if o.HasSubmitRef {
-			if !o.EffectiveAutoSubmit() {
-				return Invalid("submit_ref 仅在 auto_submit=true 时允许")
-			}
-			if apiErr := checkSubmitRef(o.SubmitRef); apiErr != nil {
+		if o.hasSubmit() {
+			if apiErr := checkSubmit(o.Submit); apiErr != nil {
 				return apiErr
 			}
 		}
@@ -501,8 +492,8 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 		if o.HasBubble {
 			return Invalid("bubble 只适用于 tap 或 long_press 的 ref 目标")
 		}
-		if o.HasAutoSubmit || o.HasSubmitRef {
-			return Invalid("auto_submit 与 submit_ref 只适用于 text")
+		if o.hasSubmit() {
+			return Invalid("submit 只适用于 text")
 		}
 		if !Keys[o.Key] {
 			return NewError(Status(CodeInvalidKey), CodeInvalidKey, "不支持的按键")
@@ -541,8 +532,8 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 		if o.HasBubble {
 			return Invalid("bubble 只适用于 tap 或 long_press 的 ref 目标")
 		}
-		if o.HasAutoSubmit || o.HasSubmitRef {
-			return Invalid("auto_submit 与 submit_ref 只适用于 text")
+		if o.hasSubmit() {
+			return Invalid("submit 只适用于 text")
 		}
 		if o.HasModifiers || o.Modifiers != nil {
 			return Invalid("modifiers 只适用于 key")
@@ -557,7 +548,7 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 func (o *Operation) hasForeignGestureMembers() bool {
 	return o.From != nil || o.To != nil || o.Key != "" ||
 		o.HasModifiers || o.Modifiers != nil || o.Text != "" ||
-		o.DurationMS != 0 || o.HasBubble || o.HasAutoSubmit || o.HasSubmitRef
+		o.DurationMS != 0 || o.HasBubble || o.hasSubmit()
 }
 
 // validateCoordinateTarget admits exactly one non-negative pixel target. Both
@@ -576,20 +567,20 @@ func validateCoordinateTarget(target *Target) *APIError {
 	return nil
 }
 
-// checkSubmitRef admits exactly the closed ENTER literal or one public node
+// checkSubmit admits exactly the closed ENTER literal or one public node
 // ref, never an empty or over-long value.
-func checkSubmitRef(ref string) *APIError {
-	if ref == "" {
-		return Invalid("submit_ref 不能为空")
+func checkSubmit(submit string) *APIError {
+	if submit == "" {
+		return Invalid("submit 不能为空")
 	}
-	if len(ref) > MaxSubmitRefLen {
-		return Invalid("submit_ref 长度超限").WithDetail("limit", MaxSubmitRefLen)
+	if len(submit) > MaxSubmitLen {
+		return Invalid("submit 长度超限").WithDetail("limit", MaxSubmitLen)
 	}
-	if ref == SubmitRefEnterKey {
+	if submit == SubmitEnterKey {
 		return nil
 	}
-	if !ValidPublicRef(ref) {
-		return Invalid("submit_ref 只接受 enter_key 或公开节点编号")
+	if !ValidPublicRef(submit) {
+		return Invalid("submit 只接受 enter_key 或公开节点编号")
 	}
 	return nil
 }
@@ -1187,8 +1178,7 @@ type rawOperation struct {
 	DurationMS   jsontext.Value `json:"duration_ms"`
 	AssumeAction jsontext.Value `json:"assume_action"`
 	Bubble       jsontext.Value `json:"bubble"`
-	AutoSubmit   jsontext.Value `json:"auto_submit"`
-	SubmitRef    jsontext.Value `json:"submit_ref"`
+	Submit       jsontext.Value `json:"submit"`
 }
 
 type rawTarget struct {
@@ -1235,15 +1225,10 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 	hasAmount := len(raw.Amount) > 0
 	hasDuration := len(raw.DurationMS) > 0
 	hasBubble := len(raw.Bubble) > 0
-	hasAutoSubmit := len(raw.AutoSubmit) > 0
-	hasSubmitRef := len(raw.SubmitRef) > 0
+	hasSubmit := len(raw.Submit) > 0
 	bubble, bubblePresent, bubbleErr := parseOptionalBool("bubble", raw.Bubble)
 	if bubbleErr != nil {
 		return nil, bubbleErr
-	}
-	autoSubmit, autoSubmitPresent, autoSubmitErr := parseOptionalBool("auto_submit", raw.AutoSubmit)
-	if autoSubmitErr != nil {
-		return nil, autoSubmitErr
 	}
 	op.Bubble, op.HasBubble = bubble, bubblePresent
 	assume, present, errAssume := parseOptionalBool("assume_action", raw.AssumeAction)
@@ -1251,16 +1236,15 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		return nil, errAssume
 	}
 	op.AssumeAction, op.HasAssumeAction = assume, present
-	op.AutoSubmit, op.HasAutoSubmit = autoSubmit, autoSubmitPresent
-	if hasSubmitRef {
-		if isJSONNull(raw.SubmitRef) {
-			return nil, Invalid("submit_ref 不接受 null")
+	if hasSubmit {
+		if isJSONNull(raw.Submit) {
+			return nil, Invalid("submit 不接受 null")
 		}
-		var submitRef string
-		if err := json.Unmarshal(raw.SubmitRef, &submitRef); err != nil {
-			return nil, Invalid("submit_ref 必须是字符串")
+		var submit string
+		if err := json.Unmarshal(raw.Submit, &submit); err != nil {
+			return nil, Invalid("submit 必须是字符串")
 		}
-		op.SubmitRef, op.HasSubmitRef = submitRef, true
+		op.Submit, op.HasSubmit = submit, true
 	}
 	switch raw.Type {
 	case "tap", "long_press":
@@ -1268,8 +1252,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 			return nil, Invalid("该操作需要 target")
 		}
 		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
-			hasDirection || hasAmount || hasDuration ||
-			hasAutoSubmit || hasSubmitRef {
+			hasDirection || hasAmount || hasDuration || hasSubmit {
 			return nil, Invalid("该操作只接受 target、bubble 和 assume_action")
 		}
 		target, err := parseTarget(raw.Target.Value)
@@ -1286,7 +1269,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		}
 		if raw.From.Present || raw.To.Present || hasKey || hasModifiers ||
 			hasDirection || hasAmount || hasDuration || hasBubble {
-			return nil, Invalid("text 操作只接受 target、text 与可选的 auto_submit、submit_ref")
+			return nil, Invalid("text 操作只接受 target、text 与可选的 submit")
 		}
 		if !hasText || string(raw.Text) == "null" {
 			return nil, Invalid("text 操作需要非 null 的 text")
@@ -1306,7 +1289,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		op.Text = text
 	case "swipe":
 		if raw.Target.Present || hasKey || hasModifiers || hasText ||
-			hasDirection || hasAmount || hasBubble || hasAutoSubmit || hasSubmitRef {
+			hasDirection || hasAmount || hasBubble || hasSubmit {
 			return nil, Invalid("swipe 只接受 from、to 与 duration_ms")
 		}
 		if raw.From.Value == nil || raw.To.Value == nil {
@@ -1337,7 +1320,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 	case "scroll":
 		if raw.From.Present || raw.To.Present ||
 			hasKey || hasModifiers || hasText || hasDuration || hasBubble ||
-			present || hasAutoSubmit || hasSubmitRef {
+			present || hasSubmit {
 			return nil, Invalid("scroll 只接受 target、direction 与 amount")
 		}
 		if !raw.Target.Present {
@@ -1374,7 +1357,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		}
 		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
 			hasDirection || hasAmount || hasDuration ||
-			hasBubble || hasAutoSubmit || hasSubmitRef {
+			hasBubble || hasSubmit {
 			return nil, Invalid("double_tap 只接受 target 的 {x,y} 坐标")
 		}
 		target, err := parseCoordinateTarget(raw.Target.Value)
@@ -1390,8 +1373,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 			return nil, Invalid("pinch 操作需要 target")
 		}
 		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
-			hasDuration || hasBubble ||
-			hasAutoSubmit || hasSubmitRef {
+			hasDuration || hasBubble || hasSubmit {
 			return nil, Invalid("pinch 只接受 target 的 {x,y} 坐标、direction 与可选的 amount")
 		}
 		target, err := parseCoordinateTarget(raw.Target.Value)
@@ -1416,7 +1398,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 	case "key":
 		if raw.Target.Present || raw.From.Present || raw.To.Present || hasText ||
 			hasDirection || hasAmount || hasDuration ||
-			hasBubble || hasAutoSubmit || hasSubmitRef {
+			hasBubble || hasSubmit {
 			return nil, Invalid("key 操作只接受 key 与可选的 modifiers")
 		}
 		if !hasKey || string(raw.Key) == "null" {

@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 77| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 78| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -48,7 +48,7 @@ flowchart LR
   - `scroll`：`target`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，在完整裁剪视口内按二维 ACTION_DOWN 起点规划，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 `bubble`（默认 `true`）与 `assume_action`（默认 `false`）。仅在有独立证据时假定目标自身支持缺失动作，直接规划并保留安全检查。坐标禁止携带这两个字段；
-  - `text`：支持 presence-aware `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件，服务端在认领前严格拒绝省略或 `auto_submit=false` 时携带 `submit_ref`；`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$` ≤64 字符；已废除 `press_enter`）；
+  - `text`：使用单一可选字符串字段 `submit`（省略为只写；允许 `"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符，无默认值；已废除 `auto_submit`、`submit_ref` 与 `press_enter` 均按未知字段返回 `422 invalid_request`）；`"enter_key"` 仅适用于单行回车提交框，多行编辑框应传发送/发布按钮 ref 或省略 `submit`；
   - `key`：`key` 为 59 键固定枚举（导航/编辑/光标/剪贴板/`A`–`Z`/`0`–`9`），可选 `modifiers` 数组（`CTRL`/`ALT`/`SHIFT`/`META`，1–4 项、无重复、无 Schema 默认值）；`HOME`/`APP_SWITCH` 仅主屏且不接受修饰键，含 `META` 的组合仅主屏。
   - `double_tap`：动作参数为 `kind` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；服务端拒绝节点引用及其他动作专用字段。
   - `pinch`：动作参数为 `kind`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；服务端拒绝节点引用及其他动作专用字段。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
@@ -101,10 +101,11 @@ flowchart LR
 
 1. **`text` 复合流程与失败细节**：
    - 直接合法输入框需 `role=input`、含 `text`、未禁用、`protected=false` 与正面积几何（`protected != false` 报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）；包装壳/占位子/共位输入按三步硬停顺序定向绑定（不绕过密码/禁用/受保护框）。
-   - 原生来源唯一时可区分重复资源名，仅已聚焦且绑定成功的 ref 跳过点击。写入获接受且即时读回吻合时立即确认；清空还可在获接受且控件上报 `hintMatchesText=true` 时确认；写后宽松刷新不要求保持焦点/启用/可见。确认仅针对取证时刻。写入阶段同屏其他聚焦编辑框不再一票否决，改记 `text_focus_conflict` warning；自动提交前独立复核原框、文本与上下文（`enter_key` 另核对目标持焦与焦点冲突，`submit_ref` 定向按钮不受输入焦点冲突影响），至多发一次 ENTER 或点击一次重验通过的按钮。
-   - 纯写入（`auto_submit=false`）在写入获接受但读回不符/不可用时仍返回 `outcome=executed`，附后观察与 `text_readback_mismatch`（带 `stage=verify`、`reason`、`expected_len`/`actual_len`）或 `text_readback_unavailable`（`reason=node_stale|readback_timeout|readback_failed`）warning。`accepted=false` 且读回未吻合仍为 `uncertain`。
-   - 已认领且 `auto_submit=true` 时发布仅含 `write` 与 `submit` 两字段的 `text_input`。自动提交在 `stage=verify` 因读回不符/不可用，或在 `stage=submit` 因目标/上下文复核失败时，均返回 `outcome=partial`（`409 text_submit_not_executed`）；首次成功交付带新 ready `O` 且省略 `recovery`，重复 `P`/冻结/交付失败投影 `observe(P, retired)`。
-   - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到 `partial` 先读 `text_input` 和新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标和授权后只补确定未派发的搜索点击。提交不明时先核对 `status(P)` 和页面回执，有重复风险时停止。草稿保持未提交。
+   - 原生来源唯一时可区分重复资源名，仅已聚焦且绑定成功的 ref 跳过点击。`CandidateCount==1 && Issued && !Accepted`（控件拒写）跳过读回轮询、永不进入提交，返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），原会话有效且未超时时经 `ActTextWrite` 档判稳交付新 `ready O`（首次交付成功省略 `recovery`，失败/重放/`status(P)` 退回 `observe(P, retired)`，STOP 返回 `409 control_revoked` 且不附 `candidate_count`）。写入获接受且即时读回吻合时立即确认；清空还可在获接受且控件上报 `hintMatchesText=true` 时确认；写后宽松刷新不要求保持焦点/启用/可见。确认仅针对取证时刻。写入阶段同屏其他聚焦编辑框不再一票否决，改记 `text_focus_conflict` warning。
+   - `accepted=true` 遇读回不符/不可用一律记录 `text_readback_mismatch`（带 `stage=verify`、`reason`、`expected_len`/`actual_len`）或 `text_readback_unavailable`（`reason=node_stale|readback_timeout|readback_failed`）warning 后继续：省略 `submit` 时返回 `outcome=executed` 并附后观察；携带 `submit` 时继续进入提交阶段（无 `stage=verify` 的 `409 text_submit_not_executed` 出口）。
+   - 已认领且携带 `submit` 时发布仅含 `write` 与 `submit` 两字段的 `text_input`。`submit="n..."` 依赖按钮自身新鲜重验（不再二次读回输入框），失败返回 `outcome=partial`（`409 text_submit_not_executed`、`stage=submit`）；`submit="enter_key"` 去掉内容全等校验，保留同前台、输入框存活持焦与无双焦点冲突门禁（遗留零候选重绑回写绑定状态，验证阶段已吻合而预提交读回不符/缺值时对称补记 `stage=verify` warning），门禁失败返回 `outcome=partial`（`stage=submit`）。`partial` 首次成功交付带新 ready `O` 且省略 `recovery`，重复 `P`/冻结/交付失败投影 `observe(P, retired)`。
+   - `submit="enter_key"` 在 `outcome=executed` 且后观察成功时，零额外 RPC 检测同源非密码输入框是否新增单个换行符（`\n` 或 `\r\n`）；命中时保持 `outcome=executed` 并追加 `warning(code="text_enter_newline", stage="submit", reason="newline_inserted")`（无长度、无 `refs`）。
+   - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到读回警告、`text_enter_newline` 或 `partial`，先读 `text_input`、警告与新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标、提交状态和授权后只补确定未派发的提交点击（不要重复按回车或重写文字）。提交不明时先核对 `status(P)` 和页面回执，有重复风险时停止。草稿保持未提交。
    - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）：聚焦回执已终止但绑定失败返回 `409 text_target_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），在原会话有效且未超时时经短暂判稳交付新 `ready O`，首次响应附 `observation` 并省略 `recovery`；聚焦回执未知或报错返回 `504 action_result_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），不进入判稳交付。409 分支交付失败、重放或 `status(P)` 不附 `observation` 并返回 `observe(P, retired)`；STOP/撤权优先返回 `409 control_revoked`。
    - 阶段错误的 `error.details` 含 `stage`、`reason`、`dispatch`（固定 `focus`/`write`/`submit` 三键）及可选 `candidate_count`。文本模式写作 `error.details=<紧凑 JSON>`。详见 [接口契约 §6](interface.md#6-post-apiact)。
 2. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
@@ -128,7 +129,7 @@ flowchart LR
 
 每条 warning 在 auto_recovery 之后独占一行，固定键序为 `code` → `stage` → `reason` → `expected_len` → `actual_len` → `refs`：
 `warning code=<code> [stage=<stage>] [reason=<reason>] [expected_len=<n> actual_len=<m>] [refs=n1,n2]`
-code 为 `action_assumed` / `ambiguous_point` / `overlapped_point` / `overlapped_trajectory` / `text_focus_conflict` / `text_readback_mismatch` / `text_readback_unavailable`，最多四条且 code 不重复，每条 refs 最多三个，`action_assumed` 必须仅列原目标；各 code 的字段约束见 [接口契约 §2](interface.md#2-结果分层与错误)。非法或未知结构整字段退回 `json v1 path="/warnings" value=...`，不半渲染。三模式共享同一 warning 事实，running 不输出，终态首次响应与重放一致。
+code 为 `action_assumed` / `ambiguous_point` / `overlapped_point` / `overlapped_trajectory` / `text_focus_conflict` / `text_readback_mismatch` / `text_readback_unavailable` / `text_enter_newline`，最多五条且 code 不重复，每条 refs 最多三个，`action_assumed` 必须仅列原目标；各 code 的字段约束见 [接口契约 §2](interface.md#2-结果分层与错误)。非法或未知结构整字段退回 `json v1 path="/warnings" value=...`，不半渲染。三模式共享同一 warning 事实，running 不输出，终态首次响应与重放一致。
 
 以下示例中，请求和写前提示态原文各有 4 个码点。读回值符合[疑似前缀的全部条件](interface.md#6-post-apiact)，文本模式输出一行警告。
 
@@ -136,7 +137,7 @@ code 为 `action_assumed` / `ambiguous_point` / `overlapped_point` / `overlapped
 warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8
 ```
 
-相应的自动提交失败仍为 `isError=true`，`error.details.reason` 保持 `readback_mismatch`。
+若该次请求携带 `submit` 且提交阶段安全门禁通过，写入与提交均继续完成并返回 `outcome=executed`（`isError=false`），仅附带该警告及对应 `note text_prefix`。若 `submit="enter_key"` 且后观察检测到单换行插入，同样保持 `outcome=executed`，并输出 `warning code=text_enter_newline stage=submit reason=newline_inserted` 与 `note text_enter_newline`。
 
 ### `isError` 判定口径
 
@@ -221,7 +222,7 @@ end result
 
 #### `result v4` 派生 `note` 行（尾段 rank `26`）
 
-- **文法与尾段硬边界**：每行形如 `note <kind> "<单行 JSON 字符串>"`（`note` 与 `<kind>` 之间、`<kind>` 与引号之间各恰 1 个空格），每条独占一行。`<kind>` 只能取下表的 9 个值之一，双引号内为严格单行 JSON 字符串且解码后必须逐字等于该 `<kind>` 的受控文本常量。一旦某次解析遇到首条 `note ` 行，直到 `end result` 之前只允许继续出现合法 `note ` 行：其后出现空行、块、正文行、`recovery` 或任何 `json v1` 行均非法。解析方还必须拒绝未知 `kind`、重复 `kind`、表序非严格递增、超过 3 条、文案与 `<kind>` 不符，以及相对规范事实缺漏或多余的 `note`。
+- **文法与尾段硬边界**：每行形如 `note <kind> "<单行 JSON 字符串>"`（`note` 与 `<kind>` 之间、`<kind>` 与引号之间各恰 1 个空格），每条独占一行。`<kind>` 只能取下表的 10 个值之一，双引号内为严格单行 JSON 字符串且解码后必须逐字等于该 `<kind>` 的受控文本常量。一旦某次解析遇到首条 `note ` 行，直到 `end result` 之前只允许继续出现合法 `note ` 行：其后出现空行、块、正文行、`recovery` 或任何 `json v1` 行均非法。解析方还必须拒绝未知 `kind`、重复 `kind`、表序非严格递增、超过 3 条、文案与 `<kind>` 不符，以及相对规范事实缺漏或多余的 `note`。
 - **触发事实来源与去重截断**：只根据本次**通过规范渲染（未退回 `json v1` 兜底）**的字段状态推导；唯一例外是 `image.error` 存在性标记——规范 `image.error` 行与 `json v1 path="/image/error"`（路径精确等于 `/image/error`，不含 `/observation/image/error` 或 `/image/error/details`）均置位，用于抑制 `crop_map`/`contact_sheet`。整字段退回 `json v1` 时不置对应规范标记（例如 `/warnings`、`/image`、`/watch`、`/act_watch`、`/wait` 或头行 `phase`/`operation_state` 兜底，以及 `obs.image` 内嵌字段），也不从 `json v1` 值反推。同一 `kind` 最多 1 条；同时命中超过 3 条时按下表顺序截断取前 3 条。常规无信号响应输出 0 条（`end result` 前无 `note` 行）。
 - **模式边界与事实等价**：`note` 只在 MCP `result v4`（`text` 与 `both` 模式）输出，不进入 HTTP `/api/*` JSON、`structuredContent`、`structured` 模式的非错文本（`structured` 非错不附文本块）、`diagnostic v1` 或事件日志/账本；`note` 行也不向文本解码对象写入虚拟 JSON 键，同一响应的文本投影与结构化 `Result` 底层事实保持等价。终态重放与 `status(P)` 若只含冻结摘要而无顶层 `image`/`watch`/`act_watch` 图段，按其实际规范渲染段重新判定（无图摘要不触发 `crop_map`/`contact_sheet`；排队中 `status(P)` 的规范头行 `state=running phase=queued` 触发 `queued`）。
 
@@ -229,14 +230,15 @@ end result
 | ---: | --- | --- | --- |
 | 1 | `crop_map` | 规范顶层 `image` 存在、无 `image.error`（含 `/image/error` 兜底）、含 `width>0`/`height>0` 的 `WxH` 段且含有效 `crop=[l,t,r,b]` 段 | `map image pixel (x,y) to screen: (floor(l+(x+0.5)*(r-l)/W), floor(t+(y+0.5)*(b-t)/H)); do not rotate; input needs a ready O` |
 | 2 | `contact_sheet` | 规范顶层 `image` 存在、无 `image.error`（含 `/image/error` 兜底），且存在规范顶层 `watch ` 行或 `status=complete` 的规范 `act_watch ` 行 | `contact sheet frames are tiled and scaled separately; never use sheet coordinates as screen coordinates` |
-| 3 | `text_prefix` | 规范 `warning ` 段（整体 `warnings` 通过校验未兜底）中存在 `code=text_readback_mismatch` 且 `reason=suspected_decorated_prefix` | `readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text on latest O or strict snap before any authorized submit` |
-| 4 | `text_readback` | 规范 `warning ` 段中存在 `code=text_readback_unavailable`，或存在 `code=text_readback_mismatch` 且 `reason != suspected_decorated_prefix` | `write accepted without exact readback confirmation; verify the field on latest O or strict snap before submitting; never rewrite blindly` |
-| 5 | `text_focus_conflict` | 规范 `warning ` 段中存在 `code=text_focus_conflict` | `another editable field also reported focus; verify the intended field on latest O before submitting` |
-| 6 | `touch_warning` | 含 `action_assumed`，与其他触摸警告并存也只出这一条提示 | `action assumed; warning refs belong to the request O, not the new O; verify which control responded before retrying` |
-| 6 | `touch_warning` | 不含 `action_assumed` 且规范 `warning ` 段中存在 `code` 为 `ambiguous_point`、`overlapped_point` 或 `overlapped_trajectory` | `warning refs belong to the request O, not the new O; verify which control responded on the new O` |
-| 7 | `queued` | 规范头行含 `state=running` 且含 `phase=queued`（两者均规范拼入头行、未走 `headerFallbacks`） | `still waiting in the read FIFO (6 items, 45s); device capture has not started yet` |
-| 8 | `wait_timeout_met` | 规范 `wait ` 行含 `trigger=timeout` 且含 `condition=met` | `target condition is met on this frame despite timeout (e.g. stability pending); check the tree before repeating` |
-| 9 | `wait_timeout` | 规范 `wait ` 行含 `trigger=timeout` 且 `condition` 不是 `met`（含 `unmet`/`unknown` 及省略 `condition=` 的终帧失败或纯稳定超时） | `wait timed out without cancelling any executed action; read the returned frame or recover a missing observation before waiting again` |
+| 3 | `text_enter_newline` | 规范 `warning ` 段（整体 `warnings` 通过校验未兜底）中存在 `code=text_enter_newline` | `ENTER inserted a newline in the editor instead of submitting; check the latest O and tap the send/publish button rather than repeating ENTER` |
+| 4 | `text_prefix` | 规范 `warning ` 段（整体 `warnings` 通过校验未兜底）中存在 `code=text_readback_mismatch` 且 `reason=suspected_decorated_prefix` | `readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text and submission state on latest O or strict snap before acting again` |
+| 5 | `text_readback` | 规范 `warning ` 段中存在 `code=text_readback_unavailable`，或存在 `code=text_readback_mismatch` 且 `reason != suspected_decorated_prefix` | `write accepted without exact readback confirmation; verify the field and submission state on latest O or strict snap before acting again; never rewrite blindly` |
+| 6 | `text_focus_conflict` | 规范 `warning ` 段中存在 `code=text_focus_conflict` | `another editable field also reported focus; verify the intended field on latest O before submitting` |
+| 7 | `touch_warning` | 含 `action_assumed`，与其他触摸警告并存也只出这一条提示 | `action assumed; warning refs belong to the request O, not the new O; verify which control responded before retrying` |
+| 7 | `touch_warning` | 不含 `action_assumed` 且规范 `warning ` 段中存在 `code` 为 `ambiguous_point`、`overlapped_point` 或 `overlapped_trajectory` | `warning refs belong to the request O, not the new O; verify which control responded on the new O` |
+| 8 | `queued` | 规范头行含 `state=running` 且含 `phase=queued`（两者均规范拼入头行、未走 `headerFallbacks`） | `still waiting in the read FIFO (6 items, 45s); device capture has not started yet` |
+| 9 | `wait_timeout_met` | 规范 `wait ` 行含 `trigger=timeout` 且含 `condition=met` | `target condition is met on this frame despite timeout (e.g. stability pending); check the tree before repeating` |
+| 10 | `wait_timeout` | 规范 `wait ` 行含 `trigger=timeout` 且 `condition` 不是 `met`（含 `unmet`/`unknown` 及省略 `condition=` 的终帧失败或纯稳定超时） | `wait timed out without cancelling any executed action; read the returned frame or recover a missing observation before waiting again` |
 
 `crop_map` 文本中的 `l,t,r,b` 取自规范 `crop=[l,t,r,b]`（`O.screen` 原屏像素半开边界），`W`/`H` 为该行 `image` 的 JPEG 像素宽和高（如 `1024x683` 中的 `1024`、`683`），`(x,y)` 是 JPEG 图内像素坐标；`x+0.5` 取像素中心后乘缩放比再向下取整映射回原屏，不旋转图片。
 
@@ -325,7 +327,7 @@ wait trigger=timeout observation=O4821_78 condition=unmet matches=[n7] total=1 t
 {"trigger":"timeout","observation_id":"O4821_78","condition":"unmet","matches":["n7"],"total":1,"target_total":2,"unknown":["n9"],"unknown_total":1,"elapsed_ms":5020}
 ```
 
-上例规范 `wait` 行满足 `trigger=timeout` 且 `condition=unmet`（`!= met`），完整 `result v4` 尾段因此在 `end result` 前附带表序 9 的 `note wait_timeout` 行；若同行 `condition=met` 则附带表序 8 的 `note wait_timeout_met` 行。
+上例规范 `wait` 行满足 `trigger=timeout` 且 `condition=unmet`（`!= met`），完整 `result v4` 尾段因此在 `end result` 前附带表序 10 的 `note wait_timeout` 行；若同行 `condition=met` 则附带表序 9 的 `note wait_timeout_met` 行。
 
 <details>
 <summary>展开查看：recovery 行 ref= 确定性解析顺序与 4 条安全红线</summary>

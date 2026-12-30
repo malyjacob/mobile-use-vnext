@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 77| HTTP
+    ICLI -->|HTTP + Bearer + Contract 78| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -181,18 +181,18 @@ scroll 按 direction/amount 在选定容器的完整裁剪视口内计算目标�
 
 double_tap/pinch 保留显示前后双读数、输入代次与唯一最高前台应用窗口要求，重验核对窗口 ID/类型/包/矩形、任务/Android 用户与 UID。pinch 使用屏与窗口可触区交集，按固定档位、原轴及端点复检异窗与物理范围。静态同窗阻塞按干净轴、包围层让位、局部重叠评分依次选轴。输入仍经受管链一次派发，STOP 不等待设备，也不保证撤回已派发事件。
 
-窗口检查不能保证识别同窗切页；无 warning 不证明命中，executed 只表达派发执行事实。warning 在 engine 按原观察规划并随实际派发累计，运行期 `text_focus_conflict`、`text_readback_mismatch`、`text_readback_unavailable` 记录受控枚举与码点长度；running 查询不清内部事实，仅在已派发终态投影；`not_executed` 不输出 warning。首次响应、重复 P 与终态 status 使用同一终态快照。完整格式与能力边界见[接口契约](interface.md#warnings-规划降级与运行期提示)。
+窗口检查不能保证识别同窗切页；无 warning 不证明命中，executed 只表达派发执行事实。warning 在 engine 按原观察规划并随实际派发累计，运行期 `text_focus_conflict`、`text_readback_mismatch`、`text_readback_unavailable`、`text_enter_newline` 记录受控枚举与码点长度（`text_enter_newline` 不带长度与 `refs`）；running 查询不清内部事实，仅在已派发终态投影；`not_executed` 不输出 warning。首次响应、重复 P 与终态 status 使用同一终态快照。单次响应上限 5 条。完整格式与能力边界见[接口契约](interface.md#warnings-规划降级与运行期提示)。
 
 ### text 的复合输入阶段
 
 引擎在同一 P、同一工作位内用 `textStage` 记录各原语事实。重验后按实际授权的编辑器绑定，原生来源唯一可区分同名框。已聚焦且绑定成功的 ref 跳过点击，其他路径至多安全点击一次并只读复查至多 3 次（上限 1200ms）。坐标输入须先唯一绑定覆盖授权点的安全焦点框；仅当覆盖点击点的节点已持焦却仍绑定失败时早停，同屏残留焦点不打断轮询。已绑定来源失效时停止，不切换路径重写。写入阶段同屏其他聚焦编辑框不再一票否决，记录 `text_focus_conflict` warning。
 
-- 写入至多一次。非空请求只接受全文精确吻合。清空还可在写入获接受且控件上报 `hintMatchesText=true` 时确认。写后刷新不要求保持焦点、启用或可见，提示态与空文本均读作空串。即时不符时按 `40ms`、`80ms`、`150ms` 退避，只读轮询至多 3 次，完整回执后总预算为 1000ms。来源零候选立即记 `node_stale`。仅遗留无来源路径保留一次写后重绑。
-- 引擎对即时与轮询样本复用原始写回执。若获接受的非空写入读回值恰好等于写前提示态原文加请求全文，归类为 `suspected_decorated_prefix`。只有最终选中的不符样本决定警告。后续精确吻合仍可确认写入。前缀可能属于真实正文，因此该警告不改变原始展示值、吻合判据或提交前复核。
-- 两档风险结算：`accepted=true` 遇读回不符/不可用时记录运行期 warning，纯写入返回 `executed` 并附后观察，自动提交不派发提交并返回 `partial`（`stage=verify`）+ 新 `ready O`；`accepted=false` 未精确吻合仍为 `uncertain` 且无后观察。
-- 自动提交前独立复核原框、全文、焦点与提交上下文；`enter_key` 在聚焦帧存在焦点冲突时先采集新树复核，失败走 `partial` 且不发 `ENTER`；来源路径读回失败/失焦/零候选不滑入遗留重绑。确认只针对取证时刻。STOP 不等设备，已派发命令可能继续生效。
+- 写入至多一次。`CandidateCount==1 && Issued && !Accepted`（控件拒写）跳过读回轮询，不判定匹配且永不进入提交，统一返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），在原会话有效且未超时时经 `ActTextWrite` 档判稳交付新 `ready O`（首次交付成功省略 `recovery`，失败/重放/`status(P)` 退回 `observe(P, retired)`，STOP 返回 `409 control_revoked` 且不附 `candidate_count`）。仅 `accepted=true` 进入写后验证：非空请求只接受全文精确吻合；清空还可在控件上报 `hintMatchesText=true` 时确认。写后刷新不要求保持焦点、启用或可见，提示态与空文本均读作空串。即时不符时按 `40ms`、`80ms`、`150ms` 退避，只读轮询至多 3 次，完整回执后总预算为 1000ms。来源零候选立即记 `node_stale`。仅遗留无来源路径保留一次写后重绑。
+- 引擎对即时与轮询样本复用原始写回执。若获接受的非空写入读回值恰好等于写前提示态原文加请求全文，归类为 `suspected_decorated_prefix`。只有最终选中的不符样本决定警告。后续精确吻合仍可确认写入。前缀可能属于真实正文，因此该警告不改变原始展示值或吻合判据。
+- `accepted=true` 统一结算：读回不符/不可用一律记录运行期 warning 并继续提交 `write=executed`（废除 `stage=verify` 的 `409 text_submit_not_executed` 出口）；省略 `submit` 返回 `executed` 并附后观察，携带 `submit` 继续进入提交阶段（轮询期间若原工作撤权或预算耗尽仍按 `uncertain` 终止，绝不提交）。
+- 提交前安全门禁（至多派发一次，永不重放）：`submit="n..."` 依赖按钮自身新鲜帧重验（最多 2 帧 / `150ms`），不再二次读回输入框，按钮失败走 `partial`（`stage=submit`）+ 新 `ready O` + 已记录 warning。`submit="enter_key"` 去掉内容全等校验，保留同前台、输入框唯一存活且持焦、无未消退双焦点冲突门禁（遗留零候选重绑结果回写绑定状态供后续冲突复核与换行检测复用）；若验证阶段已吻合而此次读回不符/缺值则对称补记 `stage=verify` warning（不叠记第二种读回 warning）；安全门禁失败走 `partial`（`stage=submit`）+ 新 `ready O`。`enter_key` 确认 `executed` 且后观察成功时，零额外 RPC 检测同源非密码输入框是否新增单个换行符（`\n` 或 `\r\n`）；命中时保持 `outcome=executed` 并追加 `warning(code="text_enter_newline", stage="submit", reason="newline_inserted")`。确认只针对取证时刻。STOP 不等设备，已派发命令可能继续生效。
 - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）在原会话有效且未超时时经 `Act` 档短暂判稳交付新 `ready O`，首次响应省略 `recovery`；失败、重放与 `status(P)` 退回 `observe(P, retired)`。STOP/撤权优先。
-- `auto_submit=true` 的已认领请求发布仅含 `write`/`submit` 的 `text_input`；纯写入永远省略。完整时限、证据与错误见 [接口契约 §6](interface.md#6-post-apiact)。
+- 携带 `submit` 的已认领请求发布仅含 `write`/`submit` 的 `text_input`；纯写入（省略 `submit`）永远省略。控制同步投影仍由 `ShouldSubmit()` 派生 `work.auto_submit`。完整时限、证据与错误见 [接口契约 §6](interface.md#6-post-apiact)。
 
 ### 条件等待（wait_for）
 
@@ -256,13 +256,13 @@ flowchart LR
 <details>
 <summary>展开查看：收敛采样预算、compact 投影、6 阶段保号与图片约束</summary>
 
-1. **收敛采样策略**：`start`、普通 `act` 后观察（含连拍后观察）与 5 种 `app` 变更后观察执行收敛采样。`act.wait_for` 进入等待后只沿用动作档的 `InitialDelay`。普通采样在连续 2 帧的节点身份链、公开树规范编码与前台/几何摘要一致时停止。`scroll`/`swipe` 还可依据下文的连续三帧位移证据停止采样。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell`、`MaxBudget`（全局上限 `maxSettleBudget = 5s`）以及可选的近空续采参数 `SparseMaxWait`、`SparsePollInterval`、`SparseMaxSamples`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `false` 归入纯写入档 `ActTextWrite`（仅显式 `auto_submit=true` 归入转场档 `Act`）。请求 `watch` 的 `act` 先在同一工作位完成连拍子阶段（绝对节拍、至少 2 帧、单张分镜编码；子期限为 `min(动作确认 + 计划跨度 + WatchWorkReserve, 原工作截止 − 10s)`），再进入后观察；连拍耗时直接扣减 `InitialDelay` 的剩余等待，判稳规则不变。对 `act` 路径与 `app.open`，`InitialDelay` 以动作派发确认完成时刻（`SettleAnchor`；`app.open` 在 `FocusTask`/`LaunchApp` 回执确认后写入，复合 `text` 若提交未派发产出 `outcome=partial` 则沿用写入确认时刻）为起算基准，进入 `settleCapture` 时扣减派发后至采样起点已耗时，仅在剩余时长为正时补等，已耗满或超出则立即采集第 1 帧（未设锚点时全额等待 `InitialDelay`）；`MaxBudget` 与 `SparseMaxWait` 均从 `settleCapture` 入口起算。预算耗尽发布末帧（下述虚屏旧包强冲突除外），结果记录 `observation.quality`：
+1. **收敛采样策略**：`start`、普通 `act` 后观察（含连拍后观察）与 5 种 `app` 变更后观察执行收敛采样。`act.wait_for` 进入等待后只沿用动作档的 `InitialDelay`。普通采样在连续 2 帧的节点身份链、公开树规范编码与前台/几何摘要一致时停止。`scroll`/`swipe` 还可依据下文的连续三帧位移证据停止采样。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell`、`MaxBudget`（全局上限 `maxSettleBudget = 5s`）以及可选的近空续采参数 `SparseMaxWait`、`SparsePollInterval`、`SparseMaxSamples`；`act` 按动作分流，`text` 省略 `submit` 时归入纯写入档 `ActTextWrite`（仅携带 `submit` 归入转场档 `Act`）。请求 `watch` 的 `act` 先在同一工作位完成连拍子阶段（绝对节拍、至少 2 帧、单张分镜编码；子期限为 `min(动作确认 + 计划跨度 + WatchWorkReserve, 原工作截止 − 10s)`），再进入后观察；连拍耗时直接扣减 `InitialDelay` 的剩余等待，判稳规则不变。对 `act` 路径与 `app.open`，`InitialDelay` 以动作派发确认完成时刻（`SettleAnchor`；`app.open` 在 `FocusTask`/`LaunchApp` 回执确认后写入，复合 `text` 若提交未派发产出 `outcome=partial` 则沿用写入确认时刻，`write_rejected` 交付沿用写入返回时刻）为起算基准，进入 `settleCapture` 时扣减派发后至采样起点已耗时，仅在剩余时长为正时补等，已耗满或超出则立即采集第 1 帧（未设锚点时全额等待 `InitialDelay`）；`MaxBudget` 与 `SparseMaxWait` 均从 `settleCapture` 入口起算。预算耗尽发布末帧（下述虚屏旧包强冲突除外），结果记录 `observation.quality`：
 
 | 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` | `SparseMaxWait` | `SparsePollInterval` | `SparseMaxSamples` | 默认 `samples` 上限（无图 / 有图） |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `Act` | `tap`/`long_press`/`double_tap`/`pinch`/`text(auto_submit=true)`/导航与命令键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`/`DPAD_CENTER`/`MENU`/`SEARCH`）/含 `CTRL`、`ALT` 或 `META` 的组合键与 `SHIFT` + 非编辑导航组合 | 200ms | 2 | 4 | 260ms | 3500ms | 1800ms | 350ms | 6 | `≤10` / `≤11` |
+| `Act` | `tap`/`long_press`/`double_tap`/`pinch`/`text(带 submit)`/导航与命令键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`/`DPAD_CENTER`/`MENU`/`SEARCH`）/含 `CTRL`、`ALT` 或 `META` 的组合键与 `SHIFT` + 非编辑导航组合 | 200ms | 2 | 4 | 260ms | 3500ms | 1800ms | 350ms | 6 | `≤10` / `≤11` |
 | `ActGesture` | `scroll`/`swipe` | 500ms | 2 | 4 | 175ms | 3800ms | 2100ms | 350ms | 5 | `≤9` / `≤10` |
-| `ActTextWrite` | `text(auto_submit 省略或 false)` 与 `text` 部分结果重采 | 80ms | 2 | 3 | 200ms | 2600ms | 1200ms | 300ms | 4 | `≤7` / `≤8` |
+| `ActTextWrite` | `text(省略 submit)` 与 `text` 部分结果/`write_rejected` 重采 | 80ms | 2 | 3 | 200ms | 2600ms | 1200ms | 300ms | 4 | `≤7` / `≤8` |
 | `ActKeyEdit` | 编辑/光标/方向/剪贴板/字母数字单键（`DEL`/`FORWARD_DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN`/`DPAD_LEFT`/`DPAD_RIGHT`/`MOVE_HOME`/`MOVE_END`/`PAGE_UP`/`PAGE_DOWN`/`SPACE`/`COPY`/`CUT`/`PASTE`/`A`–`Z`/`0`–`9`）及仅 `SHIFT` 的上述键与 `ENTER` | 80ms | 2 | 3 | 200ms | 2600ms | 1200ms | 300ms | 4 | `≤7` / `≤8` |
 | `AppAction` | `app.claim`/`app.handoff`/`app.close`/`app.kill` | 0ms | 2 | 5 | 400ms | 2000ms | 0 | 0 | 0 | `≤5` |
 | `Start` | 主屏 `start` | 0ms | 2 | 4 | 300ms | 1500ms | 0 | 0 | 0 | `≤4` |
@@ -422,7 +422,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.107.0` / 契约 `77` / versionCode `113`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.108.0` / 契约 `78` / versionCode `114`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

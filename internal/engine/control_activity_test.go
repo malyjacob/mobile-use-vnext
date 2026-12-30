@@ -133,10 +133,8 @@ func TestControlActActivityBranches(t *testing.T) {
 	}, nil, nil, tapRefPlan, nil); activity.Action != "long_press" || activity.Target != "搜索" {
 		t.Fatalf("long_press activity = %+v", activity)
 	}
-	auto := false
 	textOp := &protocol.Operation{
 		Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n3"}, Text: "六个字符值",
-		AutoSubmit: auto, HasAutoSubmit: true,
 	}
 	if activity := engine.controlActActivity(obs, textOp, nil, nil,
 		&tapPlan{targetRef: "n3"}, nil); activity.Action != "text" ||
@@ -494,7 +492,7 @@ func TestControlLastWorkTextPrivacy(t *testing.T) {
 		Reference: start.Observation.ID,
 		Operation: protocol.Operation{
 			Type: "text", Target: &protocol.Target{UseRef: true, Ref: inputNode.Ref},
-			Text: secret, AutoSubmit: false, HasAutoSubmit: true,
+			Text: secret,
 		},
 	})
 	if apiErr != nil || result.Outcome != OutcomeExecuted {
