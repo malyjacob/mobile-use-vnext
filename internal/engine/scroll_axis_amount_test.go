@@ -87,7 +87,7 @@ func TestScrollAmountTierDurationsAndTrajectories(t *testing.T) {
 		{"default", "", 1776, 624, 400},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		runWithVirtualTime(t, testCase.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.device.scriptCaptures(scrollPageStep(page))
 			start := h.startSession()
@@ -254,7 +254,7 @@ func scrollAxisRequireStaticRejection(t *testing.T, h *harness, observationID st
 func TestScrollAxisFlatStripGuard(t *testing.T) {
 	// Predicate-level reverse control: removing the C guard turns both of these
 	// assertions red while the right/down contrast stays visible.
-	t.Run("predicate", func(t *testing.T) {
+	runWithVirtualTime(t, "predicate", func(t *testing.T) {
 		_, view := scrollAxisTestInputs(t, scrollAxisStripPage("android.view.View"))
 		strip := scrollAxisTestNode(t, view, scrollAxisStripRect)
 		if strip.Axis != "" {
@@ -280,7 +280,7 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("ref_down_falls_back_to_parent", func(t *testing.T) {
+	runWithVirtualTime(t, "ref_down_falls_back_to_parent", func(t *testing.T) {
 		var buffer strings.Builder
 		logger := eventlog.New(&buffer, "instance-test")
 		h := newHarnessWithLogger(t, true, logger)
@@ -305,7 +305,7 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 		requireScrollPlanMode(t, &buffer, scrollModeAxisFallback)
 	})
 
-	t.Run("ref_right_uses_strip_itself", func(t *testing.T) {
+	runWithVirtualTime(t, "ref_right_uses_strip_itself", func(t *testing.T) {
 		var buffer strings.Builder
 		logger := eventlog.New(&buffer, "instance-test")
 		h := newHarnessWithLogger(t, true, logger)
@@ -328,7 +328,7 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 		requireScrollPlanMode(t, &buffer, scrollModeDirect)
 	})
 
-	t.Run("point_down_falls_back_to_parent", func(t *testing.T) {
+	runWithVirtualTime(t, "point_down_falls_back_to_parent", func(t *testing.T) {
 		var buffer strings.Builder
 		logger := eventlog.New(&buffer, "instance-test")
 		h := newHarnessWithLogger(t, true, logger)
@@ -350,7 +350,7 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 		requireScrollPlanMode(t, &buffer, scrollModePointFallback)
 	})
 
-	t.Run("no_compatible_parent_rejected", func(t *testing.T) {
+	runWithVirtualTime(t, "no_compatible_parent_rejected", func(t *testing.T) {
 		// The unknown-axis strip sits inside an explicitly horizontal panel (so C
 		// rejects it) and the only vertical list is a page sibling, not an
 		// ancestor, so no fallback exists.
@@ -390,7 +390,7 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 // an explicitly vertical small-height ScrollView stays usable for down, while an
 // explicitly horizontal strip conflicts with down and matches right.
 func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
-	t.Run("predicate", func(t *testing.T) {
+	runWithVirtualTime(t, "predicate", func(t *testing.T) {
 		_, view := scrollAxisTestInputs(t, scrollAxisStripPage("android.widget.ScrollView"))
 		wheel := scrollAxisTestNode(t, view, scrollAxisStripRect)
 		if wheel.Axis != protocol.AxisY {
@@ -405,7 +405,7 @@ func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("small_wheel_plans_itself", func(t *testing.T) {
+	runWithVirtualTime(t, "small_wheel_plans_itself", func(t *testing.T) {
 		var buffer strings.Builder
 		logger := eventlog.New(&buffer, "instance-test")
 		h := newHarnessWithLogger(t, true, logger)
@@ -430,7 +430,7 @@ func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 		requireScrollPlanMode(t, &buffer, scrollModeDirect)
 	})
 
-	t.Run("projected_horizontal_bar", func(t *testing.T) {
+	runWithVirtualTime(t, "projected_horizontal_bar", func(t *testing.T) {
 		_, view := scrollAxisTestInputs(t,
 			scrollAxisStripPage("android.widget.HorizontalScrollView"))
 		bar := scrollAxisTestNode(t, view, scrollAxisStripRect)
@@ -445,7 +445,7 @@ func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("projected_bar_falls_back", func(t *testing.T) {
+	runWithVirtualTime(t, "projected_bar_falls_back", func(t *testing.T) {
 		var buffer strings.Builder
 		logger := eventlog.New(&buffer, "instance-test")
 		h := newHarnessWithLogger(t, true, logger)
@@ -468,7 +468,7 @@ func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 		requireScrollPlanMode(t, &buffer, scrollModeAxisFallback)
 	})
 
-	t.Run("projected_bar_uses_itself_for_right", func(t *testing.T) {
+	runWithVirtualTime(t, "projected_bar_uses_itself_for_right", func(t *testing.T) {
 		var buffer strings.Builder
 		logger := eventlog.New(&buffer, "instance-test")
 		h := newHarnessWithLogger(t, true, logger)
@@ -512,7 +512,7 @@ func TestScrollPointAxisCompatibleUniqueSelection(t *testing.T) {
 		})
 	}
 
-	t.Run("unique_axis_compatible", func(t *testing.T) {
+	runWithVirtualTime(t, "unique_axis_compatible", func(t *testing.T) {
 		var buffer strings.Builder
 		logger := eventlog.New(&buffer, "instance-test")
 		h := newHarnessWithLogger(t, true, logger)
@@ -535,7 +535,7 @@ func TestScrollPointAxisCompatibleUniqueSelection(t *testing.T) {
 		requireScrollPlanMode(t, &buffer, scrollModePointDisambiguated)
 	})
 
-	t.Run("all_incompatible_rejected", func(t *testing.T) {
+	runWithVirtualTime(t, "all_incompatible_rejected", func(t *testing.T) {
 		h := newHarness(t)
 		step := page("android.widget.HorizontalScrollView",
 			"android.widget.HorizontalScrollView")
@@ -566,7 +566,7 @@ func TestScrollPointAxisCompatibleUniqueSelection(t *testing.T) {
 func TestScrollAxisInnerFallbackFilter(t *testing.T) {
 	pagerRect := device.Rect{Left: 0, Top: 200, Right: 1080, Bottom: 2200}
 
-	t.Run("incompatible_target_picks_compatible_inner", func(t *testing.T) {
+	runWithVirtualTime(t, "incompatible_target_picks_compatible_inner", func(t *testing.T) {
 		var buffer strings.Builder
 		logger := eventlog.New(&buffer, "instance-test")
 		h := newHarnessWithLogger(t, true, logger)
@@ -600,7 +600,7 @@ func TestScrollAxisInnerFallbackFilter(t *testing.T) {
 		requireScrollPlanMode(t, &buffer, scrollModeInnerFallback)
 	})
 
-	t.Run("incompatible_inner_is_not_delegated", func(t *testing.T) {
+	runWithVirtualTime(t, "incompatible_inner_is_not_delegated", func(t *testing.T) {
 		h := newHarness(t)
 		barRect := device.Rect{Left: 0, Top: 400, Right: 1080, Bottom: 700}
 		page := scrollPageStep([]rawNodeSpec{

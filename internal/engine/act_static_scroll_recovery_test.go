@@ -30,7 +30,7 @@ func TestStaticScrollIssue52CoextensivePager(t *testing.T) {
 		{protocol.ScrollDirectionLeft, scrollModeCoextensive, 1, swipeCall{displayID: 12, x1: 281, y1: 1200, x2: 799, y2: 1200, durationMS: 400}},
 		{protocol.ScrollDirectionRight, scrollModeCoextensive, 1, swipeCall{displayID: 12, x1: 799, y1: 1200, x2: 281, y2: 1200, durationMS: 400}},
 	} {
-		t.Run(tc.direction, func(t *testing.T) {
+		runWithVirtualTime(t, tc.direction, func(t *testing.T) {
 			h, buffer, logger := issue42NewLoggedHarness(t)
 			h.device.scriptCaptures(page)
 			start := h.startSession()
@@ -71,7 +71,7 @@ func TestStaticScrollIssue52RefusesMultipleOrOccludedLists(t *testing.T) {
 		{"preceding_modal_scrim", []rawNodeSpec{root, scrim, outer, scrollOverlayTestList(2, viewport)}, true},
 		{"cross_window_scrim", []rawNodeSpec{{Parent: -1, Bounds: screenRect()}, scrim, outer, scrollOverlayTestList(2, viewport)}, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
 				capture := buildCapture(display, tc.tree)
@@ -168,7 +168,7 @@ func TestScrollNonScrollableRecyclerProjectionRespectsDisabledBoundary(t *testin
 		{name: "child_text_ref", text: true},
 		{name: "child_text_under_disabled_recycler", text: true, disabled: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			const outerIndex, listIndex = 1, 2
 			page := func(_ *fakeDevice, display device.Display) (device.Capture, error) {
 				capture := buildCapture(display, []rawNodeSpec{
@@ -241,7 +241,7 @@ func TestStaticScrollWrapperFallback(t *testing.T) {
 		{name: "geometryless_ancestor", inner: half, ancestor: "android.widget.ScrollView", reason: tapStaticReasonAncestorInvalid},
 		{name: "compatible_ancestor_plan_fails", inner: half, ancestor: "android.widget.ScrollView", blocked: true, reason: staticReasonTrajectoryBlocked},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			specs := []rawNodeSpec{{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"}}
 			if tc.scrim {
 				specs = append(specs, rawNodeSpec{Parent: 0, Bounds: screenRect(), Class: "android.view.View", Clickable: true})

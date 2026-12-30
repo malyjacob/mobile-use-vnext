@@ -89,7 +89,7 @@ func TestActSwipeWindow(t *testing.T) {
 		{"duplicate", 1, 1, "same", "duplicate", unavailable},
 		{"recovered", 1, 1, "same", "other", ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			h := newTapScopeHarness(t)
 			h.device.scriptCaptures(swipeWindowStep(tc.before, tc.old))
 			id := h.startSession().Observation.ID
@@ -153,7 +153,7 @@ func TestActSwipeWindowSettle(t *testing.T) {
 	}{
 		{"single", 1, false, true}, {"set", 2, false, true}, {"empty", 0, false, false}, {"overflow", 65, false, false}, {"diagonal", 1, true, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			h := newTapScopeHarness(t)
 			viewport := proposalCaptureStep(func(d device.Display) device.Capture {
 				root := revalRoot(d.ID, 1)

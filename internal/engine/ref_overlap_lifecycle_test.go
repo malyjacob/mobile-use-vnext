@@ -51,7 +51,7 @@ func TestTapOverlapDispatch(t *testing.T) {
 				if kind == "button" && target == "point" {
 					continue
 				}
-				t.Run(kind+"/"+mode+"/"+target, func(t *testing.T) {
+				runWithVirtualTime(t, kind+"/"+mode+"/"+target, func(t *testing.T) {
 					h := newTapScopeHarness(t)
 					step := intentStep(kind, func(c *device.Capture) {
 						c.Nodes[1].HasDrawingOrder = mode == "equal"

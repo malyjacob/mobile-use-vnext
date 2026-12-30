@@ -27,7 +27,7 @@ func staticRecoveryNodeByResource(t *testing.T, state *observationState, resourc
 
 func TestStaticTextRefRecoveryBindings(t *testing.T) {
 	for _, branch := range []string{"D1a-wrapper", "D1a-context-pruned", "D1b-placeholder", "D1c-external"} {
-		t.Run(branch, func(t *testing.T) {
+		runWithVirtualTime(t, branch, func(t *testing.T) {
 			bounds := device.Rect{Left: 100, Top: 300, Right: 700, Bottom: 400}
 			step := proposalCaptureStep(func(display device.Display) device.Capture {
 				capture := revalCapture(display, revalRoot(display.ID))
@@ -94,7 +94,7 @@ func TestStaticTextRefRecoveryBindings(t *testing.T) {
 
 func TestStaticTextRefRecoveryRejections(t *testing.T) {
 	for _, name := range []string{"half-screen-shell", "half-screen-external", "protected-second-input", "disabled-second-input", "readonly-input", "protected-target", "fake-search-button", "nearest-other-action"} {
-		t.Run(name, func(t *testing.T) {
+		runWithVirtualTime(t, name, func(t *testing.T) {
 			bounds := device.Rect{Left: 100, Top: 300, Right: 800, Bottom: 500}
 			step := proposalCaptureStep(func(display device.Display) device.Capture {
 				capture := revalCapture(display, revalRoot(display.ID))
@@ -273,7 +273,7 @@ func TestStaticTapPassiveRecoveryAndDryRun(t *testing.T) {
 		if external {
 			name = "external-same-depth-peer"
 		}
-		t.Run(name, func(t *testing.T) {
+		runWithVirtualTime(t, name, func(t *testing.T) {
 			image := pruningImageRaw("app:id/passive_image", tapCardBounds)
 			label := tapRawNode(0, 0, 0, 0, tapCardBounds, "android.widget.TextView", "title", false, false)
 			step := tapCardWithChildrenStep(tapCardBounds, image, label)
@@ -392,7 +392,7 @@ func TestStaticTapResidualPatch(t *testing.T) {
 		{name: "eight-pixel-gap", holeWidth: 8, holeHeight: 8},
 		{name: "edge-budget", holeWidth: 20, holeHeight: 16, overLimit: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			bounds := device.Rect{Right: 300, Bottom: 300}
 			children := staticResidualBlockers(tc.holeWidth, tc.holeHeight)
 			if tc.overLimit {
@@ -532,7 +532,7 @@ func TestStaticCoextensiveTapRecovery(t *testing.T) {
 		{name: "long-press-without-bubble", action: "long_press", bubbleOff: true, reject: "target_has_other_action"},
 		{name: "long-press-ancestor-only", action: "long_press", ancestorOnly: true, reject: "target_has_other_action"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			bounds := device.Rect{Left: 100, Top: 400, Right: 220, Bottom: 520}
 			step := proposalCaptureStep(func(display device.Display) device.Capture {
 				capture := revalCapture(display, revalRoot(display.ID))
@@ -609,7 +609,7 @@ func TestStaticColocatedTapRecovery(t *testing.T) {
 		{name: "innermost-within-child", innerUnderOuter: true, outerOpensInside: true},
 		{name: "competing-peers", outerOpensInside: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			bounds := device.Rect{Left: 400, Top: 900, Right: 600, Bottom: 1100}
 			step := proposalCaptureStep(func(display device.Display) device.Capture {
 				capture := revalCapture(display, revalRoot(display.ID))

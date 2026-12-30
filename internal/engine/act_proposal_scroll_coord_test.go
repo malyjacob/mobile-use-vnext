@@ -129,7 +129,7 @@ func TestProposalScrollMissingSwipeLiftsOrKeepsStaticRejection(t *testing.T) {
 		{name: "axis_mismatch_list", reason: staticReasonAxisMismatch},
 		{name: "axis_mismatch_text", reason: staticReasonAxisMismatch, textTarget: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			specs := []rawNodeSpec{
 				{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
 				{Parent: 0, Bounds: outerBounds, Class: "androidx.core.widget.NestedScrollView", Scrollable: true},

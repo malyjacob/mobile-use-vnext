@@ -12,21 +12,21 @@ $wallClock = [System.Diagnostics.Stopwatch]::StartNew()
 # Except carves a named test family out of a broader prefix group.
 $groups = @(
     @{ Name = 'G1a'; Pattern = '^TestAct(?:Tap|Coordinate)' },
-    @{ Name = 'G1b'; Pattern = '^TestAc'; Except = '^TestAct(?:Tap|Coordinate|Revalidate|Revalidation)' },
-    @{ Name = 'G1c'; Pattern = '^Test(?:A(?:$|[^c])|ActRevalidate)'; Except = '^TestAppOpen' },
-    @{ Name = 'G1d'; Pattern = '^Test(?:ActRevalidation|AppOpen)' },
-    @{ Name = 'G2a'; Pattern = '^Test[B-C]' },
-    @{ Name = 'G2b'; Pattern = '^Test[D-I]' },
+    @{ Name = 'G1b'; Pattern = '^TestAc'; Except = '^TestAct(?:Tap|Coordinate|Revalidate|Revalidation|Text|Point|Bubble|Recovery)' },
+    @{ Name = 'G1c'; Pattern = '^Test(?:A(?:$|[^c])|ActRevalidate)'; Except = '^TestApp(?:Open|Close)' },
+    @{ Name = 'G1d'; Pattern = '^Test(?:ActRevalidation|App(?:Open|Close))' },
+    @{ Name = 'G2a'; Pattern = '^Test[BCF]' },
+    @{ Name = 'G2b'; Pattern = '^Test[DEGH]' },
     @{ Name = 'G3a'; Pattern = '^Test(?:[J-O]|ProposalScroll)' },
-    @{ Name = 'G3b'; Pattern = '^TestP'; Except = '^TestProposalScroll' },
-    @{ Name = 'G4a'; Pattern = '^Test(?:R|Sh)' },
-    @{ Name = 'G4b'; Pattern = '^Test[QU-Z]' },
-    @{ Name = 'G5a'; Pattern = '^TestScroll(?:Effect|Safe|Axis)' },
-    @{ Name = 'G5b'; Pattern = '^TestSc'; Except = '^TestScroll(?:Effect|Safe|Axis|Dynamic)' },
-    @{ Name = 'G5d'; Pattern = '^TestSt' },
-    @{ Name = 'G5e'; Pattern = '^Test(?:S(?:$|[^cht])|ScrollDynamic)' },
+    @{ Name = 'G3b'; Pattern = '^Test(?:P|ActBubble|ActRecovery)'; Except = '^TestProposalScroll' },
+    @{ Name = 'G4a'; Pattern = '^Test(?:R|Sh)'; Except = '^TestRaw' },
+    @{ Name = 'G4b'; Pattern = '^Test[W-Z]' },
+    @{ Name = 'G5a'; Pattern = '^Test(?:I|Scroll(?:Effect|Safe|Axis))' },
+    @{ Name = 'G5b'; Pattern = '^Test(?:Sc|[QUV])'; Except = '^TestScroll(?:Effect|Safe|Axis|Dynamic)' },
+    @{ Name = 'G5d'; Pattern = '^TestS[tn]' },
+    @{ Name = 'G5e'; Pattern = '^Test(?:Raw|S(?:$|[^chtn])|ScrollDynamic)' },
     @{ Name = 'G6a'; Pattern = '^TestTe'; Except = '^TestTextFocus' },
-    @{ Name = 'G6b'; Pattern = '^Test(?:T(?:$|[^e])|TextFocus)' }
+    @{ Name = 'G6b'; Pattern = '^Test(?:T(?:$|[^e])|TextFocus|ActText|ActPoint)' }
 )
 
 if (!$PSBoundParameters.ContainsKey('ThrottleLimit')) {

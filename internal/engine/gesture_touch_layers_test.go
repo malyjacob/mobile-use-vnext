@@ -112,7 +112,7 @@ func TestGestureLayerRevalidation(t *testing.T) {
 		{"segmentBehind", "pinch", plain, gestureLayerStep(true, finger), ""},
 		{"fixedAxis", "pinch", gestureLayerStep(true, finger), gestureLayerStep(true, fingerFront), ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.device.scriptCaptures(tc.old)
 			start := h.startSession()

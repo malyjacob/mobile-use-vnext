@@ -124,7 +124,7 @@ func TestTextTwoTierMismatchMatrix(t *testing.T) {
 			if autoSubmit {
 				label = tc.name + ":auto"
 			}
-			t.Run(label, func(t *testing.T) {
+			runWithVirtualTime(t, label, func(t *testing.T) {
 				h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
 				fastTextDeliverySettle(h)
 				h.device.scriptCaptures(twoTierPage(true, true, false, tc.actual))
@@ -206,7 +206,7 @@ func TestTextTwoTierUnavailableMatrix(t *testing.T) {
 			if autoSubmit {
 				label = tc.name + ":auto"
 			}
-			t.Run(label, func(t *testing.T) {
+			runWithVirtualTime(t, label, func(t *testing.T) {
 				h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
 				fastTextDeliverySettle(h)
 				h.device.scriptCaptures(twoTierPage(true, true, false, ""))
@@ -281,7 +281,7 @@ func TestTextTwoTierAcceptedFalseStaysUncertain(t *testing.T) {
 		if autoSubmit {
 			label = "auto"
 		}
-		t.Run(label, func(t *testing.T) {
+		runWithVirtualTime(t, label, func(t *testing.T) {
 			h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
 			fastTextDeliverySettle(h)
 			h.device.scriptCaptures(twoTierPage(true, true, false, "other"))
@@ -327,7 +327,7 @@ func TestTextTwoTierAcceptedFalseStaysUncertain(t *testing.T) {
 }
 
 func TestTextHintClearTrustRules(t *testing.T) {
-	t.Run("clear_hint_accepted_is_executed", func(t *testing.T) {
+	runWithVirtualTime(t, "clear_hint_accepted_is_executed", func(t *testing.T) {
 		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "hello"))
 		fastTextDeliverySettle(h)
 		h.device.scriptCaptures(twoTierPage(true, true, false, ""))
@@ -347,7 +347,7 @@ func TestTextHintClearTrustRules(t *testing.T) {
 		}
 	})
 
-	t.Run("nonempty_hint_not_trusted", func(t *testing.T) {
+	runWithVirtualTime(t, "nonempty_hint_not_trusted", func(t *testing.T) {
 		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
 		fastTextDeliverySettle(h)
 		h.device.scriptCaptures(twoTierPage(true, true, false, "搜索提示"))
@@ -370,7 +370,7 @@ func TestTextHintClearTrustRules(t *testing.T) {
 		}
 	})
 
-	t.Run("rejected_clear_hint_not_trusted", func(t *testing.T) {
+	runWithVirtualTime(t, "rejected_clear_hint_not_trusted", func(t *testing.T) {
 		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
 		fastTextDeliverySettle(h)
 		h.device.scriptCaptures(twoTierPage(true, true, false, "占位"))
@@ -398,7 +398,7 @@ func TestTextHintClearTrustRules(t *testing.T) {
 		}
 	})
 
-	t.Run("cleared_blur_stays_executed", func(t *testing.T) {
+	runWithVirtualTime(t, "cleared_blur_stays_executed", func(t *testing.T) {
 		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "draft"))
 		fastTextDeliverySettle(h)
 		h.device.scriptCaptures(twoTierPage(true, true, false, ""))
@@ -416,7 +416,7 @@ func TestTextHintClearTrustRules(t *testing.T) {
 }
 
 func TestTextFocusConflictWarningRefs(t *testing.T) {
-	t.Run("mapped_ghost", func(t *testing.T) {
+	runWithVirtualTime(t, "mapped_ghost", func(t *testing.T) {
 		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, true, "old"))
 		fastTextDeliverySettle(h)
 		ghost := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "ghost").Ref
@@ -437,7 +437,7 @@ func TestTextFocusConflictWarningRefs(t *testing.T) {
 		}
 	})
 
-	t.Run("unmapped_ghost_omits_refs", func(t *testing.T) {
+	runWithVirtualTime(t, "unmapped_ghost_omits_refs", func(t *testing.T) {
 		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
 		fastTextDeliverySettle(h)
 		h.device.scriptCaptures(twoTierPage(true, true, true, "hello"))
@@ -456,7 +456,7 @@ func TestTextFocusConflictWarningRefs(t *testing.T) {
 }
 
 func TestTextAutoSubmitEnterFocusConflictAndSourceGates(t *testing.T) {
-	t.Run("dual_focus_enter_blocked_as_partial", func(t *testing.T) {
+	runWithVirtualTime(t, "dual_focus_enter_blocked_as_partial", func(t *testing.T) {
 		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, true, "old"))
 		fastTextDeliverySettle(h)
 		ghost := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "ghost").Ref
@@ -491,7 +491,7 @@ func TestTextAutoSubmitEnterFocusConflictAndSourceGates(t *testing.T) {
 		}
 	})
 
-	t.Run("lost_focus_enter_blocked_as_partial", func(t *testing.T) {
+	runWithVirtualTime(t, "lost_focus_enter_blocked_as_partial", func(t *testing.T) {
 		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
 		fastTextDeliverySettle(h)
 		h.device.scriptCaptures(twoTierPage(true, true, false, "hello"))
@@ -517,7 +517,7 @@ func TestTextAutoSubmitEnterFocusConflictAndSourceGates(t *testing.T) {
 		}
 	})
 
-	t.Run("source_candidate_zero_never_rebinds", func(t *testing.T) {
+	runWithVirtualTime(t, "source_candidate_zero_never_rebinds", func(t *testing.T) {
 		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
 		fastTextDeliverySettle(h)
 		h.device.scriptCaptures(twoTierPage(true, true, false, "hello"))

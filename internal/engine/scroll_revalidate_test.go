@@ -63,7 +63,7 @@ func TestScrollContainerAxialGeometryAllowed(t *testing.T) {
 		"moved":   {Left: 0, Top: 10, Right: 1080, Bottom: 2400},
 		"resized": {Left: 0, Top: 0, Right: 1080, Bottom: 2390},
 	} {
-		t.Run(name, func(t *testing.T) {
+		runWithVirtualTime(t, name, func(t *testing.T) {
 			h := newHarness(t)
 			h.device.scriptCaptures(scrollPageStep(scrollSpecWithContainerBounds(screenRect())))
 			start := h.startSession()
@@ -144,7 +144,7 @@ func TestScrollStaticAvoidsInnerScope(t *testing.T) {
 		"middle": {inner: device.Rect{Left: 0, Top: 800, Right: 1080, Bottom: 1200},
 			want: swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		runWithVirtualTime(t, name, func(t *testing.T) {
 			h := newHarness(t)
 			specs := scrollPageWithInnerScope(scrollPageSpecs(screenRect(), device.Rect{Top: 1000}),
 				tc.inner)
@@ -183,7 +183,7 @@ func TestScrollDynamicSegmentConflictReplans(t *testing.T) {
 			want: swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}},
 	}
 	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
+		runWithVirtualTime(t, name, func(t *testing.T) {
 			h := newHarness(t)
 			observed := scrollPageStep(scrollPageSpecs(screenRect(), device.Rect{Top: 1000}))
 			h.device.scriptCaptures(observed)

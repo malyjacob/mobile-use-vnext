@@ -665,7 +665,7 @@ func TestActTapCardRejectsFreshDuplicateTargetOrCarrierIdentity(t *testing.T) {
 		{"carrier", tapCardWithFreshCarrierDuplicateStep(), actRevalidateMaxAttempts},
 	}
 	for _, variant := range variants {
-		t.Run(variant.name, func(t *testing.T) {
+		runWithVirtualTime(t, variant.name, func(t *testing.T) {
 			h := newTapScopeHarness(t)
 			h.device.scriptCaptures(tapCardStep(), variant.step)
 			start := h.startSession()
@@ -718,7 +718,7 @@ func TestActTapCardRejectsFreshCarrierMutationsWithoutReselecting(t *testing.T) 
 		{"under_interactive_boundary", tapCardWithFreshCarrierUnderBoundaryStep()},
 	}
 	for _, variant := range variants {
-		t.Run(variant.name, func(t *testing.T) {
+		runWithVirtualTime(t, variant.name, func(t *testing.T) {
 			h := newTapScopeHarness(t)
 			h.device.scriptCaptures(tapCardStep(), variant.step)
 			start := h.startSession()
@@ -746,7 +746,7 @@ func TestActTapCardRejectsFreshCarrierMutationsWithoutReselecting(t *testing.T) 
 
 	// The stale carrier is unbound and the origin point is kept because the
 	// target's own readable subtree is conserved.
-	t.Run("moved_keeps_original_point", func(t *testing.T) {
+	runWithVirtualTime(t, "moved_keeps_original_point", func(t *testing.T) {
 		h := newTapScopeHarness(t)
 		h.device.scriptCaptures(tapCardStep(), tapCardWithFreshCarrierMoveStep())
 		start := h.startSession()
@@ -842,7 +842,7 @@ func TestActTapContentGuidanceFallsBackToCenterSpan(t *testing.T) {
 }
 
 func TestActTapContentGuidanceStopsAtNOrNearestAncestorBoundary(t *testing.T) {
-	t.Run("target itself is touch-interactive", func(t *testing.T) {
+	runWithVirtualTime(t, "target itself is touch-interactive", func(t *testing.T) {
 		content := tapRawNode(0, 0, 0, 0, tapContentBounds,
 			"android.widget.TextView", "post", false, true)
 		h := newTapScopeHarness(t)
@@ -869,7 +869,7 @@ func TestActTapContentGuidanceStopsAtNOrNearestAncestorBoundary(t *testing.T) {
 		requireReadyObservation(t, h, start.Observation.ID)
 	})
 
-	t.Run("nearest interactive ancestor is disabled", func(t *testing.T) {
+	runWithVirtualTime(t, "nearest interactive ancestor is disabled", func(t *testing.T) {
 		h := newTapScopeHarness(t)
 		h.device.scriptCaptures(tapCardVariant(func(capture *device.Capture, _ device.Display) {
 			capture.Nodes[1].Enabled = false
@@ -1305,7 +1305,7 @@ func TestActTapContextDescendantBlocksWithoutOwnBoundsOrSource(t *testing.T) {
 
 func TestActTapSwipeOnlyChildIsNotAnInteractionBoundary(t *testing.T) {
 	for _, operation := range []string{"tap", "long_press"} {
-		t.Run(operation, func(t *testing.T) {
+		runWithVirtualTime(t, operation, func(t *testing.T) {
 			swipeNode := tapRawNode(0, 0, 0, 0, tapCardBounds,
 				"android.widget.ScrollView", "", false, false)
 			swipeNode.HasScrollable, swipeNode.Scrollable = true, true
@@ -1351,7 +1351,7 @@ func TestActTapCompetingDescendantCapabilitiesBlockBothActions(t *testing.T) {
 	}
 	for _, variant := range variants {
 		for _, operation := range []string{"tap", "long_press"} {
-			t.Run(variant.name+"/"+operation, func(t *testing.T) {
+			runWithVirtualTime(t, variant.name+"/"+operation, func(t *testing.T) {
 				topChild := tapRawNode(0, 0, 0, 0, tapCoverTopBounds,
 					"android.widget.ImageButton", "cover top", true, true)
 				bottomChild := tapRawNode(0, 0, 0, 0, tapCoverBottomBounds,
@@ -1420,7 +1420,7 @@ func TestActTapRefRejectsMalformedFreshRawTopology(t *testing.T) {
 }
 
 func TestActTapStaticPublicAndSourceDamageIsBounded(t *testing.T) {
-	t.Run("public cycle", func(t *testing.T) {
+	runWithVirtualTime(t, "public cycle", func(t *testing.T) {
 		h := newTapScopeHarness(t)
 		h.device.scriptCaptures(tapCardStep())
 		counter := &tapPreviewCounter{Projector: h.engine.projector}
@@ -1454,7 +1454,7 @@ func TestActTapStaticPublicAndSourceDamageIsBounded(t *testing.T) {
 		requireReadyObservation(t, h, start.Observation.ID)
 	})
 
-	t.Run("duplicate source reverse mapping", func(t *testing.T) {
+	runWithVirtualTime(t, "duplicate source reverse mapping", func(t *testing.T) {
 		h := newTapScopeHarness(t)
 		h.device.scriptCaptures(tapCardStep())
 		counter := &tapPreviewCounter{Projector: h.engine.projector}
@@ -1602,7 +1602,7 @@ func TestActTapBadPreviewProjectionIsHierarchyFailure(t *testing.T) {
 		}},
 	}
 	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
+		runWithVirtualTime(t, test.name, func(t *testing.T) {
 			h := newTapScopeHarness(t)
 			h.device.scriptCaptures(tapCardStep())
 			start := h.startSession()

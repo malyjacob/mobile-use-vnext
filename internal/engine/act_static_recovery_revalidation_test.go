@@ -36,7 +36,7 @@ func TestActRevalidatePassiveTapRecovery(t *testing.T) {
 		{name: "reselect unbound direct point", movePoint: true},
 		{name: "reselect colocated point", colocated: true, movePoint: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			h := newTapScopeHarness(t)
 			page := func(blocked bool) captureStep {
 				return proposalCaptureStep(func(display device.Display) device.Capture {
@@ -284,7 +284,7 @@ func TestActRevalidateResidualTapRecovery(t *testing.T) {
 		{name: "reselect residual point", holeTop: 20, holeBottom: 36, want: [2]int{10, 28}},
 		{name: "closed patch is blocked"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			page := func(top, bottom int) captureStep {
 				return proposalCaptureStep(func(display device.Display) device.Capture {
 					return residualRevalidationPage(display, top, bottom)
@@ -497,7 +497,7 @@ func TestPlanTextSubmitRefB1RejectsDisabledParent(t *testing.T) {
 		{name: "disabled parent", childEnabled: true},
 		{name: "enabled parent with initially disabled execution child", parentEnabled: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			h := newTapScopeHarness(t)
 			h.device.scriptCaptures(proposalCaptureStep(func(display device.Display) device.Capture {
 				inputBounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
@@ -545,7 +545,7 @@ func TestActRevalidateNestedPointRecovery(t *testing.T) {
 		if conflict {
 			name = "sibling owners"
 		}
-		t.Run(name, func(t *testing.T) {
+		runWithVirtualTime(t, name, func(t *testing.T) {
 			h := newHarness(t)
 			h.device.scriptCaptures(pointDisambiguationNestedStep(nil))
 			start := h.startSession()

@@ -76,7 +76,7 @@ func TestScrollStaticCandidatesCrossWindowIsolationOrderIndependent(t *testing.T
 	} {
 		t.Run(order.name, func(t *testing.T) {
 			for _, mode := range []string{"ref_not_scrollable", "ref_no_safe_trajectory", "point_with_scrim", "folded_windows_no_scrim"} {
-				t.Run(mode, func(t *testing.T) {
+				runWithVirtualTime(t, mode, func(t *testing.T) {
 					specs := []rawNodeSpec{
 						{Parent: -1, Bounds: screenRect()},
 						{Parent: 0, Bounds: screenRect(), Class: "android.widget.FrameLayout", Hidden: true},
@@ -165,7 +165,7 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		{"drawer_row_horizontal", protocol.RoleButton, drawerRow, protocol.ScrollDirectionLeft,
 			protocol.CodeNodeUnsupported, staticReasonAxisMismatch},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.device.scriptCaptures(scrollPageStep(drawerSpecs))
 			start := h.startSession()
@@ -190,7 +190,7 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		})
 	}
 
-	t.Run("drawer_point_without_scroll_hit", func(t *testing.T) {
+	runWithVirtualTime(t, "drawer_point_without_scroll_hit", func(t *testing.T) {
 		h := newHarness(t)
 		h.device.scriptCaptures(scrollPageStep(drawerSpecs))
 		start := h.startSession()
@@ -200,7 +200,7 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		proposalRequireCandidateRefs(t, proposalCandidates(t, details), listRef)
 	})
 
-	t.Run("drawer_foreground_first", func(t *testing.T) {
+	runWithVirtualTime(t, "drawer_foreground_first", func(t *testing.T) {
 		near := scrollOverlayTestRect(0, 2250, 864, 2400)
 		far := scrollOverlayTestRect(900, 0, 1080, 2400)
 		specs := append(append([]rawNodeSpec(nil), drawerSpecs...),
@@ -226,7 +226,7 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		proposalRequireCandidateExecutable(t, candidates, farRef)
 	})
 
-	t.Run("preceding_scrim", func(t *testing.T) {
+	runWithVirtualTime(t, "preceding_scrim", func(t *testing.T) {
 		button := scrollOverlayTestRect(0, 0, 1080, 150)
 		h := newHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -262,20 +262,20 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		}))
 		start := h.startSession()
 		listRef := scrollOverlayRefTarget(t, h, protocol.RoleScroll, list).Ref
-		t.Run("top_ref", func(t *testing.T) {
+		runWithVirtualTime(t, "top_ref", func(t *testing.T) {
 			target := scrollOverlayRefTarget(t, h, protocol.RoleButton, top)
 			details := scrollOverlayReject(t, h, start.Observation.ID, target, protocol.ScrollDirectionDown,
 				protocol.ScrollAmountPage, protocol.CodeNodeUnsupported, staticReasonNotScrollable)
 			proposalRequireCandidateExecutable(t, proposalCandidates(t, details), listRef)
 		})
-		t.Run("bottom_point", func(t *testing.T) {
+		runWithVirtualTime(t, "bottom_point", func(t *testing.T) {
 			details := scrollOverlayReject(t, h, start.Observation.ID, &protocol.Target{X: 540, Y: 2300},
 				protocol.ScrollDirectionDown, protocol.ScrollAmountPage, protocol.CodeInvalidTarget, staticReasonNoScrollContainer)
 			proposalRequireCandidateExecutable(t, proposalCandidates(t, details), listRef)
 		})
 	})
 
-	t.Run("preceding_video_player", func(t *testing.T) {
+	runWithVirtualTime(t, "preceding_video_player", func(t *testing.T) {
 		comments := scrollOverlayTestRect(0, 700, 1080, 2400)
 		controls := scrollOverlayTestRect(0, 0, 1080, 140)
 		h := newHarness(t)
@@ -293,7 +293,7 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		proposalRequireCandidateExecutable(t, proposalCandidates(t, details), commentsRef)
 	})
 
-	t.Run("small_overlay_blocks_last_safe_span", func(t *testing.T) {
+	runWithVirtualTime(t, "small_overlay_blocks_last_safe_span", func(t *testing.T) {
 		bar := scrollOverlayTestRect(0, 0, 1080, 220)
 		blocker := scrollOverlayTestRect(0, 220, 1080, 2400)
 		h := newHarness(t)
@@ -310,7 +310,7 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		scrollOverlayRequireNoCandidates(t, details)
 	})
 
-	t.Run("mini_player", func(t *testing.T) {
+	runWithVirtualTime(t, "mini_player", func(t *testing.T) {
 		bar := scrollOverlayTestRect(0, 2256, 1080, 2400)
 		h := newHarness(t)
 		h.device.scriptCaptures(scrollPageStep([]rawNodeSpec{

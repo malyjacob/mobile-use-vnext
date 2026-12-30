@@ -170,7 +170,7 @@ func TestProposalPointSameDepthButtonAndDecorExecutes(t *testing.T) {
 		},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		runWithVirtualTime(t, testCase.name, func(t *testing.T) {
 			pageStep := proposalCaptureStep(testCase.build)
 			harnessUnderTest := newHarness(t)
 			harnessUnderTest.device.scriptCaptures(pageStep)
@@ -200,7 +200,7 @@ func TestProposalPointSwipeNeverAmbiguousEvenOver64(t *testing.T) {
 		{name: "sixty_six_overlapping_nodes", count: 66},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		runWithVirtualTime(t, testCase.name, func(t *testing.T) {
 			pageStep := proposalCaptureStep(func(display device.Display) device.Capture {
 				root := revalRoot(display.ID)
 				siblings := make([]device.RawNode, 0, testCase.count)
@@ -240,7 +240,7 @@ func TestProposalPointCompetingOwnersDispatchWithWarnings(t *testing.T) {
 	bounds := device.Rect{Left: 100, Top: 200, Right: 900, Bottom: 600}
 	pointX, pointY := 500, 400
 
-	t.Run("unique_action_owner_executes", func(t *testing.T) {
+	runWithVirtualTime(t, "unique_action_owner_executes", func(t *testing.T) {
 		pageStep := proposalCaptureStep(func(display device.Display) device.Capture {
 			root := revalRoot(display.ID, 1, 2)
 			tapOnly := proposalClickableNode(1, 0, 1, display, bounds,
@@ -267,7 +267,7 @@ func TestProposalPointCompetingOwnersDispatchWithWarnings(t *testing.T) {
 		proposalRequireTap(t, harnessUnderTest, [2]int{pointX, pointY})
 	})
 
-	t.Run("two_tap_owners_dispatch_with_original_refs", func(t *testing.T) {
+	runWithVirtualTime(t, "two_tap_owners_dispatch_with_original_refs", func(t *testing.T) {
 		pageStep := proposalCaptureStep(func(display device.Display) device.Capture {
 			root := revalRoot(display.ID, 1, 2)
 			firstTap := proposalClickableNode(1, 0, 1, display, bounds,
@@ -319,7 +319,7 @@ func TestProposalPointSetFreshSameWindowDriftExecutes(t *testing.T) {
 		{name: "owner_text_changed", variant: "owner-text"},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		runWithVirtualTime(t, testCase.name, func(t *testing.T) {
 			initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
 				return proposalPointSetPage(display, "")
 			})
@@ -425,7 +425,7 @@ func TestProposalPointFreshMalformedCycleReturnsHierarchyUnavailable(t *testing.
 }
 
 func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
-	t.Run("child_changed", func(t *testing.T) {
+	runWithVirtualTime(t, "child_changed", func(t *testing.T) {
 		cardBounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 800}
 		childBounds := device.Rect{Left: 200, Top: 400, Right: 700, Bottom: 600}
 		harnessUnderTest := newHarness(t)
@@ -448,7 +448,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		proposalRequireNoDispatch(t, harnessUnderTest)
 	})
 
-	t.Run("target_missing", func(t *testing.T) {
+	runWithVirtualTime(t, "target_missing", func(t *testing.T) {
 		initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
 			return proposalPointSingleButtonPage(display, "Continue", true)
 		})
@@ -473,7 +473,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		proposalRequireNoDispatch(t, harnessUnderTest)
 	})
 
-	t.Run("target_ambiguous", func(t *testing.T) {
+	runWithVirtualTime(t, "target_ambiguous", func(t *testing.T) {
 		initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
 			return proposalPointSingleButtonPage(display, "Continue", true)
 		})
@@ -506,7 +506,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 	})
 
 	t.Run("lineage_changed", func(t *testing.T) {
-		t.Run("tier4_accepts_rebuilt_ancestor", func(t *testing.T) {
+		runWithVirtualTime(t, "tier4_accepts_rebuilt_ancestor", func(t *testing.T) {
 			initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
 				return proposalPointLineagePage(display, "old_panel")
 			})
@@ -531,7 +531,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 			proposalRequireTap(t, harnessUnderTest, [2]int{500, 500})
 		})
 
-		t.Run("without_semantic_evidence_names_changed_ancestor",
+		runWithVirtualTime(t, "without_semantic_evidence_names_changed_ancestor",
 			func(t *testing.T) {
 				initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
 					return proposalPointAnonymousLineagePage(display, "old_panel")
@@ -562,7 +562,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 			})
 	})
 
-	t.Run("capability_changed", func(t *testing.T) {
+	runWithVirtualTime(t, "capability_changed", func(t *testing.T) {
 		initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
 			return proposalPointSingleButtonPage(display, "Continue", true)
 		})
@@ -587,7 +587,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		proposalRequireNoDispatch(t, harnessUnderTest)
 	})
 
-	t.Run("scroll_scope_changed", func(t *testing.T) {
+	runWithVirtualTime(t, "scroll_scope_changed", func(t *testing.T) {
 		initialBounds := device.Rect{Left: 100, Top: 0, Right: 1000, Bottom: 2400}
 		freshBounds := device.Rect{Left: 60, Top: 0, Right: 960, Bottom: 2400}
 		initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
@@ -618,7 +618,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		proposalRequireNoDispatch(t, harnessUnderTest)
 	})
 
-	t.Run("trajectory_blocked", func(t *testing.T) {
+	runWithVirtualTime(t, "trajectory_blocked", func(t *testing.T) {
 		bounds := screenRect()
 		initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
 			return proposalPointScrollPage(display, bounds, false)
@@ -663,7 +663,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		proposalRequireNoDispatch(t, harnessUnderTest)
 	})
 
-	t.Run("scope_blocked", func(t *testing.T) {
+	runWithVirtualTime(t, "scope_blocked", func(t *testing.T) {
 		initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
 			return proposalPointCoveredTargetPage(display, false)
 		})
@@ -688,7 +688,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		proposalRequireNoDispatch(t, harnessUnderTest)
 	})
 
-	t.Run("point_changed", func(t *testing.T) {
+	runWithVirtualTime(t, "point_changed", func(t *testing.T) {
 		initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
 			c := proposalPointSingleButtonPage(display, "old-point", true)
 			c.WindowListKnown = true

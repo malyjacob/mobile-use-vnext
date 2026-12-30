@@ -47,7 +47,7 @@ func TestTextSourceBinding(t *testing.T) {
 		{"focus_replaced", false, false, bindingSourceA, bindingSourceB, 1, 0},
 		{"focus_lost", false, false, bindingSourceA, "", 1, 0},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		runWithVirtualTime(t, tc.name, func(t *testing.T) {
 			initial := sourceBindingPage(bindingSourceA, tc.focused, tc.duplicate, false)
 			h, dev, o, ref := newTextRefNoTapHarness(t, initial)
 			h.device.scriptCaptures(sourceBindingPage(tc.preflight, tc.focused, tc.duplicate, false),

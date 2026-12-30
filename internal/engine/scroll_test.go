@@ -631,7 +631,7 @@ func TestScrollSafeSpanAvoidsTabBar(t *testing.T) {
 			swipeCall{displayID: 12, x1: 411, y1: 1121, x2: 670, y2: 1121, durationMS: 450}},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+		runWithVirtualTime(t, testCase.name, func(t *testing.T) {
 			h := newHarness(t)
 			page := scrollPageStep(scrollTabPageSpecs())
 			h.device.scriptCaptures(page)
@@ -688,7 +688,7 @@ func TestScrollSafeSpanTravelThresholds(t *testing.T) {
 		{length: 208, amount: protocol.ScrollAmountHalf, ok: true, start: 207},
 	}
 	for _, testCase := range cases {
-		t.Run(fmt.Sprintf("%d_%s", testCase.length, testCase.amount), func(t *testing.T) {
+		runWithVirtualTime(t, fmt.Sprintf("%d_%s", testCase.length, testCase.amount), func(t *testing.T) {
 			h := newHarness(t)
 			page := scrollPageStep(scrollSpanLengthPage(testCase.length))
 			h.device.scriptCaptures(page)
@@ -851,7 +851,7 @@ func TestScrollSafeSpanTieBreak(t *testing.T) {
 			swipeCall{displayID: 12, x1: 540, y1: 624, x2: 540, y2: 1776, durationMS: 400}},
 	}
 	for _, testCase := range cases {
-		t.Run(testCase.direction, func(t *testing.T) {
+		runWithVirtualTime(t, testCase.direction, func(t *testing.T) {
 			h := newHarness(t)
 			page := scrollPageStep(specs)
 			h.device.scriptCaptures(page)

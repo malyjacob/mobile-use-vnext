@@ -30,7 +30,7 @@ func TestScrollTouchLayersForeground(t *testing.T) {
 	}
 	specs[1].ResourceID, specs[2].ResourceID = "back", "front"
 	for _, mode := range []string{"ref", "point", "equal_ref", "equal_point"} {
-		t.Run(mode, func(t *testing.T) {
+		runWithVirtualTime(t, mode, func(t *testing.T) {
 			h := newHarness(t)
 			frame := scrollLayerFixture(specs, 0, 1)
 			if mode == "equal_ref" || mode == "equal_point" {
@@ -155,7 +155,7 @@ func TestScrollTouchLayersRevalidate(t *testing.T) {
 		{"blocked", screenRect(), screenRect(), 2, -1},
 	} {
 		for _, mode := range []string{"ref", "point"} {
-			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+			runWithVirtualTime(t, tc.name+"/"+mode, func(t *testing.T) {
 				frame := func(r device.Rect, order int) captureStep {
 					specs := []rawNodeSpec{
 						{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
@@ -195,7 +195,7 @@ func TestScrollTouchLayersRevalidate(t *testing.T) {
 
 func TestScrollTouchLayersSelector(t *testing.T) {
 	for _, mode := range []string{"flip", "tie", "remove_background", "add_background", "window_change"} {
-		t.Run(mode, func(t *testing.T) {
+		runWithVirtualTime(t, mode, func(t *testing.T) {
 			specs := scrollPageSpecs(screenRect(), device.Rect{Top: 1000})
 			specs[1].ResourceID = "front"
 			back := scrollOverlayTestList(0, scrollOverlayTestRect(0, 0, 550, 500))

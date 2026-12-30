@@ -96,7 +96,7 @@ func proofPage(proof device.TapProof, mutate func(*device.Capture)) captureStep 
 func TestActTapProofBindings(t *testing.T) {
 	for _, p := range []device.TapProof{device.TapNative, device.TapDeclared, device.TapGroup, device.TapUnit} {
 		for _, child := range []bool{false, true} {
-			t.Run(string(p), func(t *testing.T) {
+			runWithVirtualTime(t, string(p), func(t *testing.T) {
 				h := newTapScopeHarness(t)
 				h.device.scriptCaptures(proofPage(p, nil))
 				start := h.startSession()
@@ -163,7 +163,7 @@ func TestActTapProofChanges(t *testing.T) {
 		{device.TapNative, device.TapDeclared, false}, {device.TapDeclared, device.TapNative, false},
 		{device.TapDeclared, device.TapDeclared, true},
 	} {
-		t.Run(string(tc.old)+"_to_"+string(tc.next), func(t *testing.T) {
+		runWithVirtualTime(t, string(tc.old)+"_to_"+string(tc.next), func(t *testing.T) {
 			h := newTapScopeHarness(t)
 			h.device.scriptCaptures(proofPage(tc.old, nil))
 			start := h.startSession()
@@ -253,7 +253,7 @@ func TestActTapProofIndirect(t *testing.T) {
 		}
 		for _, proof := range []device.TapProof{device.TapNative, device.TapDeclared, device.TapUnit} {
 			for _, change := range []bool{false, true} {
-				t.Run(via+"_"+string(proof), func(t *testing.T) {
+				runWithVirtualTime(t, via+"_"+string(proof), func(t *testing.T) {
 					h := newTapScopeHarness(t)
 					h.device.scriptCaptures(page(proof))
 					start := h.startSession()

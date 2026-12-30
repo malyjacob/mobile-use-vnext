@@ -97,7 +97,7 @@ func TestLayerRefDispatch(t *testing.T) {
 			{"reselect", 0, 2, 240},
 			{"reverse", 0, 2, 500},
 		} {
-			t.Run(op+"/"+tc.name, func(t *testing.T) {
+			runWithVirtualTime(t, op+"/"+tc.name, func(t *testing.T) {
 				h := newTapScopeHarness(t)
 				fresh := step(tc.after, tc.bottom)
 				h.device.scriptCaptures(step(tc.before, 500), fresh, fresh, fresh)
@@ -216,7 +216,7 @@ func layerRefOrder(c *device.Capture, target, other, order int) {
 func TestLayerRefIndirect(t *testing.T) {
 	bounds := scrollOverlayTestRect(100, 300, 700, 500)
 	for _, kind := range []string{"bubble", "colocated", "delegate", "wrapper", "residual"} {
-		t.Run(kind, func(t *testing.T) {
+		runWithVirtualTime(t, kind, func(t *testing.T) {
 			page := func(d device.Display, order int) device.Capture {
 				exec := revalButton(1, 0, 1, d.ID, bounds, "target", "", "")
 				c := revalCapture(d, revalRoot(d.ID, 1), exec)

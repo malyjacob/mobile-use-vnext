@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -557,6 +558,16 @@ type harness struct {
 	lastSync    *protocol.AppSyncResponse
 	syncResults []protocol.AppCommandResult
 	commands    []protocol.AppCommand
+}
+
+// runWithVirtualTime keeps the named subtest outside the synctest bubble.
+// Build the entire fixture inside test so its timers and cleanup share a clock.
+// Use only for self-contained leaf cases that do not test real scheduling.
+func runWithVirtualTime(t *testing.T, name string, test func(*testing.T)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		synctest.Test(t, test)
+	})
 }
 
 func newHarness(t *testing.T) *harness {

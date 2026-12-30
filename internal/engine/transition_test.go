@@ -13,7 +13,7 @@ import (
 
 func TestAppTransitionEvidence(t *testing.T) {
 	for _, scenario := range []string{"old", "hidden", "residual", "persistent", "empty", "unreadable", "last", "sparse"} {
-		t.Run(scenario, func(t *testing.T) {
+		runWithVirtualTime(t, scenario, func(t *testing.T) {
 			h := newHarness(t)
 			first := h.startSession()
 			old := device.Task{TaskID: 42, RootID: 42, Package: "com.example", DisplayID: 12}

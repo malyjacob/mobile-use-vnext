@@ -331,7 +331,7 @@ func mustFindFirstNodeWithAction(t *testing.T, root *protocol.Node, action proto
 // ---------------------------------------------------------------- Tier matching & bounds/lineage relaxation
 
 func TestActRevalidationHierarchyAndTiers(t *testing.T) {
-	t.Run("ancestor_bounds_changed", func(t *testing.T) {
+	runWithVirtualTime(t, "ancestor_bounds_changed", func(t *testing.T) {
 		// Covers N1: ancestor bounds differ by 1px in fresh frame while target identity/bounds stay unchanged.
 		h, rec := newRevalHarness(t)
 		makeStep := func(ancBottom int) captureStep {
@@ -363,7 +363,7 @@ func TestActRevalidationHierarchyAndTiers(t *testing.T) {
 		}
 	})
 
-	t.Run("target_shifted_within_threshold", func(t *testing.T) {
+	runWithVirtualTime(t, "target_shifted_within_threshold", func(t *testing.T) {
 		// Covers N2: target bounds move 8px down (100,100,300,180) -> (100,108,300,188) with unchanged L1.
 		h, rec := newRevalHarness(t)
 		makeStep := func(top, bottom int) captureStep {
@@ -393,7 +393,7 @@ func TestActRevalidationHierarchyAndTiers(t *testing.T) {
 		}
 	})
 
-	t.Run("transparent_wrapper_inserted", func(t *testing.T) {
+	runWithVirtualTime(t, "transparent_wrapper_inserted", func(t *testing.T) {
 		// Covers N3: fresh inserts one provably transparent wrapper between target and non-root anchor.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -447,7 +447,7 @@ func TestActRevalidationHierarchyAndTiers(t *testing.T) {
 			{"enabled_unknown", func(n *device.RawNode) { n.HasEnabled = false }},
 		}
 		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
+			runWithVirtualTime(t, tc.name, func(t *testing.T) {
 				h, rec := newRevalHarness(t)
 				h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
 					root := revalRoot(display.ID, 1)
@@ -490,7 +490,7 @@ func TestActRevalidationHierarchyAndTiers(t *testing.T) {
 		}
 	})
 
-	t.Run("root_only_filtered_lineage_rejected", func(t *testing.T) {
+	runWithVirtualTime(t, "root_only_filtered_lineage_rejected", func(t *testing.T) {
 		// Covers N5: wrapper inserted under root; filtering leaves only root in L2.
 		// The target has no semantic evidence, so neither Tier 3 nor Tier 4 may
 		// accept the rebuilt ancestry.
@@ -524,7 +524,7 @@ func TestActRevalidationHierarchyAndTiers(t *testing.T) {
 		}
 	})
 
-	t.Run("duplicate_overlap_candidates_rejected", func(t *testing.T) {
+	runWithVirtualTime(t, "duplicate_overlap_candidates_rejected", func(t *testing.T) {
 		// Covers N6: two matching fresh candidates with overlaps 0.81 and 0.79 -> ambiguity rejected, never pick 0.81.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -561,7 +561,7 @@ func TestActRevalidationHierarchyAndTiers(t *testing.T) {
 		}
 	})
 
-	t.Run("target_text_changed_rejected", func(t *testing.T) {
+	runWithVirtualTime(t, "target_text_changed_rejected", func(t *testing.T) {
 		// Covers N7: identical resource/class/bounds with changed label -> Tier 1-3 must reject.
 		h, rec := newRevalHarness(t)
 		makeStep := func(label string) captureStep {
@@ -591,7 +591,7 @@ func TestActRevalidationHierarchyAndTiers(t *testing.T) {
 		}
 	})
 
-	t.Run("shared_fresh_candidate_incoming_ambiguity_rejected", func(t *testing.T) {
+	runWithVirtualTime(t, "shared_fresh_candidate_incoming_ambiguity_rejected", func(t *testing.T) {
 		// Covers N33: old frame has two matching-lineage candidates A & B both overlapping fresh C >= 0.50 -> incoming count 2 rejects.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -628,7 +628,7 @@ func TestActRevalidationHierarchyAndTiers(t *testing.T) {
 		}
 	})
 
-	t.Run("lineage_depth_limit_exceeded", func(t *testing.T) {
+	runWithVirtualTime(t, "lineage_depth_limit_exceeded", func(t *testing.T) {
 		// Covers N38: chain exceeding maxActLineageDepth returns CodeHierarchyFailed with zero delivery.
 		h, rec := newRevalHarness(t)
 		const chainDepth = 4105
@@ -1129,7 +1129,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 		return revalCapture(display, nodes...)
 	}
 
-	t.Run("raw_swipe_keeps_original_endpoints", func(t *testing.T) {
+	runWithVirtualTime(t, "raw_swipe_keeps_original_endpoints", func(t *testing.T) {
 		// Covers N14: raw swipe uses original from/to even when underlying container bounds/content shift.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1157,7 +1157,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 		}
 	})
 
-	t.Run("vertical_scroll_stretched_recomputes_segment", func(t *testing.T) {
+	runWithVirtualTime(t, "vertical_scroll_stretched_recomputes_segment", func(t *testing.T) {
 		// Covers N15: vertical container stretches vertically [200,2200] -> [120,2300], same left/right, fresh blocker breaks static end -> recomputes.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1190,7 +1190,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 		}
 	})
 
-	t.Run("vertical_scroll_off_axis_shift_rejected", func(t *testing.T) {
+	runWithVirtualTime(t, "vertical_scroll_off_axis_shift_rejected", func(t *testing.T) {
 		// Covers N16: vertical scroll container moves 80px horizontally -> off-axis instability rejects.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1218,7 +1218,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 		}
 	})
 
-	t.Run("scroll_recomputes_around_fresh_blocker", func(t *testing.T) {
+	runWithVirtualTime(t, "scroll_recomputes_around_fresh_blocker", func(t *testing.T) {
 		// Covers N17: static segment [400,2000] hits fresh blocker around y=1100; lower/upper safe span exceeds minScrollTravel -> recomputes.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1251,7 +1251,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 		}
 	})
 
-	t.Run("scroll_original_level_has_no_remaining_start", func(t *testing.T) {
+	runWithVirtualTime(t, "scroll_original_level_has_no_remaining_start", func(t *testing.T) {
 		// Even orthogonal children cannot turn an L1 plan into an L2 dispatch.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1293,7 +1293,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 		}
 	})
 
-	t.Run("scroll_multiple_matching_containers_rejected", func(t *testing.T) {
+	runWithVirtualTime(t, "scroll_multiple_matching_containers_rejected", func(t *testing.T) {
 		// Covers N19: two fresh scroll containers match identity/lineage -> ambiguity rejects.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1333,7 +1333,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 // ---------------------------------------------------------------- Text focus binding & ref text planning
 
 func TestTextFocusBinding(t *testing.T) {
-	t.Run("shifted_input_with_unique_description_anchor", func(t *testing.T) {
+	runWithVirtualTime(t, "shifted_input_with_unique_description_anchor", func(t *testing.T) {
 		// Covers N20: no-resource EditText at bottom [100,1800,980,1900] shifts 500px up on keyboard -> bound via Description anchor.
 		h, rec := newRevalHarness(t)
 		obsBounds := device.Rect{Left: 100, Top: 1800, Right: 980, Bottom: 1900}
@@ -1392,7 +1392,7 @@ func TestTextFocusBinding(t *testing.T) {
 			}},
 		}
 		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
+			runWithVirtualTime(t, tc.name, func(t *testing.T) {
 				h, rec := newRevalHarness(t)
 				obsBounds := device.Rect{Left: 100, Top: 1800, Right: 980, Bottom: 1900}
 				h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1436,7 +1436,7 @@ func TestTextFocusBinding(t *testing.T) {
 
 	t.Run("duplicate_anchor_with_only_one_focused_rejected", func(t *testing.T) {
 		// Covers N22 & N35: two matching-anchor or overlapping no-anchor inputs exist even though only one is focused -> reject before focus filtering.
-		t.Run("duplicate_anchor_nodes", func(t *testing.T) {
+		runWithVirtualTime(t, "duplicate_anchor_nodes", func(t *testing.T) {
 			h, rec := newRevalHarness(t)
 			makeStep := func(focused bool) captureStep {
 				return func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1467,7 +1467,7 @@ func TestTextFocusBinding(t *testing.T) {
 			}
 		})
 
-		t.Run("duplicate_overlapping_no_anchor_inputs", func(t *testing.T) {
+		runWithVirtualTime(t, "duplicate_overlapping_no_anchor_inputs", func(t *testing.T) {
 			// Covers N35: two overlapping anonymous inputs contain tap point, only one is focused -> pre-focus near count == 2 rejects.
 			h, rec := newRevalHarness(t)
 			h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1519,7 +1519,7 @@ func TestTextFocusBinding(t *testing.T) {
 			{"missing_focused", func(n *device.RawNode) { n.HasFocused = false }},
 		}
 		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
+			runWithVirtualTime(t, tc.name, func(t *testing.T) {
 				h, rec := newRevalHarness(t)
 				bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
 				h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
@@ -1561,7 +1561,7 @@ func TestTextFocusBinding(t *testing.T) {
 		}
 	})
 
-	t.Run("focus_switched_before_readback_uncertain", func(t *testing.T) {
+	runWithVirtualTime(t, "focus_switched_before_readback_uncertain", func(t *testing.T) {
 		// Covers N24: focus moves to another node before the submission probe.
 		// The write is confirmed by the set call's refreshed value and the
 		// independent Get sees no unique focused target, so ENTER is certainly
@@ -1620,7 +1620,7 @@ func TestTextFocusBinding(t *testing.T) {
 		}
 	})
 
-	t.Run("task_switch_after_tap_rejected", func(t *testing.T) {
+	runWithVirtualTime(t, "task_switch_after_tap_rejected", func(t *testing.T) {
 		// Covers TaskID foreground check boundary (N36 context).
 		h, rec := newRevalHarness(t)
 		makeStep := func(taskID int) captureStep {
@@ -1653,7 +1653,7 @@ func TestTextFocusBinding(t *testing.T) {
 		}
 	})
 
-	t.Run("ref_text_static_point_blocked_recomputes_safe_point", func(t *testing.T) {
+	runWithVirtualTime(t, "ref_text_static_point_blocked_recomputes_safe_point", func(t *testing.T) {
 		// Covers N42: ref text static center enters a fresh child blocker while left span remains safe ->
 		// first Tap equals recomputed safe point, and GetText/SetText receive bound fresh bounds.
 		h, rec := newRevalHarness(t)
