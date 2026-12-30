@@ -90,7 +90,7 @@ def call(tool, op_id=None, **data):
 
 
 def act_rest(op_id, reference, operation):
-    status, body = rest_raw("act", {"reference": reference, "operation": operation}, op_id=op_id)
+    status, body = rest_raw("act", {"reference": reference, **operation}, op_id=op_id)
     return status, body
 
 
@@ -270,6 +270,16 @@ def locate_with(inspector, obs, token=None, role=None, protected=None):
             if not any(token == label or token in label for label in labels):
                 continue
         matches.append(node)
+    if token is not None and len(matches) > 1:
+        exact = []
+        for node in matches:
+            labels = node.get("label") or []
+            if isinstance(labels, str):
+                labels = [labels]
+            if any(token == label for label in labels):
+                exact.append(node)
+        if len(exact) == 1:
+            matches = exact
     if len(matches) != 1:
         raise RuntimeError("target_resolution", len(matches))
     ref = matches[0].get("ref")
@@ -329,7 +339,7 @@ def text_operation(ref=None, coord=None, text="", submit=None):
         target = {"ref": ref}
     else:
         target = {"x": coord[0], "y": coord[1]}
-    op = {"type": "text", "target": target, "text": text}
+    op = {"kind": "text", "target": target, "text": text}
     if submit is not None:
         op["submit"] = submit
     return op
@@ -412,7 +422,7 @@ def assert_partial_replay_status(rest_call, p_id, reference, operation, label):
 
 
 def assert_focus_delivery_replay_status(p_id, reference, operation, label):
-    status, replay = rest_raw("act", {"reference": reference, "operation": operation}, op_id=p_id)
+    status, replay = rest_raw("act", {"reference": reference, **operation}, op_id=p_id)
     if status not in (409, 200):
         raise RuntimeError("replay_status", label, status)
     assert_no_observation(replay, label + ":replay")
@@ -789,7 +799,7 @@ def scene_write_rejected_false():
     obs = observe_rest(origin)
     ref = locate_rest(obs, token="TR:editor_reject")
     for bad_key, bad_val in (("auto_submit", True), ("submit_ref", "enter_key")):
-        bad_op = {"type": "text", "target": {"ref": ref}, "text": "x", bad_key: bad_val}
+        bad_op = {"kind": "text", "target": {"ref": ref}, "text": "x", bad_key: bad_val}
         code, resp = act_rest(None, obs["id"], bad_op)
         assert_status(code, 422, f"retired:{bad_key}")
         if (resp.get("error") or {}).get("code") != "invalid_request":
@@ -1125,7 +1135,7 @@ def scene_mcp_modes_parity():
             primary = locate_mcp(obs, token="TR:editor_primary")
             ghost = locate_mcp(obs, token="TR:editor_ghost")
             op = text_operation(ref=primary, text="title")
-            raw = mcp_result("act", {"reference": obs["id"], "operation": op}, mode)
+            raw = mcp_result("act", {"reference": obs["id"], **op}, mode)
             facts = mcp_mode_facts(raw, mode)
             if facts["outcome"] != "executed" or facts["error_code"] is not None:
                 raise RuntimeError("mcp_focus_ref_outcome")
@@ -1149,7 +1159,7 @@ def scene_mcp_modes_parity():
             primary = locate_mcp(obs, token="TR:editor_primary")
             ghost = locate_mcp(obs, token="TR:editor_ghost")
             op = text_operation(ref=primary, text="title2", submit="enter_key")
-            raw = mcp_result("act", {"reference": obs["id"], "operation": op}, mode)
+            raw = mcp_result("act", {"reference": obs["id"], **op}, mode)
             facts = mcp_mode_facts(raw, mode)
             if facts["outcome"] != "partial" or facts["error_code"] != "text_submit_not_executed":
                 raise RuntimeError("mcp_focus_partial_shape")
@@ -1188,7 +1198,7 @@ def scene_mcp_modes_parity():
             obs = observe_mcp(mcp_origin, mcp_display)
             ws = locate_mcp(obs, token="TR:editor_ws")
             op = text_operation(ref=ws, text="a\nb")
-            raw = mcp_result("act", {"reference": obs["id"], "operation": op}, mode)
+            raw = mcp_result("act", {"reference": obs["id"], **op}, mode)
             facts = mcp_mode_facts(raw, mode)
             expected = [{
                 "code": "text_readback_mismatch", "stage": "verify",
@@ -1212,7 +1222,7 @@ def scene_mcp_modes_parity():
                 raise RuntimeError("mcp_inspect_bounds")
             coord = ((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
             op = text_operation(coord=coord, text="Hello world.")
-            raw = mcp_result("act", {"reference": obs["id"], "operation": op}, mode)
+            raw = mcp_result("act", {"reference": obs["id"], **op}, mode)
             facts = mcp_mode_facts(raw, mode)
             if (facts["outcome"] != "uncertain" or facts["error_code"] != "text_target_uncertain"
                     or facts["stage"] != "focus" or facts["reason"] != "focus_unconfirmed"):

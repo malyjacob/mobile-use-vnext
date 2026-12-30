@@ -105,6 +105,8 @@ public final class TextRedesignActivity extends Activity {
         TextRedesignState.reset(instance, generation, scene);
         TextRedesignState.mainResumed = mainResumed;
         root.removeAllViews();
+        root.setFocusable(false);
+        root.setFocusableInTouchMode(false);
         laidOut.clear();
         focusEditor = null;
         root.post(this::buildScene);
@@ -186,13 +188,18 @@ public final class TextRedesignActivity extends Activity {
                 break;
             }
             case "clear_auto_blur": {
+                root.setFocusable(true);
+                root.setFocusableInTouchMode(true);
                 TextProbeEditor primary = editor("primary", R.id.editor_auto_blur, "TR:editor_auto_blur");
                 primary.setText("draft");
                 primary.addTextChangedListener(new TextWatcher() {
                     @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                     @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
                     @Override public void afterTextChanged(Editable s) {
-                        if (s.length() == 0) primary.clearFocus();
+                        if (s.length() == 0) {
+                            primary.clearFocus();
+                            root.requestFocus();
+                        }
                     }
                 });
                 place(primary, left, y(300), width, h(180));
