@@ -1027,7 +1027,7 @@ var toolCatalog = []toolDefinition{
 			"Omit unrelated fields (unused declared fields still undergo type checks; array query is find-only). Primary mode allows only find, list, and open.\n" +
 			"- find(query?): no session/renewal; substring or 1-16 nonblank OR terms (empty/omitted lists all); truncated=true is a prefix only.\n" +
 			"- list(reference, scope?, app?): active O/P (preserves O, renews lease); scope=session|primary; top-level app filters list only.\n" +
-			"- Mutations (consume ready O, return fresh tree; pick target.task_id preferred or target.app except open):\n" +
+			"- Mutations (consume ready O, return fresh tree; pick target.task_id preferred or target.app except open; state_preserved checks task component only, not in-app page or top-Activity resets):\n" +
 			"  - open(reference, target.app): launch or reuse; check ownership (can be borrowed).\n" +
 			"  - claim(reference, target): move unique primary task to virtual display as borrowed.\n" +
 			"  - handoff(reference, target, restore_foreground?): return unique virtual task to primary; verify move before end or user action.\n" +

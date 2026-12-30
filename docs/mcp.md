@@ -304,7 +304,7 @@ end result
   - `error <code> "<message>"` / `error.details=<紧凑 JSON>`
   - `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`
 - **`app` 行与列表块**：
-  - 单行头：`app <kind> [pkg=…] [task=…] [user=…] [src_task=…] [target_tasks=…] [src_display=…] [display=…] [remaining_tasks=…] [ownership=…] [reused=…] [state_preserved=…] [fg_restore=…] [complete=…] [target_pids=…] [killed_pids=…] [remaining_pids=…] [restarted=…] [package_state=…] [total=…] [truncated=…] [fg=…] [at=…]`
+  - 单行头：`app <kind> [pkg=…] [task=…] [user=…] [src_task=…] [target_tasks=…] [src_display=…] [display=…] [remaining_tasks=…] [ownership=…] [reused=…] [state_preserved=…] [fg_restore=…] [complete=…] [target_pids=…] [killed_pids=…] [remaining_pids=…] [restarted=…] [package_state=…] [total=…] [truncated=…] [fg=…] [at=…]`（`state_preserved` 仅在 `open`/`claim`/`handoff` 输出的可空布尔：新建为 `false`，证据不足或结果未确认为 `null`；`true` 仅表示同任务前后任务记录组件未变——同屏复用另核所在显示 ID、`claim`/`handoff` 另核包名——不保证任务内页面或顶层 Activity 未重置；`open`/`claim` 请以随附后观察核对实际界面，`handoff` 随附的为原虚拟屏后观察）
   - `app_items v1 kind=find|list count=<n> ... end app_items`
   - `app_tasks v1 count=<n> ... end app_tasks`
 - **诊断**使用 `diagnosis summary="…" coverage=… truncated=… [events_limited=true] [arithmetic_limited=true] [op=…] [outcome=…]`。首行 `op` 对应 `operation`。分组行使用 `diagnosis.<组名> key=value`，`operation_info` 写为 `diagnosis.operation`，观察的 `id` 写为 `O`，`warnings` 逐条写为 `diagnosis.warning`。计数映射、`issues`、`historical_issues`、`schedule`、`timing_ms` 使用 `diagnosis.<组名>=紧凑 JSON`。结构化与文本共享同一份[诊断结果](interface.md#post-apidiagnose)。

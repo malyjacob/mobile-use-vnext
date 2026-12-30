@@ -213,7 +213,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 
 - 生效 `target` 中 `task_id` 与 `app` 互斥：`open` 仅用 `target.app`，`kill` 接受 `task_id` 或 `app`，`claim`/`handoff`/`close` 接受两者之一；`find`/`list` 的 `target` 不生效（仅做嵌套键与类型检查）。
 - `find`/`list` 为查询（无 `outcome`；`find` 用 detached `P`，`list` 绑定 `reference` 所属会话）；其余五个 kind 成功返回 `outcome=executed` 与原会话屏 full 无图观察。虚拟会话私屏上非控制 live 任务除显式 `borrowed` 外均显示 `owned`，主屏任务显示 `shared`；`close`/`handoff`/`kill` 不要求任务先由 `open`/`claim` 登记。
-- `open` 在无虚屏复用且主屏（Android user 0）存在同包任务时保护主屏前台：命中时返回 `409 open_refused_primary_foreground`，无法确认时返回 `409 foreground_unknown`，两者都不消费 `O`。主屏仅后台存在时允许尝试，结果可能是新建 `owned`、被 `singleTask` 吸回的 `borrowed`（`reused=true`）或留在主屏的 `409 application_moved`。
+- `open` 在无虚屏复用且主屏（Android user 0）存在同包任务时保护主屏前台：命中时返回 `409 open_refused_primary_foreground`，无法确认时返回 `409 foreground_unknown`，两者都不消费 `O`。主屏仅后台存在时允许尝试，结果可能是新建 `owned`、被 `singleTask` 吸回的 `borrowed`（`reused=true`）或留在主屏的 `409 application_moved`。`open`/`claim`/`handoff` 的 `state_preserved` 为可空布尔（新建 `false`、证据不足或结果未确认 `null`），`true` 仅说明复用/迁移前后同任务的任务记录组件未变（同屏复用另核所在显示 ID、`claim`/`handoff` 同核包名），不保证应用未重置任务内页面或顶层 Activity；`open`/`claim` 实际界面以随附后观察为准，`handoff` 随附的是原虚拟屏后观察（不含已交还至主屏的目标界面）。
 - `kill` 按核验后的 Android 用户执行整包 `force-stop`：虚屏 D 上该包全部 live 任务须为软 `owned`（含 `borrowed` 即拒绝）；他屏仍有同包任务优先 `kill_refused_task_elsewhere`；无 live 任务时可凭 `close` 留下的 5 分钟关闭资格按包入口进入。
 - 结束会话前若仍有任何未交还的 `borrowed` 任务（包括 `claim` 借入与被 `singleTask` 吸回的原主屏任务），默认 `end` 返回 `409 end_refused_borrowed`（会话保持 `active`，`details.task_ids` + `retry_parameter="allow_borrowed"`）：先用 `handoff` 归还后以新 `P` 重调默认 `end`，或显式传 `allow_borrowed=true` 并以新 `P` 调用（放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务）。
 - 请求引用字段统一为 `reference`（旧 `observation_id` 已废除）。

@@ -452,6 +452,7 @@ var descriptionDecisions = map[string][]string{
 		"truncated=true is a prefix only", "active O/P (preserves O, renews lease)",
 		"scope=session|primary", "consume ready O, return fresh tree",
 		"pick target.task_id preferred or target.app except open",
+		"state_preserved checks task component only, not in-app page or top-Activity resets",
 		"check ownership (can be borrowed)",
 		"removing borrowed tasks needs explicit authorization",
 		"interrupting playback/FGS needs explicit authorization"},
