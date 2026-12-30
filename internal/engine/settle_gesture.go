@@ -608,7 +608,7 @@ func gestureNodeKeyOf(node *device.RawNode) gestureNodeKey {
 }
 
 func (key gestureNodeKey) gestureContent() bool {
-	return key.Text != "" || key.Description != "" || key.ResourceID != ""
+	return key.Text != "" || key.Description != "" || (key.ResourceID != "" && !isPlaceholderResourceID(key.ResourceID))
 }
 
 func (key gestureNodeKey) gestureSignificant() bool {

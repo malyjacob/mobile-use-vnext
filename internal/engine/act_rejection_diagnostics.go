@@ -438,13 +438,13 @@ func buildActRejectionOriginalProfile(original *observationState, originalRef st
 	if original.Projection.Tree != nil {
 		if pub, ok := findPublicNodeBounded(original.Projection.Tree.Root, originalRef); ok && pub != nil {
 			profile.role = pub.Role
-			if pub.Resource != nil && *pub.Resource != "" {
+			if pub.Resource != nil && *pub.Resource != "" && !isPlaceholderResourceID(*pub.Resource) {
 				profile.resource = *pub.Resource
 			}
 		}
 	}
-	if raw.ResourceSet && raw.ResourceID != "" {
-		profile.resource = raw.ResourceID
+	if res, ok := effectiveResourceID(raw); ok {
+		profile.resource = res
 	}
 	profile.subExact, profile.skels = boundedCandidateTexts(capture, rawIndex, maxCandidateProfileNodes, nil)
 	return profile
@@ -740,9 +740,9 @@ func rectCandidateSemanticScore(node *protocol.Node, candRaw *device.RawNode, ra
 	candOwnSet := stringSet(candOwnList)
 	candSub, candSkel := boundedCandidateTexts(fresh, rawIndex, maxCandidateProfileNodes, stopped)
 	candRes := ""
-	if candRaw.ResourceSet && candRaw.ResourceID != "" {
-		candRes = candRaw.ResourceID
-	} else if node.Resource != nil {
+	if res, ok := effectiveResourceID(candRaw); ok {
+		candRes = res
+	} else if node.Resource != nil && !isPlaceholderResourceID(*node.Resource) {
 		candRes = *node.Resource
 	}
 	sameRes := profile.resource != "" && candRes != "" && profile.resource == candRes

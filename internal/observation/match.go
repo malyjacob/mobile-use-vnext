@@ -96,8 +96,8 @@ func signature(raw *device.RawNode, role protocol.Role) matchKey {
 		actions:  actionsMask(raw),
 		editable: role == protocol.RoleInput,
 	}
-	if raw.ResourceSet && raw.ResourceID != "" {
-		key.resource = raw.ResourceID
+	if res, ok := EffectiveResourceID(raw); ok {
+		key.resource = res
 		key.hasRes = true
 	}
 	if raw.HasPassword && raw.Password {
@@ -164,8 +164,8 @@ func publicSignature(raw *device.RawNode, role protocol.Role) publicKey {
 	}
 	label := labelParts(raw)
 	key.label = labelSignature(label)
-	if raw.ResourceSet && raw.ResourceID != "" && needsResourceHint(raw, len(label) == 0) {
-		key.resource = raw.ResourceID
+	if res, ok := EffectiveResourceID(raw); ok && needsResourceHint(raw, len(label) == 0) {
+		key.resource = res
 		key.hasRes = true
 	}
 	return key

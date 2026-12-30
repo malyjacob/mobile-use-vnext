@@ -88,14 +88,16 @@ func TestDecorationBarriers(t *testing.T) {
 			}
 		})
 	}
-	for _, id := range []string{"obfuscated", "id/OBFUSCATED", "app:id/obfuscated_title", "obfuſcated", "normal"} {
+	for _, id := range []string{"obfuscated", "id/OBFUSCATED", "com.xingin.xhs:id/0_resource_name_obfuscated", "app:id/obfuscated_title", "com.obfuscated.app:id/normal_btn", "obfuſcated", "normal"} {
 		c := decorationFrame(nil)
 		c.Nodes[1].ResourceID = id
 		s := buildOne(t, NewBuilder(), c)
 		r := &s.Capture.Nodes[1]
 		n := s.Tree.Root.Children[0]
-		omit := id == "obfuscated" || id == "id/OBFUSCATED"
-		if (n.Resource == nil) != omit || publicSignature(r, n.Role).hasRes == omit || signature(r, n.Role).resource != id || r.ResourceID != id {
+		omit := id == "obfuscated" || id == "id/OBFUSCATED" || id == "com.xingin.xhs:id/0_resource_name_obfuscated" || id == "app:id/obfuscated_title"
+		rawKey := signature(r, n.Role)
+		if (n.Resource == nil) != omit || publicSignature(r, n.Role).hasRes == omit ||
+			rawKey.hasRes == omit || (omit && rawKey.resource != "") || (!omit && rawKey.resource != id) || r.ResourceID != id {
 			t.Fatal("resource evidence")
 		}
 	}

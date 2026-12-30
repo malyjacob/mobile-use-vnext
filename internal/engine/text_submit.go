@@ -526,7 +526,7 @@ func textWriteAnchorCount(capture *device.Capture, want *device.RawNode,
 		}
 		switch kind {
 		case "resource":
-			if node.ResourceSet && node.ResourceID == anchor.value {
+			if res, ok := effectiveResourceID(node); ok && res == anchor.value {
 				count++
 			}
 		case "description":
@@ -546,7 +546,8 @@ func textWriteAnchorMatch(node *device.RawNode, kind string, anchor optionalStri
 	}
 	switch kind {
 	case "resource":
-		return node.ResourceSet && node.ResourceID == anchor.value
+		res, ok := effectiveResourceID(node)
+		return ok && res == anchor.value
 	case "description":
 		return node.DescSet && node.Description == anchor.value
 	}

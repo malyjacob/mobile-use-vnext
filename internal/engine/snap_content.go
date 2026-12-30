@@ -237,7 +237,7 @@ func verifySnapContent(ctx context.Context, old, live *device.Capture, i, j int,
 			if stable {
 				return nil
 			}
-			if old.Nodes[i].ResourceSet && old.Nodes[i].ResourceID != "" {
+			if _, ok := effectiveResourceID(&old.Nodes[i]); ok {
 				before, ok := countResourceAnchors(old, budget)
 				if !ok {
 					return failure()

@@ -543,9 +543,8 @@ func newPublicNode(cap *device.Capture, index int, u unit, ref string) *protocol
 	node.Focused = triBool(raw.HasFocused, raw.Focused)
 	node.Selected = triBool(raw.HasSelected, raw.Selected)
 	node.Protected = triBool(raw.HasPassword, raw.Password)
-	if raw.ResourceSet && raw.ResourceID != "" && needsResourceHint(raw, len(node.Label) == 0) {
-		r := raw.ResourceID
-		node.Resource = &r
+	if res, ok := EffectiveResourceID(raw); ok && needsResourceHint(raw, len(node.Label) == 0) {
+		node.Resource = &res
 	}
 
 	switch node.Role {
@@ -579,7 +578,7 @@ func newPublicNode(cap *device.Capture, index int, u unit, ref string) *protocol
 // as a source hint (design §4.1: only for unlabelled interactive units or
 // unknown drawn views; never as identity, never as an action selector).
 func needsResourceHint(raw *device.RawNode, noLabel bool) bool {
-	if !noLabel || placeholderResource(raw.ResourceID) {
+	if !noLabel || IsPlaceholderResourceID(raw.ResourceID) {
 		return false
 	}
 	return raw.EffectiveTap()

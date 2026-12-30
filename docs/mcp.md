@@ -422,7 +422,7 @@ end result
 
 #### 核心读树规则
 
-[装饰摘要](interface.md#装饰摘要)沿用 `tree v8` 的两段标签，例如 `n4 "数字 0-9" "×100"`。查询按段匹配，每个摘要只计一个对象，`inspect v5` 不展开成员。摘要无动作，不支持冒泡或严格节点截图。资源占位名 `obfuscated` 在完整公开树和详情中也省略。
+[装饰摘要](interface.md#装饰摘要)沿用 `tree v8` 的两段标签，例如 `n4 "数字 0-9" "×100"`。查询按段匹配，每个摘要只计一个对象，`inspect v5` 不展开成员。摘要无动作，不支持冒泡或严格节点截图。短名含 `obfuscated`（ASCII 忽略大小写，如 `0_resource_name_obfuscated`）的资源占位名在完整公开树和详情中也省略。
 
 - 每个普通节点行依次写 `n<ref> [<role>] [<l,t,r,b>|@|-] "label"… value="…" hint="…" 动作词 等级 标志`。首列若为未加引号的角色词，优先按显式角色解析，包括 `text`。省略角色时，以引号字符串开头推知 `text`，其余情况推知 `view`。引号中的 `"rest"` 或 `"refs"` 都是文字。
 - `button` 默认 `tap`，`input` 默认 `text`，`scroll` 默认 `swipe`。没有该动作时在动作列末尾写 `!tap`、`!text` 或 `!swipe`。省略的默认动作按 `tap → long_press → text → swipe` 的次序插回，已显式给出的动作不重复插入。

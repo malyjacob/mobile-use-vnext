@@ -2974,12 +2974,20 @@ func textCandidateSafe(node *device.RawNode) bool {
 		node.HasPassword && !node.Password
 }
 
+func effectiveResourceID(raw *device.RawNode) (string, bool) {
+	return observation.EffectiveResourceID(raw)
+}
+
+func isPlaceholderResourceID(id string) bool {
+	return observation.IsPlaceholderResourceID(id)
+}
+
 func stableTextAnchor(raw *device.RawNode) (string, optionalString, bool) {
 	if raw == nil {
 		return "", optionalString{}, false
 	}
-	if raw.ResourceSet && raw.ResourceID != "" {
-		return "resource", optionalString{set: true, value: raw.ResourceID}, true
+	if res, ok := effectiveResourceID(raw); ok {
+		return "resource", optionalString{set: true, value: res}, true
 	}
 	if raw.DescSet && raw.Description != "" {
 		return "description", optionalString{set: true, value: raw.Description}, true
@@ -3164,10 +3172,12 @@ func bindFocusedTextAtPoint(capture *device.Capture, want *device.RawNode,
 		if want != nil && want.Package != "" && node.Package != want.Package {
 			continue
 		}
-		if want != nil && want.ResourceID != "" && node.ResourceID == want.ResourceID &&
-			node.ClassName == want.ClassName && node.Description == want.Description {
-			strong = append(strong, node)
-			continue
+		if wantRes, ok := effectiveResourceID(want); ok {
+			if nodeRes, nok := effectiveResourceID(node); nok && nodeRes == wantRes &&
+				node.ClassName == want.ClassName && node.Description == want.Description {
+				strong = append(strong, node)
+				continue
+			}
 		}
 		if node.Bounds.Empty() || !node.Bounds.Contains(tapX, tapY) {
 			continue

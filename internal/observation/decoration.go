@@ -17,28 +17,55 @@ const (
 	wheelLabel     = "数字 0-9"
 )
 
-func placeholderResource(id string) bool {
+// IsPlaceholderResourceID reports whether id's short name after the last '/'
+// (or the full string when no '/' is present) contains "obfuscated" under
+// ASCII case-insensitive matching.
+func IsPlaceholderResourceID(id string) bool {
 	tail := id[strings.LastIndexByte(id, '/')+1:]
-	const want = "obfuscated"
-	if len(tail) != len(want) {
+	return containsASCIIFold(tail, "obfuscated")
+}
+
+// EffectiveResourceID returns a node's non-empty, non-placeholder ResourceID.
+// Placeholder IDs carry no identity evidence and are treated as absent across
+// public projection, continuity matching and engine anchor checks while raw
+// capture fields stay intact.
+func EffectiveResourceID(raw *device.RawNode) (string, bool) {
+	if raw == nil || !raw.ResourceSet || raw.ResourceID == "" || IsPlaceholderResourceID(raw.ResourceID) {
+		return "", false
+	}
+	return raw.ResourceID, true
+}
+
+func containsASCIIFold(s, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 || len(s) < n {
 		return false
 	}
-	for i := range len(tail) {
-		c := tail[i]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
+	for i := 0; i <= len(s)-n; i++ {
+		matched := true
+		for j := range n {
+			c := s[i+j]
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lowerNeedle[j] {
+				matched = false
+				break
+			}
 		}
-		if c != want[i] {
-			return false
+		if matched {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func decorationText(r *device.RawNode, u unit) string {
 	if !u.published || u.context || u.role != protocol.RoleText || len(r.Children) != 0 || r.Truncated || r.EvidenceInvalid ||
-		!r.TextSet || r.DescSet && cleanReadableText(r.Description) != "" ||
-		r.ResourceSet && r.ResourceID != "" && !placeholderResource(r.ResourceID) {
+		!r.TextSet || r.DescSet && cleanReadableText(r.Description) != "" {
+		return ""
+	}
+	if _, hasRes := EffectiveResourceID(r); hasRes {
 		return ""
 	}
 	if !r.HasEnabled || !r.Enabled || !r.HasFocused || r.Focused || !r.HasSelected || r.Selected ||

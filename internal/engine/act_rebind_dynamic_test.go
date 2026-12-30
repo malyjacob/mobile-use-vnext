@@ -366,9 +366,9 @@ func TestActRebindT1ParentCardTemplateButton(t *testing.T) {
 		}
 	})
 
-	t.Run("repeated icon buttons with obfuscated resource id scope to card", func(t *testing.T) {
-		oldF := newTemplateCardFixture(topsOld, titles, "", "obfuscated_icon")
-		freshF := newTemplateCardFixture(topsNew, titles, "", "obfuscated_icon")
+	t.Run("repeated icon buttons with shared template resource id scope to card", func(t *testing.T) {
+		oldF := newTemplateCardFixture(topsOld, titles, "", "pkg:id/card_icon")
+		freshF := newTemplateCardFixture(topsNew, titles, "", "pkg:id/card_icon")
 		req := actRebindTestRequest(t, "tap", &oldF.capture, oldF.buttons[2], &freshF.capture)
 		actRebindTestDecision(t, req, actRebindContainer, "", freshF.buttons[2])
 	})

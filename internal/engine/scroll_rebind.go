@@ -232,10 +232,10 @@ func planScrollRebind(req scrollRebindRequest) (scrollRebindDecision, *protocol.
 
 	// Stage 1: same resource identity or shared non-dynamic exact / N3 skeleton text.
 	var oldResource *resourceAnchor
-	if scroll.container.ResourceSet && scroll.container.ResourceID != "" {
+	if res, ok := effectiveResourceID(scroll.container); ok {
 		rk := resourceAnchor{
 			displayID: scroll.container.DisplayID, pkg: scroll.container.Package,
-			resource: scroll.container.ResourceID,
+			resource: res,
 		}
 		if countScrollResourceAnchor(original, rk) == 1 && countScrollResourceAnchor(fresh, rk) == 1 {
 			oldResource = &rk
@@ -255,10 +255,12 @@ func planScrollRebind(req scrollRebindRequest) (scrollRebindDecision, *protocol.
 			return scrollRebindDecision{}, stoppedActRevalidation()
 		}
 		matched := false
-		if oldResource != nil && candidate.raw.ResourceSet &&
-			candidate.raw.ResourceID == oldResource.resource &&
-			candidate.raw.Package == oldResource.pkg && candidate.raw.DisplayID == oldResource.displayID {
-			matched = true
+		if oldResource != nil {
+			if candRes, ok := effectiveResourceID(candidate.raw); ok &&
+				candRes == oldResource.resource &&
+				candidate.raw.Package == oldResource.pkg && candidate.raw.DisplayID == oldResource.displayID {
+				matched = true
+			}
 		}
 		if !matched {
 			candTexts := actRebindNonDynamicTexts(actRebindIdentityTexts(fresh, candidate.rawIndex, stopped))
@@ -347,10 +349,13 @@ func scrollRebindSuccess(req scrollRebindRequest, decision scrollRebindDecision,
 }
 
 func countScrollResourceAnchor(capture *device.Capture, target resourceAnchor) int {
+	if target.resource == "" || isPlaceholderResourceID(target.resource) {
+		return 0
+	}
 	count := 0
 	for i := range capture.Nodes {
 		node := &capture.Nodes[i]
-		if node.ResourceSet && node.ResourceID == target.resource &&
+		if res, ok := effectiveResourceID(node); ok && res == target.resource &&
 			node.Package == target.pkg && node.DisplayID == target.displayID {
 			count++
 		}

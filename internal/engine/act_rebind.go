@@ -330,12 +330,13 @@ func actRebindParentAnchor(oldView, freshView *tapPublicView, want *device.RawNo
 		if textParentAnchorBoundary(anchor) {
 			break
 		}
-		if anchor.Visible && anchor.Package == want.Package && anchor.DisplayID == want.DisplayID &&
-			anchor.ResourceID != "" && actRebindUniqueParent(original, anchor) == index {
-			if match := actRebindUniqueParent(fresh, anchor); match >= 0 &&
-				actRebindPublicParentMatches(oldView, index, freshView, match) &&
-				actRebindOnlyOriginalEditor(oldView, index, want) {
-				return index, match
+		if anchor.Visible && anchor.Package == want.Package && anchor.DisplayID == want.DisplayID {
+			if _, hasRes := effectiveResourceID(anchor); hasRes && actRebindUniqueParent(original, anchor) == index {
+				if match := actRebindUniqueParent(fresh, anchor); match >= 0 &&
+					actRebindPublicParentMatches(oldView, index, freshView, match) &&
+					actRebindOnlyOriginalEditor(oldView, index, want) {
+					return index, match
+				}
 			}
 		}
 		index = anchor.Parent
@@ -419,10 +420,15 @@ func actRebindSamePublicParent(a, b *protocol.Node) bool {
 }
 
 func actRebindUniqueParent(capture *device.Capture, anchor *device.RawNode) int {
+	anchorRes, ok := effectiveResourceID(anchor)
+	if !ok {
+		return -1
+	}
 	match := -1
 	for index := range capture.Nodes {
 		node := &capture.Nodes[index]
-		if node.Package != anchor.Package || node.ClassName != anchor.ClassName || node.ResourceID != anchor.ResourceID {
+		nodeRes, nok := effectiveResourceID(node)
+		if node.Package != anchor.Package || node.ClassName != anchor.ClassName || !nok || nodeRes != anchorRes {
 			continue
 		}
 		if match >= 0 {
@@ -702,10 +708,11 @@ func (c *actRebindCensus) resourceCounts() map[resourceAnchor]int {
 				break
 			}
 			node := &c.capture.Nodes[i]
-			if !node.ResourceSet || node.ResourceID == "" {
+			res, ok := effectiveResourceID(node)
+			if !ok {
 				continue
 			}
-			c.resCounts[resourceAnchor{displayID: node.DisplayID, pkg: node.Package, resource: node.ResourceID}]++
+			c.resCounts[resourceAnchor{displayID: node.DisplayID, pkg: node.Package, resource: res}]++
 		}
 	}
 	return c.resCounts
@@ -849,12 +856,13 @@ func newActRebindLadder(req actRebindRequest, mode actRebindContainerKind,
 			l.skelAnchors[sk] = struct{}{}
 		}
 	}
-	l.oldHasRes = oldInput.targetRaw.ResourceSet && oldInput.targetRaw.ResourceID != "" && oldInput.targetRaw.Package != ""
+	oldRes, hasRes := effectiveResourceID(oldInput.targetRaw)
+	l.oldHasRes = hasRes && oldInput.targetRaw.Package != ""
 	if l.oldHasRes {
 		l.oldRes = resourceAnchor{
 			displayID: oldInput.targetRaw.DisplayID,
 			pkg:       oldInput.targetRaw.Package,
-			resource:  oldInput.targetRaw.ResourceID,
+			resource:  oldRes,
 		}
 	}
 	l.oldOwn = actRebindNonDynamicTexts(actRebindNodeTexts(oldInput.targetRaw, false))
@@ -1020,7 +1028,7 @@ func (l *actRebindLadder) run() (*protocol.Node, bool) {
 				if i%64 == 0 && l.freshView.planningCancelled() {
 					return nil, false
 				}
-				if !item.raw.ResourceSet || item.raw.ResourceID != l.oldRes.resource ||
+				if res, ok := effectiveResourceID(item.raw); !ok || res != l.oldRes.resource ||
 					item.raw.Package != l.oldRes.pkg || item.raw.DisplayID != l.oldRes.displayID {
 					continue
 				}
@@ -1050,7 +1058,7 @@ func (l *actRebindLadder) run() (*protocol.Node, bool) {
 				if i%64 == 0 && l.freshView.planningCancelled() {
 					return nil, false
 				}
-				if !item.raw.ResourceSet || item.raw.ResourceID != l.oldRes.resource ||
+				if res, ok := effectiveResourceID(item.raw); !ok || res != l.oldRes.resource ||
 					item.raw.Package != l.oldRes.pkg || item.raw.DisplayID != l.oldRes.displayID ||
 					item.node.Role != oldRole {
 					continue
@@ -1134,7 +1142,8 @@ func (l *actRebindLadder) comboCounts(view *tapPublicView, census *actRebindCens
 			continue
 		}
 		raw := &view.capture.Nodes[info.rawIndex]
-		if !raw.ResourceSet || raw.ResourceID == "" {
+		res, ok := effectiveResourceID(raw)
+		if !ok {
 			continue
 		}
 		sub := census.subtreeCounts(info.rawIndex, false)
@@ -1144,7 +1153,7 @@ func (l *actRebindLadder) comboCounts(view *tapPublicView, census *actRebindCens
 			}
 			counts[actRebindComboKey{
 				displayID: raw.DisplayID, pkg: raw.Package,
-				resource: raw.ResourceID, role: node.Role, text: t,
+				resource: res, role: node.Role, text: t,
 			}]++
 		}
 	}
@@ -1371,8 +1380,8 @@ func (l *actRebindLadder) findTemplateCardOrig() *templateCardScope {
 				card.skelAnchors[sk] = struct{}{}
 			}
 		}
-		if node.ResourceSet && node.ResourceID != "" {
-			rk := resourceAnchor{displayID: node.DisplayID, pkg: node.Package, resource: node.ResourceID}
+		if res, ok := effectiveResourceID(node); ok {
+			rk := resourceAnchor{displayID: node.DisplayID, pkg: node.Package, resource: res}
 			if resCountsOld[rk] == 1 && resCountsNew[rk] == 1 {
 				card.hasResAnchor = true
 			}
@@ -1405,10 +1414,10 @@ func (l *actRebindLadder) templateControlMatches(oldRaw, candRaw *device.RawNode
 	if candRaw.DisplayID != oldRaw.DisplayID || candRaw.Package != oldRaw.Package || candPub.Role != oldPub.Role {
 		return false
 	}
-	oldHasRes := oldRaw.ResourceSet && oldRaw.ResourceID != ""
-	candHasRes := candRaw.ResourceSet && candRaw.ResourceID != ""
+	oldRes, oldHasRes := effectiveResourceID(oldRaw)
+	candRes, candHasRes := effectiveResourceID(candRaw)
 	if oldHasRes || candHasRes {
-		if !oldHasRes || !candHasRes || oldRaw.ResourceID != candRaw.ResourceID {
+		if !oldHasRes || !candHasRes || oldRes != candRes {
 			return false
 		}
 	}
@@ -1468,7 +1477,8 @@ func (l *actRebindLadder) runTemplateButton() (*protocol.Node, bool) {
 			!actRebindGeometry(card.cardOrigRaw.Bounds, raw.Bounds) {
 			continue
 		}
-		matched := (raw.ResourceSet && card.hasResAnchor && raw.ResourceID == card.cardOrigRaw.ResourceID) ||
+		candCardRes, candCardHasRes := effectiveResourceID(raw)
+		matched := (candCardHasRes && card.hasResAnchor && candCardRes == card.cardOrigRaw.ResourceID) ||
 			(len(card.exactAnchors) > 0 &&
 				actRebindHasUniqueAnchorKey(l.freshC.subtreeCounts(rawIndex, false), card.exactAnchors, freshTotalExact)) ||
 			(len(card.skelAnchors) > 0 &&

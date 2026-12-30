@@ -92,12 +92,13 @@ func (b *tapBuilder) rowMatch(p int, ids [3]int, boxes [3]device.Rect) bool {
 	s := b.info[ids[0]].shape
 	anchored := false
 	for j := 0; j < s.count; j++ {
-		id := f.Nodes[s.leaves[j]].ResourceID
-		unique := s.kinds[j] == 't' && id != ""
+		id, hasRes := EffectiveResourceID(&f.Nodes[s.leaves[j]])
+		unique := s.kinds[j] == 't' && hasRes
 		for k, i := range ids {
 			leaf := &f.Nodes[b.info[i].shape.leaves[j]]
 			if unique {
-				unique = leaf.ResourceSet && leaf.ResourceID == id && b.uniqueInUnit(i, id)
+				leafID, leafOK := EffectiveResourceID(leaf)
+				unique = leafOK && leafID == id && b.uniqueInUnit(i, id)
 			}
 			for prev := 0; prev < k; prev++ {
 				other := f.Nodes[b.info[ids[prev]].shape.leaves[j]].Bounds

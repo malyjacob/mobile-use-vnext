@@ -222,9 +222,10 @@ func nearestParentResourceAnchor(capture *device.Capture, wantIdx int) *device.R
 		if textParentAnchorBoundary(ancestor) {
 			break
 		}
-		if ancestor.DisplayID == want.DisplayID && ancestor.Package == want.Package &&
-			ancestor.ResourceSet && ancestor.ResourceID != "" {
-			return ancestor
+		if ancestor.DisplayID == want.DisplayID && ancestor.Package == want.Package {
+			if _, ok := effectiveResourceID(ancestor); ok {
+				return ancestor
+			}
 		}
 		parent = ancestor.Parent
 	}
@@ -232,11 +233,16 @@ func nearestParentResourceAnchor(capture *device.Capture, wantIdx int) *device.R
 }
 
 func uniqueTextParentAnchor(capture *device.Capture, anchor *device.RawNode) int {
+	anchorRes, ok := effectiveResourceID(anchor)
+	if !ok {
+		return -1
+	}
 	match := -1
 	for index := range capture.Nodes {
 		node := &capture.Nodes[index]
+		nodeRes, nok := effectiveResourceID(node)
 		if node.DisplayID != anchor.DisplayID || node.Package != anchor.Package ||
-			node.ClassName != anchor.ClassName || !node.ResourceSet || node.ResourceID != anchor.ResourceID ||
+			node.ClassName != anchor.ClassName || !nok || nodeRes != anchorRes ||
 			isRawWindowRoot(capture, index) || textParentAnchorBoundary(node) {
 			continue
 		}

@@ -947,9 +947,12 @@ func knownUnprotected(a, b *device.RawNode) bool {
 }
 
 func sameTargetResource(node, want *device.RawNode, resourceID string) bool {
-	return resourceID != "" && node.DisplayID == want.DisplayID &&
-		node.Package == want.Package && node.ResourceSet &&
-		node.ResourceID == resourceID
+	if resourceID == "" || isPlaceholderResourceID(resourceID) {
+		return false
+	}
+	nodeRes, ok := effectiveResourceID(node)
+	return ok && node.DisplayID == want.DisplayID &&
+		node.Package == want.Package && nodeRes == resourceID
 }
 
 // independentTargetContent accepts only target-owned stable non-empty content,
@@ -965,8 +968,9 @@ func (matcher *tierMatcher) independentTargetContent(
 	sameDescription := knownUnprotected(want, candidate) &&
 		stableNonEmptyContent(
 			want.DescSet, want.Description, candidate.DescSet, candidate.Description)
-	uniqueResource := want.Package != "" && want.ResourceSet &&
-		want.ResourceID != "" && oldResourceCount == 1 && newResourceCount == 1
+	_, wantHasRes := effectiveResourceID(want)
+	uniqueResource := want.Package != "" && wantHasRes &&
+		oldResourceCount == 1 && newResourceCount == 1
 	return sameText || sameDescription || uniqueResource, true
 }
 
@@ -974,10 +978,7 @@ func (matcher *tierMatcher) independentTargetContent(
 // reverse original scan. Each tier therefore visits at most Np+Nc edges.
 func (matcher *tierMatcher) probeWant(wantIndex int) actProbeResult {
 	want := &matcher.original.Nodes[wantIndex]
-	resourceID := ""
-	if want.ResourceSet {
-		resourceID = want.ResourceID
-	}
+	resourceID, _ := effectiveResourceID(want)
 	newResourceCount := 0
 	candidate := -1
 	sawLineageMismatch := false
@@ -1264,12 +1265,13 @@ func countResourceAnchors(capture *device.Capture,
 			return nil, false
 		}
 		node := &capture.Nodes[index]
-		if !node.ResourceSet || node.ResourceID == "" {
+		res, ok := effectiveResourceID(node)
+		if !ok {
 			continue
 		}
 		counts[resourceAnchor{
 			displayID: node.DisplayID, pkg: node.Package,
-			resource: node.ResourceID,
+			resource: res,
 		}]++
 	}
 	return counts, true
@@ -1311,14 +1313,17 @@ func tier4SelfEvidence(oldNode, newNode *device.RawNode) bool {
 // exactly once in each complete tree.
 func tier4UniqueResource(oldNode, newNode *device.RawNode,
 	counts *resourceCounts) bool {
-	if oldNode == nil || newNode == nil || counts == nil ||
-		!oldNode.ResourceSet || oldNode.ResourceID == "" ||
-		!newNode.ResourceSet || newNode.ResourceID != oldNode.ResourceID {
+	if oldNode == nil || newNode == nil || counts == nil {
+		return false
+	}
+	oldRes, oldOK := effectiveResourceID(oldNode)
+	newRes, newOK := effectiveResourceID(newNode)
+	if !oldOK || !newOK || newRes != oldRes {
 		return false
 	}
 	anchor := resourceAnchor{
 		displayID: oldNode.DisplayID, pkg: oldNode.Package,
-		resource: oldNode.ResourceID,
+		resource: oldRes,
 	}
 	return counts.original[anchor] == 1 && counts.fresh[anchor] == 1
 }
@@ -1541,8 +1546,9 @@ func subtreeEvidence(original *device.Capture, oldIndex int,
 // sameNonEmptyResourceCoverage accepts the same non-empty resource identity when
 // both rectangles cover each other strongly.
 func sameNonEmptyResourceCoverage(a, b *device.RawNode, minPercent int64) bool {
-	if a == nil || b == nil || !a.ResourceSet || a.ResourceID == "" ||
-		!b.ResourceSet || b.ResourceID != a.ResourceID {
+	aRes, aOK := effectiveResourceID(a)
+	bRes, bOK := effectiveResourceID(b)
+	if !aOK || !bOK || bRes != aRes {
 		return false
 	}
 	return coverageAtLeastPercent(a.Bounds, b.Bounds, minPercent)
