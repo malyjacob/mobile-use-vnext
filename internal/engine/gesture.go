@@ -744,7 +744,9 @@ func (e *Engine) dispatchGesture(work *workState, frame *gestureFrame) (string, 
 		Axis: frame.plan.axis,
 	}
 	dispatchStarted := time.Now()
+	startedDispatch := time.Now()
 	receipt, dispatchErr := e.dev.Gesture(work.Ctx, request)
+	e.finishStage(work, stageDispatch, startedDispatch)
 	e.recordUIReceipt(work, gestureDispatchReceipt(receipt))
 	dispatchElapsed := time.Since(dispatchStarted)
 	switch receipt {

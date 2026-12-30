@@ -503,8 +503,14 @@ func resultModeFixtures() []resultModeFixture {
 		add("shell", termination, `{"outcome":"executed","shell":{"termination":"`+termination+`","exit_code":null,"output":null,"truncated":null,"output_error":{"code":"output_unavailable","message":"输出不可用"}}}`)
 	}
 	add("shell", "nonzero", `{"outcome":"executed","shell":{"termination":"exited","exit_code":1,"output":"a\r\nb\n","truncated":true}}`)
-	for _, coverage := range []string{"own", "reference", "record_unavailable"} {
-		add("diagnose", coverage, `{"diagnosis":{"summary":"诊断","issues":[{"phase":"p","code":"c"}],"timing_ms":{"p":9007199254740993},"timeline":[{"at":"now","phase":"p","code":"c"}],"coverage":"`+coverage+`","truncated":true}}`)
+	add("diagnose", "unavailable", `{"diagnosis":{"summary":"未找到可用的原记录","issues":[],"coverage":"record_unavailable","truncated":false}}`)
+	add("diagnose", "own", `{"diagnosis":{"summary":"本人保留记录","issues":[],"timing_ms":{"service_uptime":9007199254740993},"coverage":"own_records","truncated":true,"stats":{"coverage":"retained_records"},"operations":{"total":0,"retained":0,"finished":0,"running":0,"errors":0,"uncertain":0,"partial":0},"tools":{},"observation":{"published":0,"complete":0,"partial":0,"failed":0}}}`)
+	for _, fixture := range diagnosisFixtures() {
+		b, err := protocol.JSON(&fixture.result)
+		if err != nil {
+			panic(err)
+		}
+		add("diagnose", fixture.name, string(b))
 	}
 	for _, tool := range toolCatalog {
 		add(tool.name, "admission", `{"error":{"code":"invalid_request","message":"参数错误"},"recovery":{"entry":"retry","reference":"none"}}`)
@@ -701,7 +707,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "5b341774621ddf3e1b2b0305b140f50605c72711cb83f48b0c5bb8e21446c4a1"
+	const baseline = "bdaddaba599df51adaf95507422a8571d841ff2cbbdd50d2de06c7493cb026a2"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

@@ -909,12 +909,15 @@ func (f *fakeAdapter) handle(ctx context.Context, name string, request *sdk.Call
 		if _, ok := arguments["reference"]; !ok {
 			return f.result(map[string]any{"diagnosis": map[string]any{
 				"summary": "own", "issues": []any{}, "historical_issues": []any{map[string]any{"phase": "cleanup", "code": "retired_cleanup_dropped"}},
-				"coverage": "own_records", "truncated": false,
+				"coverage": "session", "truncated": false, "stats": map[string]any{"coverage": "full_session"},
+				"session":    map[string]any{"origin": "P1", "state": "active", "mode": "virtual", "elapsed_ms": 0},
+				"operations": map[string]any{"total": 1, "retained": 1, "running": 0, "finished": 1, "uncertain": 0, "errors": 0, "partial": 0},
+				"tools":      map[string]any{"start": 1}, "observation": map[string]any{"published": 1, "complete": 1, "partial": 0, "failed": 0},
 			}}, ""), nil
 		}
 		return f.result(map[string]any{
 			"diagnosis": map[string]any{
-				"summary": "probe diagnosis", "operation_id": arguments["reference"],
+				"summary": "probe diagnosis", "operation": arguments["reference"], "operation_info": map[string]any{"tool": "start", "state": "finished"},
 				"issues": []any{},
 				"error_counts": map[string]any{
 					"no_safe_point": 2, "uncertain": 1,
@@ -1715,13 +1718,30 @@ func writeFakeDiagnosis(builder *strings.Builder, diagnosis map[string]any) {
 	encodedSummary, _ := json.Marshal(summary)
 	builder.WriteString("diagnosis summary=" + string(encodedSummary) +
 		" coverage=" + coverage + " truncated=" + strconv.FormatBool(truncated))
-	if operation, ok := diagnosis["operation_id"].(string); ok && operation != "" {
+	if operation, ok := diagnosis["operation"].(string); ok && operation != "" {
 		builder.WriteString(" op=" + operation)
 	}
 	if outcome, ok := diagnosis["outcome"].(string); ok && outcome != "" {
 		builder.WriteString(" outcome=" + outcome)
 	}
 	builder.WriteByte('\n')
+	for _, name := range []string{"session", "stats", "operations", "tools", "observation", "operation_info"} {
+		if v, ok := diagnosis[name]; ok {
+			if name == "tools" {
+				b, _ := json.Marshal(v)
+				builder.WriteString("diagnosis.tools=" + string(b) + "\n")
+				continue
+			}
+			if name == "operation_info" {
+				name = "operation"
+			}
+			builder.WriteString("diagnosis." + name)
+			for k, value := range v.(map[string]any) {
+				builder.WriteString(fmt.Sprintf(" %s=%v", k, value))
+			}
+			builder.WriteByte('\n')
+		}
+	}
 	if issues, present := diagnosis["issues"]; present {
 		encoded, _ := json.Marshal(issues)
 		builder.WriteString("diagnosis.issues=" + string(encoded) + "\n")
@@ -1743,7 +1763,7 @@ func writeFakeDiagnosis(builder *strings.Builder, diagnosis map[string]any) {
 		return
 	}
 	var block strings.Builder
-	block.WriteString("timeline v1 events=")
+	block.WriteString("timeline v2 events=")
 	block.WriteString(strconv.Itoa(len(events)))
 	block.WriteByte('\n')
 	for _, event := range events {
@@ -2678,12 +2698,12 @@ func (f *fakeRecoveryService) writeShell(writer http.ResponseWriter, operationID
 
 func (f *fakeRecoveryService) writeDiagnosis(writer http.ResponseWriter, ref string) {
 	if ref == "" {
-		f.writeResult(writer, &protocol.Result{Diagnosis: &protocol.DiagnosisView{Summary: "own", Coverage: "own_records", Issues: []protocol.DiagnosisIssue{}, HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}}}})
+		f.writeResult(writer, &protocol.Result{Diagnosis: &protocol.DiagnosisView{Summary: "own", Coverage: "session", Session: &protocol.DiagnosisSession{Origin: "P1", State: "active", Mode: "virtual", ElapsedMS: new(uint64)}, Window: &protocol.DiagnosisWindow{Stats: protocol.DiagnosisStats{Coverage: "full_session"}, Tools: map[string]uint64{}}, Issues: []protocol.DiagnosisIssue{}, HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}}}})
 		return
 	}
 	f.writeResult(writer, &protocol.Result{
 		Diagnosis: &protocol.DiagnosisView{
-			Summary: "probe diagnosis", Operation: ref,
+			Summary: "probe diagnosis", Operation: ref, Record: &protocol.DiagnosisRecord{OperationInfo: &protocol.DiagnosisOperation{Tool: "start", State: "finished"}},
 			Issues: []protocol.DiagnosisIssue{},
 			Timeline: []protocol.DiagnosisEvent{{
 				At: time.Now().UTC().Format(time.RFC3339Nano), Phase: "session", Code: sessionActive,

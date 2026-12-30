@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 79`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 80`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -173,7 +173,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 79
+X-Mobile-Use-Contract: 80
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -181,7 +181,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '79'
+    'X-Mobile-Use-Contract' = '80'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -240,7 +240,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 - **先看整体结果，再看阶段**。纯写入省略 `text_input`。控件拒写（`accepted=false`）跳过轮询并返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），原会话有效且未超时时直接交付新 `ready O` 且省略 `recovery`（可改用 `key` 或界面按钮，勿盲目重复写入）。`accepted=true` 遇读回不符/不可用一律记录 `text_readback_*` warning 并继续提交（`submit="n..."` 依赖按钮自身新鲜重验，`submit="enter_key"` 保留同前台与输入框存活/持焦/无冲突门禁）；提交前安全门禁失败返回 `partial`（`409 text_submit_not_executed`、`stage=submit`、`text_input={write:executed,submit:not_executed}`），优先使用返回的新 ready O 与 warning 核对现场，只补缺失的提交，勿重放文字。`submit="enter_key"` 后观察检测到单换行插入时保持 `executed` 并附 `text_enter_newline` warning，应核对新 `O` 后改点发送/发布按钮而非重复回车。`focus_unconfirmed`（聚焦点击已派发、未写入）同样可能直接返回新页面 `ready O` 且省略 `recovery`；失败、重放或 `status(P)` 按 `observe(P, retired)` 处理。
 - **核对有额外前缀的搜索框**。`text_readback_mismatch` 的 `reason=suspected_decorated_prefix` 表示同一次写前提示态的原文恰好出现在请求全文前。真实正文也可能包含前缀。非空覆盖还可能只报 `length_changed`。不要按长度猜测、删除前缀或盲目重写；先在最新 `O` 或严格 `snap` 上核对可见文本与提交状态。`inspect` 和两种 `wait_for` 中的 `state.value` 都精确比较公开展示值。
 - 对高后果或需要提前核对文字的场景，先省略 `submit` 写入并在 `act` 顶层请求 `image=true`。若得到 `partial` 或 `write_rejected` 且缺少图片，用新 O 的 `snap` 加输入框 `node` 和 `strict=true` 核对，缺少可用 O 则先遵循 `recovery`。确认可见全文、应用和按钮，且提交确定未发生后，才用当前按钮 ref 单独 `act(tap)` 并核对结果。文字被裁切、目标改变或提交不明时停止。消息、发布和交易等还需要独立的内容和目标证据。
-- **`P` 的两种引用用法 & `diagnose`**：`observe({"reference":"P7391_4"})` 的 `reference` 指向已有原操作以强制 full，本次请求仍需新 `P`；`status(P7391_4)` 与重发同 `P` 只读已保存事实（5 种 `app` 变更可回放定格 `AppView`，查询类重放仅带 `app.kind`）。`diagnose({})` 默认聚焦本 Agent 未结束会话窗口与 `error_counts`，无活动会话时汇总本人近期操作。历史收尾提示单列在 `historical_issues`，仅主组溢出或字节预算裁剪触发无参截断。传 `reference` 查特定记录时省略汇总计数和历史组。
+- **`P` 的两种引用用法 & `diagnose`**：`observe({"reference":"P7391_4"})` 的 `reference` 指向已有原操作以强制 full，本次请求仍需新 `P`；`status(P7391_4)` 与重发同 `P` 只读已保存事实（5 种 `app` 变更可回放定格 `AppView`，查询类重放仅带 `app.kind`）。`diagnose({})` 默认聚焦本 Agent 未结束会话窗口与 `error_counts`，无活动会话时优先选取仍可定位的本人最近结束会话（`last_session`），无可用会话对象时才汇总本人的保留记录（`own_records`）。历史收尾提示单列在 `historical_issues`，仅主组溢出或字节预算裁剪触发无参截断。传 `reference` 查特定记录时省略汇总计数和历史组。
 
 八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
 
@@ -497,7 +497,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '79'
+    'X-Mobile-Use-Contract' = '80'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

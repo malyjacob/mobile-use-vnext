@@ -96,7 +96,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		e.applyTerminalWarnings(op, &finalResult)
 		e.logTextFinished(op, finalResult)
 	}()
-	e.setOperationReference(op, protocol.RecoveryReferenceO)
+	e.setOperationReference(op, protocol.RecoveryReferenceO, req.Reference)
 	// The convergence tier is fixed before the work position is taken, so the
 	// post observation of this act can never inherit another action's policy.
 	e.setOperationSettleAction(op, settleActionForOperation(&operation), req.WaitFor != nil)
@@ -115,6 +115,15 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	}
 
 	e.mu.Lock()
+	if operation.ShouldSubmit() {
+		op.diag.method = "tap"
+		if operation.IsSubmitEnter() {
+			op.diag.method = "enter_key"
+		}
+	}
+	if opts := req.WaitFor; opts != nil {
+		op.diag.plan = diagnosisPlan(&protocol.WaitForRequest{Target: opts.Target, Until: opts.Until, Stable: opts.Stable, TimeoutSeconds: opts.EffectiveTimeoutSeconds()})
+	}
 	staticErr := e.staticActCheckLocked(agent, req.Reference, &operation, time.Now())
 	staticObs := e.observations[req.Reference]
 	var local observationState
@@ -486,6 +495,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			})
 		}
 	}
+	e.finishStage(work, stageRevalidate, revalidationStarted)
 	if revalidateErr != nil {
 		if e.log != nil {
 			elapsed := time.Since(revalidationStarted)
@@ -662,6 +672,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			}
 		}
 		addScrollUnknownEffect(result, scroll)
+		e.diagnosisFailure(op, result.Observation)
 		return e.commitActWatchTerminal(work, op, result, "post_observation_failed", burst), nil
 	}
 	result.Outcome = OutcomeExecuted
@@ -915,6 +926,7 @@ func (e *Engine) claimObservationLocked(op *operationState, agent string, work *
 	obs.ClaimedBy = work.OperationID
 	work.ClaimedO = obs.ID
 	if op != nil {
+		obs.claimSeq = op.diag.registration
 		op.Claimed = true
 	}
 	if obs.Full && work.Kind == WorkAct {
@@ -955,7 +967,9 @@ func (e *Engine) captureForActRevalidation(work *workState, obs *observationStat
 	if !e.sampleBeforeProof(work, session.Display, state.SFID) {
 		return nil, nil, stoppedActRevalidation()
 	}
+	startedCapture := time.Now()
 	capture, err := e.dev.Capture(work.Ctx, session.Display)
+	e.finishStage(work, stageCapture, startedCapture)
 	if e.workRevoked(work) || work.Ctx.Err() != nil {
 		return nil, nil, stoppedActRevalidation()
 	}
@@ -1047,7 +1061,9 @@ func (e *Engine) revalidateKeyTarget(work *workState, obs *observationState) (
 		work.Ctx.Err() != nil {
 		return nil, nil, 0, revalidateErr
 	}
+	startedCapture := time.Now()
 	freshCap, capErr := e.dev.Capture(work.Ctx, session.Display)
+	e.finishStage(work, stageCapture, startedCapture)
 	if e.workRevoked(work) || work.Ctx.Err() != nil {
 		return nil, nil, 0, stoppedActRevalidation()
 	}
@@ -2366,11 +2382,17 @@ func (e *Engine) dispatchAct(work *workState, operation *protocol.Operation,
 	dispatchStarted := time.Now()
 	switch operation.Type {
 	case "key":
+		startedDispatch := time.Now()
 		receipt, dispatchErr = e.dev.Key(work.Ctx, displayID, operation.Key, operation.Modifiers)
+		e.finishStage(work, stageDispatch, startedDispatch)
 	case "tap":
+		startedDispatch := time.Now()
 		receipt, dispatchErr = e.dev.Tap(work.Ctx, displayID, x, y)
+		e.finishStage(work, stageDispatch, startedDispatch)
 	case "long_press":
+		startedDispatch := time.Now()
 		receipt, dispatchErr = e.dev.LongPress(work.Ctx, displayID, x, y)
+		e.finishStage(work, stageDispatch, startedDispatch)
 	case "swipe":
 		duration := operation.DurationMS
 		if duration == 0 {
@@ -2378,8 +2400,10 @@ func (e *Engine) dispatchAct(work *workState, operation *protocol.Operation,
 			// the adapter requires an explicit bounded duration.
 			duration = protocol.DefaultSwipeDurationMS
 		}
+		startedDispatch := time.Now()
 		receipt, dispatchErr = e.dev.Swipe(work.Ctx, displayID, operation.From.X, operation.From.Y,
 			operation.To.X, operation.To.Y, duration)
+		e.finishStage(work, stageDispatch, startedDispatch)
 	default:
 		receipt = device.DispatchNotDispatched
 		dispatchErr = protocol.Invalid("不支持的操作")
@@ -2556,7 +2580,9 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 				e.textFailureOutcome(op), nil),
 		}
 	}
+	startedDispatch := time.Now()
 	result, err := e.dev.SetTextOnDisplay(work.Ctx, target, operation.Text)
+	e.finishStage(work, stageDispatch, startedDispatch)
 	writeEndedAt := time.Now()
 	e.recordUIReceipt(work, result.Receipt)
 	if result.Receipt == device.DispatchNotDispatched {
@@ -2727,7 +2753,9 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 	if apiErr := e.beginUIDispatchStage(work, "tap", "focus"); apiErr != nil {
 		return textBinding{}, time.Time{}, e.focusTextBeginError(op, apiErr)
 	}
+	startedDispatch := time.Now()
 	receipt, tapErr := e.dev.Tap(work.Ctx, session.Display.ID, tapX, tapY)
+	e.finishStage(work, stageDispatch, startedDispatch)
 	focusTapEndedAt = time.Now()
 	e.recordUIReceipt(work, receipt)
 	e.commitTextReceipt(work, op, "focus", receipt, tapErr)
@@ -2752,7 +2780,9 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 		if e.workRevoked(work) || work.Ctx.Err() != nil {
 			return textBinding{}, focusTapEndedAt, e.focusTextAuthorityError(op, work)
 		}
+		startedCapture := time.Now()
 		afterTap, captureErr := e.dev.Capture(work.Ctx, session.Display)
+		e.finishStage(work, stageCapture, startedCapture)
 		if e.workRevoked(work) || work.Ctx.Err() != nil {
 			return textBinding{}, focusTapEndedAt, e.focusTextAuthorityError(op, work)
 		}

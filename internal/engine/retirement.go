@@ -187,6 +187,8 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 	work.Revoked = true
 	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
 		op.State, op.FinishedAt = OperationFinished, now
+		op.diag.partial = true
+		defer e.sealDiagnosisLocked(op)
 		defer finishWarningsLocked(op)
 		if op.Kind == "act" && op.Claimed {
 			defer func() {
@@ -433,6 +435,7 @@ func (e *Engine) compressOversizedRetiredLocked() bool {
 		r.session.Tasks = nil
 		r.cleanup.checkedTaskIDs = nil
 		r.compressed = true
+ r.session.diagnostics=nil
 		for _, op := range e.operations {
 			if op != nil && op.SessionOrigin == r.session.Origin {
 				op.SessionSnapshot = e.sessionViewLocked(r.session)
@@ -478,7 +481,8 @@ func (e *Engine) trimRetiredLocked() {
 			r.cancel()
 		}
 		stopCleanup(r.cleanup, "cleanup_capacity_exhausted")
-		for _, op := range e.operations {
+ r.session.diagnostics=nil
+ for _, op := range e.operations {
 			if op.SessionOrigin == r.session.Origin {
 				op.SessionSnapshot = e.sessionViewLocked(r.session)
 				op.CleanupSnapshot = cleanupViewOf(r.cleanup)

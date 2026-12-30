@@ -261,7 +261,7 @@ func TestDiagnoseHistoricalReferenceUsesItsCleanupOnly(t *testing.T) {
 	}
 	h.engine.retired = []*retiredState{{session: oldSession, cleanup: oldCleanup}}
 	h.engine.operations["Poldop"] = &operationState{
-		ID: "Poldop", Agent: "agent", Kind: "observe", State: OperationFinished,
+		diag: diagOperation{epoch: oldSession.Epoch, origin: oldSession.Origin}, ID: "Poldop", Agent: "agent", Kind: "observe", State: OperationFinished,
 		Outcome: OutcomeExecuted, SessionOrigin: oldSession.Origin,
 	}
 	h.engine.mu.Unlock()

@@ -528,15 +528,15 @@ func TestDecodeDiagnosis(t *testing.T) {
 			{Phase: "capture", Code: CodeStaleScreen},
 			{Phase: "project", Code: CodeTreeTooLarge},
 		},
-		TimingMS: map[string]int64{"capture": 1200, "project": 3},
+		TimingMS: map[string]int64{"operation": 1200, "queue_wait": 3},
 		Timeline: []DiagnosisEvent{
-			{At: "2026-11-09T03:00:04Z", Phase: "capture", Code: CodeStaleScreen},
-			{At: "2026-11-09T03:00:05Z", Phase: "project"},
+			{At: "2026-11-09T03:00:04Z", Phase: "operation", Code: "running", OperationID: "P6"},
+			{At: "2026-11-09T03:00:05Z", Phase: "operation", Code: "finished", OperationID: "P6"},
 		},
-		Coverage:  "full",
+		Coverage: "original_record", Record: &DiagnosisRecord{OperationInfo: &DiagnosisOperation{Tool: "act", State: "finished"}},
 		Truncated: true,
 		Operation: "P6",
-		Outcome:   "success",
+		Outcome:   "executed",
 	}}
 	roundTripDecode(t, original)
 }

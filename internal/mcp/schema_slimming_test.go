@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// Per-tool SHA-256 of the description-free schemas. Thirteen tools remain
-// identical to the 8053230 structure; act is pinned at the flat kind schema with
+// Per-tool SHA-256 of the description-free schemas. Twelve tools remain
+// identical to the 8053230 structure; diagnose adds detail at contract 80. Act is pinned at the flat kind schema with
 // shared action parameters and the single-layer {ref,x,y} selectors.
 // Compare to these fixed sources even when publishing a new catalog digest.
 var workflowSchemaBaseline = map[string]string{
@@ -25,7 +25,7 @@ var workflowSchemaBaseline = map[string]string{
 	"app":       "9aad18147bb1d502337cd4fdc7c28e9ee1ee80de1cb187c539d911e042128c78",
 	"notify":    "bcadc55747f883878e414e82bcc4476225992141430f94d883dc5025c3ad8fe6",
 	"shell":     "2573bf6398d116e46b6f5946c8f169dd051babf617e243fbdf77ff55d8cd6c46",
-	"diagnose":  "fc1c211f28264125975b57d4dce3a063636e2b6bc39ad4a5df96a9c5dff5e993",
+	"diagnose":  "8c14214651d0b55ca142a4d66aa14c75fb20ce8738151686a6e358aeeebd2d41",
 	"watch":     "143f95a3ca54c0d073e2ff0cce10ca33f699ba94ea2d5af946446e5377c4fabd",
 }
 
@@ -73,7 +73,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 		}
 		stripDiscoverySchemaDescriptions(schema)
 		if !matchesWorkflowSchema(t, tool.Name, schema) {
-			t.Errorf("%s: structure differs from the pinned baseline (13 tools at 8053230; act at contract 78)", tool.Name)
+			t.Errorf("%s: structure differs from the pinned baseline (12 tools at 8053230; act at contract 78; diagnose at contract 80)", tool.Name)
 		}
 		structure = append(structure, toolStructure{tool.Name, schema, tool.ReadOnlyHint})
 	}
@@ -81,7 +81,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const baseline = "6ddbed6c0f573ca61b430ee12207d985ee4f8a63cb41460050ce9087175ff530"
+	const baseline = "e60bb7ddcdfa4d036425a2c945126a6e1b58bd5fd546d74f959ea49d56ca35d4"
 	if got := fmt.Sprintf("%x", sha256.Sum256(wire)); got != baseline {
 		t.Fatalf("catalog structure digest = %s, want %s", got, baseline)
 	}

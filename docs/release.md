@@ -31,16 +31,16 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.109.0` | 产物发行标识 |
-| `contract_version` | `79` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
-| `android_version_code` | `115` | Android APK 整数递增版本号 |
-| `source_commit` | `4a7b89d` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
+| `release_version` | `0.110.0` | 产物发行标识 |
+| `contract_version` | `80` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
+| `android_version_code` | `116` | Android APK 整数递增版本号 |
+| `source_commit` | `af8c7bf` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
 - 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。
 - 当新增或变更 `/api/*` 请求/响应字段、严格 JSON 接入规则或控制同步契约时，**必须递增 `contract_version`**，并同步递增 `release_version` 与 `android_version_code`。
-- `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `5b341774621ddf3e1b2b0305b140f50605c72711cb83f48b0c5bb8e21446c4a1`。目录指纹随工具描述或 Schema 变化，独立于共同契约号。Server Instructions 与只读注解须单独核对。
-- 无参诊断的历史收尾提示由 `diagnosis.historical_issues` 单列，调度和时间线正常滚动不触发截断。旧探针与严格客户端需同步升级。
-- 共同契约 `79` 的 [act](interface.md#6-post-apiact) 的 `text` 分支使用单一可选字段 `submit`（省略只写；`"enter_key"` 或 `^n[1-9][0-9]*$`），拒绝已废除的 `auto_submit` 与 `submit_ref`（`422 invalid_request`）；控件拒写（`accepted=false`）零轮询返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`）并按 `ActTextWrite` 档判稳交付新 `ready O`；`accepted=true` 时的读回不符/不可用降级为运行期 `warnings` 后继续进入提交阶段，废除 `stage=verify` 的 `409 text_submit_not_executed`；`warnings` 最多 6 条（含一条 `action_completion_unknown`），支持 `text_enter_newline`（`stage=submit`、`reason=newline_inserted`）及配套 `result v4` JIT `note`。控制同步的 `work.auto_submit`/`work.submit_target` 线格式保持不变。
+- `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `bdaddaba599df51adaf95507422a8571d841ff2cbbdd50d2de06c7493cb026a2`。目录指纹随工具描述或 Schema 变化，独立于共同契约号。Server Instructions 与只读注解须单独核对。
+- 契约 `80` 的 [diagnose](interface.md#post-apidiagnose) 接受 `detail`，区分会话汇总与原记录，使用 `timeline v2`。客户端、手机 HTTP MCP 与 Windows 独立探针须同步升级。
+- 共同契约 `80` 的 [act](interface.md#6-post-apiact) 的 `text` 分支使用单一可选字段 `submit`（省略只写；`"enter_key"` 或 `^n[1-9][0-9]*$`），拒绝已废除的 `auto_submit` 与 `submit_ref`（`422 invalid_request`）；控件拒写（`accepted=false`）零轮询返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`）并按 `ActTextWrite` 档判稳交付新 `ready O`；`accepted=true` 时的读回不符/不可用降级为运行期 `warnings` 后继续进入提交阶段，废除 `stage=verify` 的 `409 text_submit_not_executed`；`warnings` 最多 6 条（含一条 `action_completion_unknown`），支持 `text_enter_newline`（`stage=submit`、`reason=newline_inserted`）及配套 `result v4` JIT `note`。控制同步的 `work.auto_submit`/`work.submit_target` 线格式保持不变。
 - 契约号 77 的沿革：[act](interface.md#6-post-apiact) 使用根字段 `kind` 选择动作；`scroll` 统一使用 `target`（拒绝旧键 `container`）。`409 target_changed` 的 `error.details` 跨全部 7 种空间动作统一为 `{reason[, blocking_refs][, candidates]}`（移除 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`，失败恢复步骤逐条记录至 `act.auto_recovery` 事件日志），`error.details.candidates` 瘦身为 `{ref, relation, executable[, tap_confidence]}`（移除 `role`/`actions`/`bounds`）。引用点击和长按支持 `assume_action`，依赖假定派发时附 `action_assumed` 警告。契约 73 的 `operation` 对象和顶层 `type` 均不接受。普通 API 的契约头不匹配返回 `409 contract_mismatch`。服务、App、HTTP 与 Go 客户端和探针使用同一契约。使用者重连 MCP 宿主并刷新工具列表、Server Instructions 和本地 Skill 副本。
 - 契约号 72 的沿革：为 14 个公开工具接入时返回的 `invalid_request` 提供 [受控原因、字段路径和修正提示](interface.md#工具参数诊断)。`notify` 接受必填 `title` 与 `message`（移除旧键 `text`）并返回 `notification.state="queued"`，控制同步 `messages[]` 为 `{id, seq, title, message, created_at}`（允许 `title` 为空串以承接版本 1 迁移记录），同时保留 `text_readback_mismatch` 的 `suspected_decorated_prefix` 原因与[安装预留](control-protocol.md#安装预留)。
 - MCP 文本格式版本 `result v4`、`tree v8`、`inspect v5`、`shell v2` 为各自独立的协议标识。[公开差分](interface.md#tree-与-delta)使用 `updates` 与 `children`。切换协议后清除旧基线并重新取得 full。

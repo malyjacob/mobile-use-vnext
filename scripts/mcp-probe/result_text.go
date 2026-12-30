@@ -841,45 +841,6 @@ func decodeShellBlock(lines []string, start int, object map[string]any,
 	return 0, failf("text_shell_unterminated")
 }
 
-func decodeTimelineBlock(lines []string, start int, object map[string]any,
-	seen map[string]bool) (int, *checkError) {
-	fields, failure := decodeBlockHeader(lines[start], "timeline v1 ")
-	if failure != nil {
-		return 0, failure
-	}
-	count, ok := parseInteger(fields["events"])
-	if !ok || count < 0 {
-		return 0, failf("text_timeline_count_invalid")
-	}
-	events := make([]any, 0, count)
-	end := start + 1
-	for ; end < len(lines); end++ {
-		line := lines[end]
-		if line == "end timeline" {
-			if len(events) != count {
-				return 0, failf("text_timeline_count_mismatch")
-			}
-			if failure := setDecodedPath(object, seen,
-				[]string{"diagnosis", "timeline"}, events); failure != nil {
-				return 0, failure
-			}
-			return end + 1, nil
-		}
-		if !strings.HasPrefix(line, "event ") {
-			return 0, failf("text_timeline_event_invalid")
-		}
-		event, failure := decodeJSONValue(line[len("event "):])
-		if failure != nil {
-			return 0, failure
-		}
-		if _, ok := event.(map[string]any); !ok {
-			return 0, failf("text_timeline_event_not_object")
-		}
-		events = append(events, event)
-	}
-	return 0, failf("text_timeline_unterminated")
-}
-
 func findBlockEnd(lines []string, start int, marker, reason string) (int, *checkError) {
 	for index := start; index < len(lines); index++ {
 		if strings.Contains(lines[index], " omitted ") {

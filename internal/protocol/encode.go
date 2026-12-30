@@ -722,7 +722,7 @@ func (r *KeepaliveRequest) Encode() ([]byte, error) {
 	})
 }
 
-// Encode writes the canonical diagnose(reference=None) body.
+// Encode writes the canonical diagnose(reference=None, detail=false) body.
 func (r *DiagnoseRequest) Encode() ([]byte, error) {
 	return encodeRequest(func(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
@@ -733,6 +733,14 @@ func (r *DiagnoseRequest) Encode() ([]byte, error) {
 				return err
 			}
 			if err := writeString(enc, r.Reference); err != nil {
+				return err
+			}
+		}
+		if r.Detail {
+			if err := writeName(enc, "detail"); err != nil {
+				return err
+			}
+			if err := writeBool(enc, true); err != nil {
 				return err
 			}
 		}

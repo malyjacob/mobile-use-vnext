@@ -1340,8 +1340,8 @@ func (p *probe) contentProjectionCheck(ctx context.Context, startID, observation
 		return false
 	}
 	view := own.view.Diagnosis
-	if own.result.IsError || view == nil || view.Coverage != "own_records" || view.Issues == nil || len(view.HistoricalIssues) > 2 {
-		p.reporter.fail("diagnosis_own", "invalid_own_records")
+	if own.result.IsError || view == nil || view.Coverage != "session" || view.Stats == nil || view.Stats.Coverage != "full_session" || view.Issues == nil || len(view.HistoricalIssues) > 2 {
+		p.reporter.fail("diagnosis_own", "invalid_session")
 		return false
 	}
 	for i, item := range view.HistoricalIssues {
@@ -1351,7 +1351,7 @@ func (p *probe) contentProjectionCheck(ctx context.Context, startID, observation
 		}
 	}
 	p.reporter.pass("diagnosis_own", field("mode", p.mode()), field("coverage", view.Coverage))
-	diagnosis, failure := p.call(ctx, "diagnose", map[string]any{"reference": startID})
+	diagnosis, failure := p.call(ctx, "diagnose", map[string]any{"reference": startID, "detail": true})
 	if failure != nil {
 		p.reporter.fail("timeline_projection", failure.reason, failure.fields...)
 		return false
@@ -1371,7 +1371,7 @@ func (p *probe) contentProjectionCheck(ctx context.Context, startID, observation
 		}
 	}
 	if p.mode() != resultModeStructured {
-		if failure := requireTextBlock(diagnosis, "timeline v1 events=", "end timeline", "timeline_block_missing"); failure != nil {
+		if failure := requireTextBlock(diagnosis, "timeline v2 events=", "end timeline", "timeline_block_missing"); failure != nil {
 			p.reporter.fail("timeline_projection", failure.reason, failure.fields...)
 			return false
 		}

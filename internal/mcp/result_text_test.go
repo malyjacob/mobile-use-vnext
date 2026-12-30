@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/malyjacob/mobile-use-vnext/internal/diagnosistext"
 	"io"
 	"reflect"
 	"strconv"
@@ -659,26 +660,16 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := decodeResultV4DiagnosisLine(line, put); err != nil {
 				return nil, false, err
 			}
-		case strings.HasPrefix(line, "diagnosis.issues="):
-			if err := putJSON("/diagnosis/issues", []byte(strings.TrimPrefix(line, "diagnosis.issues="))); err != nil {
+			body, next, err := diagnosistext.Body(lines, index+1)
+			if err != nil {
 				return nil, false, err
 			}
-		case strings.HasPrefix(line, "diagnosis.historical_issues="):
-			if err := putJSON("/diagnosis/historical_issues", []byte(strings.TrimPrefix(line, "diagnosis.historical_issues="))); err != nil {
-				return nil, false, err
+			for k, b := range body {
+				if err := putJSON("/diagnosis/"+k, b); err != nil {
+					return nil, false, err
+				}
 			}
-		case strings.HasPrefix(line, "diagnosis.schedule="):
-			if err := putJSON("/diagnosis/schedule", []byte(strings.TrimPrefix(line, "diagnosis.schedule="))); err != nil {
-				return nil, false, err
-			}
-		case strings.HasPrefix(line, "diagnosis.error_counts="):
-			if err := putJSON("/diagnosis/error_counts", []byte(strings.TrimPrefix(line, "diagnosis.error_counts="))); err != nil {
-				return nil, false, err
-			}
-		case strings.HasPrefix(line, "diagnosis.timing_ms="):
-			if err := putJSON("/diagnosis/timing_ms", []byte(strings.TrimPrefix(line, "diagnosis.timing_ms="))); err != nil {
-				return nil, false, err
-			}
+			index = next - 1
 		case strings.HasPrefix(line, "cleanup "):
 			if err := decodeResultV4CleanupLine(line, put); err != nil {
 				return nil, false, err
@@ -848,7 +839,7 @@ func resultObservationIDFromMap(root map[string]any) string {
 func isResultV4BlockStart(line string) bool {
 	for _, prefix := range []string{
 		"tree v8 ", "inspect v5 ", "shell v2 ", "shell v1 ",
-		"timeline v1 ", "app_items v1 ", "app_tasks v1 ",
+		"timeline v2 ", "app_items v1 ", "app_tasks v1 ",
 	} {
 		if strings.HasPrefix(line, prefix) {
 			return true
@@ -1912,14 +1903,14 @@ func decodeResultV4DiagnosisLine(line string, put func(string, any) error) error
 			switch key {
 			case "coverage":
 				diagnosis["coverage"] = value
-			case "truncated":
+			case "truncated", "events_limited", "arithmetic_limited":
 				parsed, err := strconv.ParseBool(value)
 				if err != nil {
 					return err
 				}
-				diagnosis["truncated"] = parsed
+				diagnosis[key] = parsed
 			case "op":
-				diagnosis["operation_id"] = value
+				diagnosis["operation"] = value
 			case "outcome":
 				diagnosis["outcome"] = value
 			default:

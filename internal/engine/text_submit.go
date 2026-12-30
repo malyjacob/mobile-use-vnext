@@ -773,7 +773,9 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 				textReasonSubmitTargetUnconfirmed, count)
 		}
 
+		startedCapture := time.Now()
 		afterWrite, captureErr := e.dev.Capture(work.Ctx, session.Display)
+		e.finishStage(work, stageCapture, startedCapture)
 		if captureErr != nil {
 			if !e.textSubmitWorkUsable(work) {
 				out, cap, err := e.textSubmitStopped(op, nil)
@@ -856,7 +858,9 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 
 	var conflictCapture *device.Capture
 	if bound.focusConflict {
+		startedCapture := time.Now()
 		afterConflict, captureErr := e.dev.Capture(work.Ctx, session.Display)
+		e.finishStage(work, stageCapture, startedCapture)
 		if !e.textSubmitWorkUsable(work) {
 			var capture *device.Capture
 			if captureErr == nil {
@@ -1037,7 +1041,9 @@ func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, sess
 				return e.textSubmitStopped(op, lastCapture)
 			}
 		}
+		startedCapture := time.Now()
 		afterWrite, captureErr := e.dev.Capture(work.Ctx, session.Display)
+		e.finishStage(work, stageCapture, startedCapture)
 		if captureErr != nil {
 			if !e.textSubmitWorkUsable(work) {
 				return e.textSubmitStopped(op, lastCapture)
@@ -1153,7 +1159,9 @@ func (e *Engine) dispatchSubmitKey(work *workState, op *operationState,
 	enterHudID := e.emitWorkHud(work, func(d device.Display) (protocol.PreviewHudEvent, bool) {
 		return buildKeyHudEvent(d, op.ID, "ENTER", nil, protocol.PreviewHudStageActive)
 	})
+	startedDispatch := time.Now()
 	receipt, keyErr := e.dev.Key(work.Ctx, session.Display.ID, "ENTER", nil)
+	e.finishStage(work, stageDispatch, startedDispatch)
 	outcome, outCapture, submitErr := e.completeTextSubmit(work, op, capture, receipt, keyErr)
 	e.finishWorkHud(work, enterHudID, previewHudStageForOutcome(outcome))
 	return outcome, outCapture, submitErr
@@ -1183,7 +1191,9 @@ func (e *Engine) dispatchSubmitTapPrimitive(work *workState, op *operationState,
 	e.updateWorkHud(work, submitHudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
 		applyFreshSubmitTapHud(d, ev, frame)
 	})
+	startedDispatch := time.Now()
 	receipt, tapErr := e.dev.Tap(work.Ctx, session.Display.ID, frame.x, frame.y)
+	e.finishStage(work, stageDispatch, startedDispatch)
 	return e.completeTextSubmit(work, op, capture, receipt, tapErr)
 }
 

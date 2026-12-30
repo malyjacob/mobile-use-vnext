@@ -829,7 +829,7 @@ func TestKeepaliveRejectedDuringShutdown(t *testing.T) {
 
 func TestDiagnoseOwnCleanState(t *testing.T) {
 	h := newHarness(t)
-	result, apiErr := h.engine.Diagnose("agent", &protocol.DiagnoseRequest{})
+	result, apiErr := h.engine.Diagnose("agent", &protocol.DiagnoseRequest{Detail: true})
 	if apiErr != nil {
 		t.Fatalf("diagnose rejected: %v", apiErr)
 	}
@@ -837,14 +837,14 @@ func TestDiagnoseOwnCleanState(t *testing.T) {
 		t.Fatalf("diagnose must not fabricate an operation or error: %+v", result)
 	}
 	view := result.Diagnosis
-	if view == nil || view.Coverage != "own_records" || view.Summary != "当前无活动会话，近期未记录到问题" {
+	if view == nil || view.Coverage != "own_records" || view.Summary != "本人保留记录中没有操作" {
 		t.Fatalf("clean diagnosis: %+v", view)
 	}
 	if len(view.Issues) != 0 || view.ErrorCounts != nil || len(view.Timeline) != 0 || view.Truncated {
 		t.Fatalf("clean diagnosis carried entries: %+v", view)
 	}
-	if _, ok := view.TimingMS["since_start"]; !ok {
-		t.Fatalf("clean diagnosis is missing since_start: %+v", view.TimingMS)
+	if _, ok := view.TimingMS["service_uptime"]; !ok {
+		t.Fatalf("clean diagnosis is missing service_uptime: %+v", view.TimingMS)
 	}
 }
 
@@ -860,12 +860,12 @@ func TestDiagnoseReportsOwnRecentFailure(t *testing.T) {
 		t.Fatalf("fixture failure: %+v", failed)
 	}
 
-	result, apiErr := h.engine.Diagnose("agent", &protocol.DiagnoseRequest{})
+	result, apiErr := h.engine.Diagnose("agent", &protocol.DiagnoseRequest{Detail: true})
 	if apiErr != nil {
 		t.Fatalf("diagnose rejected: %v", apiErr)
 	}
 	view := result.Diagnosis
-	if view.Coverage != "own_records" || view.Summary != "当前会话记录到问题" {
+	if view.Coverage != "session" || view.Summary != "当前会话记录到操作错误" {
 		t.Fatalf("own diagnosis: %+v", view)
 	}
 	if !hasDiagnosisIssue(view, "admission", protocol.CodeOperationUnknown) {
@@ -874,14 +874,14 @@ func TestDiagnoseReportsOwnRecentFailure(t *testing.T) {
 	if len(view.Timeline) == 0 {
 		t.Fatalf("failure timeline missing")
 	}
-	for _, key := range []string{"since_start"} {
+	for _, key := range []string{"service_uptime"} {
 		if _, ok := view.TimingMS[key]; !ok {
 			t.Fatalf("timing %s missing: %+v", key, view.TimingMS)
 		}
 	}
 
 	// Other agents never see those records.
-	other, apiErr := h.engine.Diagnose("other", &protocol.DiagnoseRequest{})
+	other, apiErr := h.engine.Diagnose("other", &protocol.DiagnoseRequest{Detail: true})
 	if apiErr != nil {
 		t.Fatalf("foreign diagnose rejected: %v", apiErr)
 	}
@@ -919,7 +919,7 @@ func TestDiagnoseReferenceCoverage(t *testing.T) {
 	if _, ok := view.TimingMS["operation"]; !ok {
 		t.Fatalf("operation timing missing: %+v", view.TimingMS)
 	}
-	if view.Summary != "原操作记录存在未完成问题" {
+	if view.Summary != "原操作记录到错误" {
 		t.Fatalf("operation summary: %q", view.Summary)
 	}
 
@@ -962,24 +962,24 @@ func TestDiagnoseReferenceCoverage(t *testing.T) {
 func TestDiagnoseBudgetDropsOldestAndFlagsTruncation(t *testing.T) {
 	view := &protocol.DiagnosisView{
 		Summary:  "记录到近期问题",
-		Coverage: "own_records",
-		TimingMS: map[string]int64{"since_start": 1},
+		Coverage: "own_records", Window: emptyWindowForBudget(),
+		TimingMS: map[string]int64{"service_uptime": 1},
 	}
-	for i := 0; i < 12; i++ {
+	for i := 0; i < 8; i++ {
 		view.Issues = append(view.Issues, protocol.DiagnosisIssue{
-			Phase: "admission", Code: protocol.CodeDeviceBusy,
+			Phase: "admission" + string(rune(97+i)), Code: protocol.CodeDeviceBusy,
 		})
 		view.Timeline = append(view.Timeline, protocol.DiagnosisEvent{
-			At: "2026-11-09T00:00:00Z", Phase: "observe", Code: protocol.CodeDeviceBusy,
+			At: "2026-11-09T00:00:00Z", Tool: "observe", OperationID: "P1", Retained: new(true), Error: protocol.CodeDeviceBusy,
 		})
 	}
-	trimDiagnosisBudget(view, 300)
+	trimDiagnosisBudget(view, 550)
 	encoded, err := protocol.JSON(view)
 	if err != nil {
 		t.Fatalf("encode diagnosis: %v", err)
 	}
-	if len(encoded) > 300 {
-		t.Fatalf("diagnosis uses %d bytes, budget 300", len(encoded))
+	if len(encoded) > 550 {
+		t.Fatalf("diagnosis uses %d bytes, budget 550", len(encoded))
 	}
 	if !view.Truncated {
 		t.Fatalf("trimmed diagnosis must report truncated=true")
@@ -987,11 +987,11 @@ func TestDiagnoseBudgetDropsOldestAndFlagsTruncation(t *testing.T) {
 	if len(view.Timeline) != 0 {
 		t.Fatalf("oldest timeline events must be dropped first: %d left", len(view.Timeline))
 	}
-	if len(view.Issues) == 0 || len(view.Issues) >= 12 {
+	if len(view.Issues) == 0 || len(view.Issues) >= 8 {
 		t.Fatalf("issues were not bounded: %d", len(view.Issues))
 	}
 
-	small := &protocol.DiagnosisView{Summary: "原记录可用", Coverage: "own_records"}
+	small := &protocol.DiagnosisView{Summary: "原记录可用", Coverage: "own_records", Window: emptyWindowForBudget()}
 	trimDiagnosisBudget(small, maxDiagnosisBytes)
 	if small.Truncated {
 		t.Fatalf("a small diagnosis must not be truncated")
@@ -1007,7 +1007,7 @@ func TestDiagnoseTimelineIsOrdered(t *testing.T) {
 			t.Fatalf("fixture observe transport error: %v", apiErr)
 		}
 	}
-	result, apiErr := h.engine.Diagnose("agent", &protocol.DiagnoseRequest{})
+	result, apiErr := h.engine.Diagnose("agent", &protocol.DiagnoseRequest{Detail: true})
 	if apiErr != nil {
 		t.Fatalf("diagnose rejected: %v", apiErr)
 	}
@@ -1237,4 +1237,8 @@ func TestNotifyNeverLogsMessageText(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("stored messages %d, want 1", count)
 	}
+}
+
+func emptyWindowForBudget() *protocol.DiagnosisWindow {
+	return &protocol.DiagnosisWindow{Stats: protocol.DiagnosisStats{Coverage: "retained_records"}, Tools: map[string]uint64{}}
 }

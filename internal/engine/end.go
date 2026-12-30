@@ -46,7 +46,7 @@ func (e *Engine) EndWithOptionsCtx(ctx context.Context, agent, p string, req *pr
 		e.mu.Unlock()
 		return duplicate, nil
 	}
-	e.setOperationReference(op, referenceKind(reference))
+	e.setOperationReference(op, referenceKind(reference), reference)
 	now := time.Now()
 	e.mu.Lock()
 	var resolution endResolution
@@ -205,6 +205,7 @@ func (e *Engine) bindEndOperationLocked(op *operationState, resolution endResolu
 	op.SessionOrigin = ""
 	if resolution.session != nil {
 		op.SessionOrigin = resolution.session.Origin
+		op.bindDiagnosis(resolution.session)
 	}
 }
 

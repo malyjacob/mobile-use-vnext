@@ -891,7 +891,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		}
 		call.requestRef = request.Reference
 		call.run = func(ctx context.Context, _ string) (*client.Response, error) {
-			return service.Diagnose(ctx, &protocol.DiagnoseRequest{
+			return service.Diagnose(ctx, &protocol.DiagnoseRequest{Detail: request.Detail,
 				Reference: request.Reference,
 				HasRef:    request.HasRef,
 			})

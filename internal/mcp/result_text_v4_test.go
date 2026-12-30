@@ -466,11 +466,9 @@ func TestResultV4WaitDiagnosisCleanupError(t *testing.T) {
 
 	diagnosis := assertResultTextParity(t, []byte(`{"diagnosis":{"summary":"诊断","issues":[],`+
 		`"error_counts":{"no_safe_point":2,"uncertain":1},"timing_ms":{"capture":7},`+
-		`"coverage":"request","truncated":false,"operation_id":"P1","outcome":"executed"}}`), false)
+		`"coverage":"request","truncated":false,"operation":"P1","outcome":"executed"}}`), false)
 	requireTestContains(t, diagnosis, `diagnosis summary="诊断" coverage=request truncated=false op=P1 outcome=executed`+"\n")
-	requireTestContains(t, diagnosis, "diagnosis.issues=[]\n"+
-		`diagnosis.error_counts={"no_safe_point":2,"uncertain":1}`+"\n"+
-		`diagnosis.timing_ms={"capture":7}`+"\n")
+	requireTestContains(t, diagnosis, `diagnosis.timing_ms={"capture":7}`+"\ndiagnosis.issues=[]\n"+`diagnosis.error_counts={"no_safe_point":2,"uncertain":1}`+"\n")
 
 	// An unexpected null still keeps its fact through the documented fallback.
 	nullCounts := assertResultTextParity(t, []byte(`{"diagnosis":{"summary":"诊断","error_counts":null,`+

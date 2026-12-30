@@ -8,16 +8,16 @@ import (
 
 func TestDecodeDiagnosisErrorCountsRoundTrip(t *testing.T) {
 	original := &Result{Diagnosis: &DiagnosisView{
-		Summary: "recent issues", Issues: []DiagnosisIssue{}, Coverage: "own_records",
-		TimingMS: map[string]int64{"since_start": 25},
+		Summary: "recent issues", Issues: []DiagnosisIssue{}, Coverage: "own_records", Window: emptyDiagnosisWindow(),
+		TimingMS: map[string]int64{"service_uptime": 25},
 	}}
 	keys := []string{CodeOperationUnknown, "uncertain", CodeDeviceBusy}
 	const want = `{"diagnosis":{"summary":"recent issues","issues":[],` +
 		`"error_counts":{"device_busy":10,"operation_unknown":1,"uncertain":2},` +
-		`"timing_ms":{"since_start":25},"coverage":"own_records","truncated":false}}`
-	values := []int{1, 2, 10}
+		`"timing_ms":{"service_uptime":25},"coverage":"own_records","truncated":false,"stats":{"coverage":"retained_records"},"operations":{"total":0,"retained":0,"finished":0,"running":0,"errors":0,"uncertain":0,"partial":0},"tools":{},"observation":{"published":0,"complete":0,"partial":0,"failed":0}}}`
+	values := []uint64{1, 2, 10}
 	for offset := range keys {
-		original.Diagnosis.ErrorCounts = make(map[string]int, len(keys))
+		original.Diagnosis.ErrorCounts = make(map[string]uint64, len(keys))
 		for i := range keys {
 			index := (i + offset) % len(keys)
 			original.Diagnosis.ErrorCounts[keys[index]] = values[index]
@@ -29,14 +29,14 @@ func TestDecodeDiagnosisErrorCountsRoundTrip(t *testing.T) {
 		}
 	}
 
-	for _, counts := range []map[string]int{nil, {}} {
+	for _, counts := range []map[string]uint64{nil, {}} {
 		original.Diagnosis.ErrorCounts = counts
 		encoded, err := JSON(original)
 		if err != nil || strings.Contains(string(encoded), `"error_counts"`) {
 			t.Fatalf("empty counts must be omitted (err=%v): %s", err, encoded)
 		}
 		// Decode into a previously populated result to pin absence as nil.
-		decoded := Result{Diagnosis: &DiagnosisView{ErrorCounts: map[string]int{CodeDeviceBusy: 10}}}
+		decoded := Result{Diagnosis: &DiagnosisView{ErrorCounts: map[string]uint64{CodeDeviceBusy: 10}}}
 		if err := json.Unmarshal(encoded, &decoded); err != nil {
 			t.Fatalf("decode diagnosis with absent error_counts: %v", err)
 		}
@@ -58,7 +58,7 @@ func TestDecodeDiagnosisErrorCountsRejectsInvalid(t *testing.T) {
 	for name, counts := range tests {
 		t.Run(name, func(t *testing.T) {
 			body := `{"diagnosis":{"summary":"recent issues","issues":[],"coverage":"own_records",` +
-				`"truncated":false,"error_counts":` + counts + `}}`
+				`"truncated":false,"stats":{"coverage":"retained_records"},"operations":{"total":0,"retained":0,"finished":0,"running":0,"errors":0,"uncertain":0,"partial":0},"tools":{},"observation":{"published":0,"complete":0,"partial":0,"failed":0},"error_counts":` + counts + `}}`
 			var result Result
 			err := json.Unmarshal([]byte(body), &result)
 			if err == nil {

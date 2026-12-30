@@ -97,6 +97,7 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 		return imageReadAdmission{op: op,
 			apiErr: protocol.NewError(409, protocol.CodeOperationUnknown, "原操作不可用")}
 	}
+	e.diagnosisInputLocked(op, reference)
 	target, resolveErr := e.resolveObserveTargetLocked(agent, reference)
 	if resolveErr != nil {
 		return imageReadAdmission{op: op, apiErr: resolveErr}
@@ -176,6 +177,7 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 		Parent: parentCtx, Display: display, Activity: op.Activity,
 	}
 	op.SessionOrigin = target.session.Origin
+	op.bindDiagnosis(target.session)
 	op.EnteredWork = true
 	e.preemptPreviewLocked()
 	e.work = work
@@ -232,7 +234,9 @@ func (e *Engine) runSnap(work *workState, op *operationState, selection *snapSel
 	e.setOperationPhase(op, "image")
 	// The encode happens exactly once, outside the state lock, against the
 	// display geometry aligned with the live probe.
+	startedImage := time.Now()
 	e.encodeImageSelection(attempt, work.Display, crop)
+	e.finishStage(work, stageImage, startedImage)
 	if selection != nil && work.Ctx.Err() != nil {
 		return e.finishImageReadPhase(op, work, "failed", readStopped()), nil
 	}

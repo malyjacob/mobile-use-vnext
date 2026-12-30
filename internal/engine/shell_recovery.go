@@ -105,6 +105,7 @@ func (e *Engine) completeShellRecovery(run *shellState, termination string,
 			e.evictOperationsLocked()
 		}
 		op = &operationState{ID: run.OperationID, Agent: run.Agent, Kind: "shell", CreatedAt: run.StartedAt}
+		op.diag = diagOperation{registration: e.nextRegistrationLocked(), epoch: run.Epoch, origin: run.Origin, sealed: true}
 		e.operations[run.OperationID] = op
 	}
 	if restoredOperation {

@@ -924,14 +924,17 @@ func TestReadOnlyToolProjections(t *testing.T) {
 	t.Run("diagnose record unavailable", func(t *testing.T) {
 		fake := newTestDeviceService(t)
 		fake.setHandler("diagnose", func(writer http.ResponseWriter, request *http.Request, body string) {
+			if body != `{"detail":true}` {
+				t.Errorf("missing detail")
+			}
 			if testOperationHeader(request) != "" {
 				t.Errorf("diagnose used an operation ID")
 			}
-			writeTestJSON(writer, http.StatusOK, `{"diagnosis":{"summary":"近期记录不可用",`+
+			writeTestJSON(writer, http.StatusOK, `{"diagnosis":{"summary":"未找到可用的原记录",`+
 				`"issues":[],"coverage":"record_unavailable","truncated":false}}`)
 		})
 		session := connectTestInMemory(t, newTestMCPServer(t, fake))
-		result := callTestTool(t, session, "diagnose", map[string]any{})
+		result := callTestTool(t, session, "diagnose", map[string]any{"detail": true})
 		if result.IsError {
 			t.Fatalf("diagnose record_unavailable reported an error: %s", testTextContent(t, result))
 		}

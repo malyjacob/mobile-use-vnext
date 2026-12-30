@@ -1158,7 +1158,7 @@ func (h *historicalIssues) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 }
 
 func validateHistoricalIssues(items []DiagnosisIssue, coverage string) error {
-	if coverage != "own_records" || len(items) < 1 || len(items) > 2 || len(items) == 2 && items[0] == items[1] {
+	if !diagnosisWindow(coverage) || len(items) < 1 || len(items) > 2 || len(items) == 2 && items[0] == items[1] {
 		return fmt.Errorf("invalid diagnosis.historical_issues")
 	}
 	for _, item := range items {
@@ -1166,120 +1166,6 @@ func validateHistoricalIssues(items []DiagnosisIssue, coverage string) error {
 			return fmt.Errorf("invalid historical cleanup issue")
 		}
 	}
-	return nil
-}
-
-// UnmarshalJSONFrom decodes the bounded diagnose report.
-func (d *DiagnosisView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	var wire struct {
-		Summary          member[string]              `json:"summary"`
-		HistoricalIssues member[historicalIssues]    `json:"historical_issues"`
-		Issues           member[[]DiagnosisIssue]    `json:"issues"`
-		Schedule         member[[]DiagnosisSchedule] `json:"schedule"`
-		ErrorCounts      member[map[string]int]      `json:"error_counts"`
-		TimingMS         member[map[string]int64]    `json:"timing_ms"`
-		Timeline         member[[]DiagnosisEvent]    `json:"timeline"`
-		Coverage         member[string]              `json:"coverage"`
-		Truncated        member[bool]                `json:"truncated"`
-		Operation        member[string]              `json:"operation_id"`
-		Outcome          member[string]              `json:"outcome"`
-	}
-	if err := readObject(dec, "diagnosis", &wire); err != nil {
-		return err
-	}
-	summary, err := requireResponseMember(wire.Summary, "diagnosis.summary")
-	if err != nil {
-		return err
-	}
-	issues, err := requireResponseMember(wire.Issues, "diagnosis.issues")
-	if err != nil {
-		return err
-	}
-	coverage, err := requireResponseMember(wire.Coverage, "diagnosis.coverage")
-	if err != nil {
-		return err
-	}
-	truncated, err := requireResponseMember(wire.Truncated, "diagnosis.truncated")
-	if err != nil {
-		return err
-	}
-	if wire.HistoricalIssues.Present {
-		if err := validateHistoricalIssues(wire.HistoricalIssues.Value, coverage); err != nil {
-			return err
-		}
-	}
-	if wire.Schedule.Present {
-		if err := validateSchedule(wire.Schedule.Value, coverage, wire.Operation.Value); err != nil {
-			return err
-		}
-	}
-	counts := wire.ErrorCounts.Value
-	if wire.ErrorCounts.Present {
-		if len(counts) == 0 {
-			return fmt.Errorf("diagnosis.error_counts must not be empty")
-		}
-		for code, count := range counts {
-			if code == "" || count <= 0 {
-				return fmt.Errorf("diagnosis.error_counts requires non-empty keys and positive counts")
-			}
-		}
-	}
-	*d = DiagnosisView{
-		Summary:          summary,
-		Issues:           issues,
-		HistoricalIssues: wire.HistoricalIssues.Value,
-		Schedule:         wire.Schedule.Value,
-		ErrorCounts:      counts,
-		TimingMS:         wire.TimingMS.Value,
-		Timeline:         wire.Timeline.Value,
-		Coverage:         coverage,
-		Truncated:        truncated,
-		Operation:        wire.Operation.Value,
-		Outcome:          wire.Outcome.Value,
-	}
-	return nil
-}
-
-// UnmarshalJSONFrom decodes one controlled diagnosis issue.
-func (i *DiagnosisIssue) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	var wire struct {
-		Phase member[string] `json:"phase"`
-		Code  member[string] `json:"code"`
-	}
-	if err := readObject(dec, "diagnosis issue", &wire); err != nil {
-		return err
-	}
-	phase, err := requireResponseMember(wire.Phase, "diagnosis issue phase")
-	if err != nil {
-		return err
-	}
-	code, err := requireResponseMember(wire.Code, "diagnosis issue code")
-	if err != nil {
-		return err
-	}
-	*i = DiagnosisIssue{Phase: phase, Code: code}
-	return nil
-}
-
-// UnmarshalJSONFrom decodes one short ordered diagnostic event.
-func (e *DiagnosisEvent) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	var wire struct {
-		At    member[string] `json:"at"`
-		Phase member[string] `json:"phase"`
-		Code  member[string] `json:"code"`
-	}
-	if err := readObject(dec, "diagnosis event", &wire); err != nil {
-		return err
-	}
-	at, err := requireResponseMember(wire.At, "diagnosis event at")
-	if err != nil {
-		return err
-	}
-	phase, err := requireResponseMember(wire.Phase, "diagnosis event phase")
-	if err != nil {
-		return err
-	}
-	*e = DiagnosisEvent{At: at, Phase: phase, Code: wire.Code.Value}
 	return nil
 }
 

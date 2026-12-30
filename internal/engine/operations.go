@@ -167,6 +167,10 @@ func (e *Engine) registerOperationLockedCtx(ctx context.Context, p, agent, kind 
 	if bindSession && e.session != nil {
 		op.SessionOrigin = e.session.Origin
 	}
+	op.diag.registration = e.nextRegistrationLocked()
+	if e.session != nil && e.session.State != SessionEnded {
+		op.bindDiagnosis(e.session)
+	}
 	e.operations[p] = op
 	return op, nil, nil
 }
@@ -192,6 +196,9 @@ func (e *Engine) evictOperationsLocked() {
 		}
 	}
 	if oldest != nil {
+		if s := e.diagOwnerLocked(oldest); s != nil && s.diagnostics != nil && oldest.diag.sealed {
+			s.diagnostics.inc(&s.diagnostics.evicted)
+		}
 		delete(e.operations, oldest.ID)
 	}
 }
@@ -313,6 +320,7 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 	// operation's own finish, so a later completed operation always has a
 	// truthful last_work even when the whole action was shorter than one
 	// control heartbeat.
+	e.sealDiagnosisLocked(op)
 	e.recordSessionLastWorkLocked(op, code, op.FinishedAt)
 	e.logOpFinishedLocked(op, apiErr)
 	if op.Kind == WorkWatch && phase != "finished" {
@@ -348,12 +356,15 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 
 // setOperationReference records the reference kind the request already used.
 // It is a planning fact only and never grants authority.
-func (e *Engine) setOperationReference(op *operationState, reference string) {
+func (e *Engine) setOperationReference(op *operationState, reference string, ids ...string) {
 	if op == nil {
 		return
 	}
 	e.mu.Lock()
 	op.Reference = reference
+	if len(ids) > 0 {
+		e.diagnosisInputLocked(op, ids[0])
+	}
 	e.mu.Unlock()
 }
 

@@ -90,8 +90,10 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("cleanup.", "error", v4Object)
 	add("diagnosis.", "summary", v4String)
 	add("diagnosis.", "issues historical_issues schedule error_counts timing_ms", v4JSON)
-	add("diagnosis.", "timeline", v4Block)
-	add("diagnosis.", "coverage operation_id outcome", v4Token)
+	add("diagnosis.", "timeline stages", v4Block)
+	add("diagnosis.", "events_limited arithmetic_limited", v4Literal)
+	add("diagnosis.", "session cleanup", v4JSON)
+	add("diagnosis.", "coverage operation outcome", v4Token)
 	add("diagnosis.", "truncated", v4Literal)
 	add("", "request_closed can_start saved", v4Literal)
 	add("", "inspection shell", v4Block)
@@ -1964,90 +1966,6 @@ func renderActWatchV4(w *resultV4Writer, raw []byte) bool {
 	return true
 }
 
-func renderDiagnosisV4(w *resultV4Writer, raw []byte) bool {
-	members, values, ok := resultMemberMap(raw)
-	if !ok {
-		return false
-	}
-	summary, summaryOK := rawStringValue(values["summary"])
-	coverage, coverageOK := rawStringValue(values["coverage"])
-	truncated, truncatedOK := rawBoolValue(values["truncated"])
-	if !summaryOK || !coverageOK || !truncatedOK || !resultToken(coverage) {
-		return false
-	}
-	line := "diagnosis summary=" + quoteResult(summary) + " coverage=" + coverage + " truncated=" + strconv.FormatBool(truncated)
-	if rawValue, present := values["operation_id"]; present {
-		value, valid := rawStringValue(rawValue)
-		if !valid || !resultToken(value) {
-			return false
-		}
-		line += " op=" + value
-	}
-	if rawValue, present := values["outcome"]; present {
-		value, valid := rawStringValue(rawValue)
-		if !valid || !resultToken(value) {
-			return false
-		}
-		line += " outcome=" + value
-	}
-	w.line(line)
-	if rawValue, present := values["issues"]; present {
-		if rawIsNull(rawValue) {
-			w.fallback("/diagnosis/issues", rawValue)
-		} else {
-			w.line("diagnosis.issues=" + compactResultJSON(rawValue))
-		}
-	}
-	if rawValue, present := values["historical_issues"]; present {
-		if rawIsNull(rawValue) {
-			w.fallback("/diagnosis/historical_issues", rawValue)
-		} else {
-			w.line("diagnosis.historical_issues=" + compactResultJSON(rawValue))
-		}
-	}
-	if rawValue, present := values["schedule"]; present {
-		if rawIsNull(rawValue) {
-			w.fallback("/diagnosis/schedule", rawValue)
-		} else {
-			w.line("diagnosis.schedule=" + compactResultJSON(rawValue))
-		}
-	}
-	if rawValue, present := values["error_counts"]; present {
-		if rawIsNull(rawValue) {
-			w.fallback("/diagnosis/error_counts", rawValue)
-		} else {
-			w.line("diagnosis.error_counts=" + compactResultJSON(rawValue))
-		}
-	}
-	if rawValue, present := values["timing_ms"]; present {
-		if rawIsNull(rawValue) {
-			w.fallback("/diagnosis/timing_ms", rawValue)
-		} else {
-			w.line("diagnosis.timing_ms=" + compactResultJSON(rawValue))
-		}
-	}
-	for _, member := range members {
-		switch member.name {
-		case "summary", "issues", "historical_issues", "schedule", "error_counts", "timing_ms", "timeline", "coverage", "truncated", "operation_id", "outcome":
-			continue
-		}
-		w.fallback("/diagnosis/"+pointerPart(member.name), member.value)
-	}
-	if rawTimeline, present := values["timeline"]; present {
-		if rawIsNull(rawTimeline) {
-			w.fallback("/diagnosis/timeline", rawTimeline)
-		} else if events, valid := rawArrayValue(rawTimeline); valid && len(events) == 0 {
-			// An empty timeline carries no event block; the structured JSON is
-			// the only place an explicit empty list matters.
-		} else if block, ok := readableResultBlock("diagnosis.timeline", rawTimeline, ""); ok {
-			w.block(block)
-		} else {
-			w.fallback("/diagnosis/timeline", rawTimeline)
-		}
-	}
-	return true
-}
-
 func renderCleanupV4(w *resultV4Writer, raw []byte) bool {
 	members, values, ok := resultMemberMap(raw)
 	if !ok {
@@ -2485,7 +2403,7 @@ func readableResultBlock(key string, raw []byte, observationID string) (string, 
 			return "", false
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "timeline v1 events=%d\n", len(events))
+		fmt.Fprintf(&b, "timeline v2 events=%d\n", len(events))
 		for _, e := range events {
 			if len(e) == 0 || e[0] != '{' {
 				return "", false
@@ -2765,8 +2683,10 @@ var resultFields = func() map[string]resultFieldKind {
 	add("notification.", "error", fieldJSON)
 	add("diagnosis.", "summary", fieldString)
 	add("diagnosis.", "issues historical_issues schedule error_counts timing_ms", fieldJSON)
-	add("diagnosis.", "coverage truncated operation_id outcome", fieldToken)
-	add("diagnosis.", "timeline", fieldBlock)
+	add("diagnosis.", "coverage truncated operation outcome", fieldToken)
+	add("diagnosis.", "timeline stages", fieldBlock)
+	add("diagnosis.", "events_limited arithmetic_limited", fieldLiteral)
+	add("diagnosis.", "session cleanup", fieldJSON)
 	add("", "request_closed can_start saved", fieldLiteral)
 	add("observation.", "revision", fieldLiteral)
 	add("diagnosis.", "truncated", fieldLiteral)

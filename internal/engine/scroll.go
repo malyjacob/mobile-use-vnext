@@ -1238,9 +1238,11 @@ func (e *Engine) dispatchScroll(work *workState, frame *scrollFrame) (string, *p
 		return OutcomeNotExecuted, apiErr
 	}
 	dispatchStarted := time.Now()
+	startedDispatch := time.Now()
 	receipt, dispatchErr := e.dev.Swipe(work.Ctx, session.Display.ID,
 		frame.start.X, frame.start.Y, frame.end.X, frame.end.Y,
 		scrollDurationForAmount(frame.amount))
+	e.finishStage(work, stageDispatch, startedDispatch)
 	e.recordUIReceipt(work, receipt)
 	dispatchElapsed := time.Since(dispatchStarted)
 	if receipt == device.DispatchNotDispatched {

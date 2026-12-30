@@ -998,7 +998,7 @@ func (e *Engine) restoreRecoveryLocked(record *Ledger) {
 		if len(record.Tasks) > 0 {
 			e.session.Tasks = tasksFromLedger(record.Tasks)
 		}
-		e.operations[s.Origin] = &operationState{ID: s.Origin, Agent: s.Agent, Kind: "start", State: OperationFinished,
+		e.operations[s.Origin] = &operationState{diag: diagOperation{registration: e.nextRegistrationLocked(), epoch: e.session.Epoch, origin: s.Origin, sealed: true}, ID: s.Origin, Agent: s.Agent, Kind: "start", State: OperationFinished,
 			SessionOrigin: s.Origin, Outcome: OutcomeUncertain, Phase: "service_restarted", CreatedAt: s.StartedAt, FinishedAt: time.Now()}
 	}
 	if c := record.PendingClose; c != nil && c.DisplayID > 0 && c.AppInstanceID != "" && c.DisplayGeneration != "" {

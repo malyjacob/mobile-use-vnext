@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 79| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 80| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -189,7 +189,7 @@ end result
 8. `app` 行与 `app_items v1`、`app_tasks v1` 块；
 9. `shell v2` 块；
 10. `wait` 行；
-11. `diagnosis` 行、`diagnosis.issues`/可选 `diagnosis.historical_issues`/可选 `diagnosis.schedule`/可选 `diagnosis.error_counts`/可选 `diagnosis.timing_ms` 行与可选 `timeline v1` 块；
+11. `diagnosis` 首行、分组行与可选的 `performance v1`、`stages v1`、`slowest v1`、`events v1`、`timeline v2` 块；
 12. `cleanup` 行与错误子行；
 13. `error` 行；
 14. `recovery` 行；
@@ -307,7 +307,8 @@ end result
   - 单行头：`app <kind> [pkg=…] [task=…] [user=…] [src_task=…] [target_tasks=…] [src_display=…] [display=…] [remaining_tasks=…] [ownership=…] [reused=…] [state_preserved=…] [fg_restore=…] [complete=…] [target_pids=…] [killed_pids=…] [remaining_pids=…] [restarted=…] [package_state=…] [total=…] [truncated=…] [fg=…] [at=…]`
   - `app_items v1 kind=find|list count=<n> ... end app_items`
   - `app_tasks v1 count=<n> ... end app_tasks`
-- **`diagnosis` 行**：`diagnosis summary="…" coverage=… truncated=… [op=…] [outcome=…]` 接 `diagnosis.issues=` / 可选 `diagnosis.historical_issues=` / 可选 `diagnosis.schedule=` / 可选 `diagnosis.error_counts=` / 可选 `diagnosis.timing_ms=` 及可选 `timeline v1`。无参历史组为紧凑 JSON 数组，空时省略。调度和时间线各取最近至多 8 项，正常滚动不触发截断，详见[诊断契约](interface.md#post-apidiagnose)。
+- **诊断**使用 `diagnosis summary="…" coverage=… truncated=… [events_limited=true] [arithmetic_limited=true] [op=…] [outcome=…]`。首行 `op` 对应 `operation`。分组行使用 `diagnosis.<组名> key=value`，`operation_info` 写为 `diagnosis.operation`，观察的 `id` 写为 `O`，`warnings` 逐条写为 `diagnosis.warning`。计数映射、`issues`、`historical_issues`、`schedule`、`timing_ms` 使用 `diagnosis.<组名>=紧凑 JSON`。结构化与文本共享同一份[诊断结果](interface.md#post-apidiagnose)。
+- 块头依次为 `performance v1 unit=ms`、`stages v1 unit=ms`、`slowest v1 entries=N`、`events v1 entries=N`、`timeline v2 events=N`，行前缀为 `perf`、`stage`、`slow`、`event`、`event`，以 `end <块名>` 结束。时间线逐行使用紧凑 JSON，保留完整时间戳。来源、慢操作与代表事件用 `op` 表示 `operation_id`，分支另列 `action`。代表事件把 `kind` 与 `code` 合为一项，例如 `wait=timeout`。
 
 #### 等待终帧与重放
 
@@ -485,7 +486,7 @@ alpha
 beta
 end shell
 
-timeline v1 events=1
+timeline v2 events=1
 event {"at":"2026-11-10T03:00:00Z","phase":"session","code":"active"}
 end timeline
 ```

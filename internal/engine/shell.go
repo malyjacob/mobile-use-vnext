@@ -359,6 +359,7 @@ func (e *Engine) freezeShellDeadlineLocked(work *workState, run *shellState) {
 			op.Activity.ShellTermination = terminationUnknown
 			op.Activity.ExitCode = nil
 		}
+		e.sealDiagnosisLocked(op)
 		e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 	}
 	if run == nil || run.OperationID != work.OperationID || run.settled() {
@@ -399,6 +400,7 @@ func (e *Engine) freezeShellNotDispatchedLocked(work *workState) {
 	op.Shell = &protocol.ShellView{Termination: terminationNotStarted}
 	op.Activity.ShellTermination = terminationNotStarted
 	op.Activity.ExitCode = nil
+	e.sealDiagnosisLocked(op)
 	e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 }
 
@@ -467,7 +469,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	}
 	shellBudget := time.Duration(timeoutSeconds) * time.Second
 	defer func() { e.applyFrozenResult(op, &finalResult) }()
-	e.setOperationReference(op, referenceKind(req.Reference))
+	e.setOperationReference(op, referenceKind(req.Reference), req.Reference)
 
 	session, admissionErr := e.shellAdmissionLocked(agent, req.Reference)
 	if admissionErr != nil {
@@ -528,6 +530,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	}
 	run.Dir = shellDirScope(e.deviceRootAvailable)
 	op.SessionOrigin = session.Origin
+	op.bindDiagnosis(session)
 	e.shell = run
 	e.mu.Unlock()
 
@@ -1235,6 +1238,7 @@ func (e *Engine) recordRecoveredShellOperation(run *shellState, termination stri
 			e.evictOperationsLocked()
 		}
 		op = &operationState{ID: run.OperationID, Agent: run.Agent, Kind: "shell", CreatedAt: run.StartedAt}
+		op.diag = diagOperation{registration: e.nextRegistrationLocked(), epoch: run.Epoch, origin: run.Origin, sealed: true}
 		e.operations[run.OperationID] = op
 	}
 	op.State = OperationFinished

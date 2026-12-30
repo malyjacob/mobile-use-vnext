@@ -1198,10 +1198,11 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "diagnose",
-		description: "Inspect recurring failures or queue delays when status is not enough. {} separates historical_issues from current or recent problems. The latest 8 schedule and timeline entries are samples; truncated flags issue overflow or budget cuts; explicit O/P inspects one record (only active-session O/P renews lease). Check coverage and truncated; missing records cannot rule out execution.",
+		description: "Inspect the caller's current session, last ended session or retained records. Explicit O/P inspects one original record and renews only its live session. detail adds performance, stages, the last 8 completions and up to 8 cross-session schedule entries. Events are representative. Check coverage, stats.coverage and truncated. Missing records do not rule out execution.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
+    "detail": {"type":"boolean","description":"Include timings, stage distributions and timeline. Defaults to false."},
     "reference": {
       "type": "string",
       "minLength": 1,

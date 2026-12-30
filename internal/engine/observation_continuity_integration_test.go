@@ -1645,6 +1645,10 @@ func TestI03LateCandidateAndPreviewRejected(t *testing.T) {
 				if result != nil && result.Observation != nil && result.Observation.ID != "" {
 					t.Fatalf("%s/%s published a late O: %+v", route, mutation, result.Observation)
 				}
+				report := diagnosisForTest(t, h.engine, "Pi03"+route)
+				if report.Record == nil || report.Record.Observation != nil && report.Record.Observation.ID != "" || report.Record.References != nil && report.Record.References.Output != "" {
+					t.Fatal("late candidate entered diagnosis")
+				}
 				assertI03Guard(t, h, builder, before)
 				if len(h.device.taps) != 0 {
 					t.Fatalf("%s/%s dispatched input during rejected publication", route, mutation)

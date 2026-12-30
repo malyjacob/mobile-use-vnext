@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 79| HTTP
+    ICLI -->|HTTP + Bearer + Contract 80| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -119,7 +119,8 @@ stateDiagram-v2
 - 同一 `P` 重复到达仅返回原操作公开视图，绝不二次派发；`status(P)`、重复 `P` 与冻结结果不带 `observation`（原操作交付过观察时 `recovery` 退化为 `observe`/`P`）。
 - 5 种 `app` 变更的终态 `AppView` 在同一锁内定格（内存留存，服务重启不恢复；`find`/`list`/运行态/`work_deadline` 仅回 `app.kind`）。
 - 记录上限 `MaxOperations=256`，已封闭 `P` 集合上限 `512`（有正面未接纳证据返 `not_executed` + `request_closed=true`；记录已淘汰只剩封闭标记时 `end(P)` 返回 `409 operation_unknown` + `outcome=uncertain` + `request_closed=true`，不误关其他会话）。
-- 无参 `diagnose` 过滤本 Agent 未结束会话及其起点起的无归属操作，按 `(phase, code)` 去重问题并按完整窗口聚合 `error_counts`。无活动会话时汇总本人近期操作。历史收尾提示单列，调度和时间线正常滚动不触发截断。
+- `diagnose` 在引擎内按 Agent、会话代次与登记实例隔离。无引用优先本人当前会话，其次最近仍保留的已结束会话，最后回退到本人在册操作。登记时记录归属，首次权威终态合并计数、阶段时长与有界样本，查询时加入运行项。P 淘汰不扣减会话计数。统计只在内存中，退休记录压缩或删除时释放。
+- 观察发布前在锁外比较紧凑读树节点和去重引用，提交门禁通过后才把标量摘要关联到 P 和 O。O 的来源和认领关系按登记实例检查。P 不持有观察树。每个性能流按需维护最多 8192 个不同毫秒键的不可变 AVL 树。查询在锁内取得根、标量和有限样本，锁外计算分位、排序、裁剪并编码。统计不授予执行权，不参与恢复、续租判定和设备调度。
 
 ### app（统一应用生命周期）
 
@@ -424,7 +425,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.109.0` / 契约 `79` / versionCode `115`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.110.0` / 契约 `80` / versionCode `116`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

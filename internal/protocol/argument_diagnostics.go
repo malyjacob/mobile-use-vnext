@@ -37,7 +37,7 @@ type argumentObject map[string]jsontext.Value
 var argumentMembers = map[string]map[string]string{
 	"start":        {},
 	"status":       {"reference": "string"},
-	"diagnose":     {"reference": "string"},
+	"diagnose":     {"reference": "string", "detail": "bool"},
 	"observe":      {"reference": "string", "wait_ms": "int", "full": "bool", "image": "bool"},
 	"end":          {"reference": "string", "allow_borrowed": "bool"},
 	"keepalive":    {"reference": "string", "duration_minutes": "int"},

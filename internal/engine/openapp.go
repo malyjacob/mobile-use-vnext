@@ -318,7 +318,9 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 					Ownership: reuseOwnership,
 				}, dispatchErr)
 		}
+		startedDispatch := time.Now()
 		receipt, focusErr := e.dev.FocusTask(work.Ctx, reuse.TaskID)
+		e.finishStage(work, stageDispatch, startedDispatch)
 		e.recordUIReceipt(work, receipt)
 		if receipt == device.DispatchNotDispatched {
 			return e.finishOpenNotDispatched(work, op, session, app, reuse.TaskID, true)
@@ -361,7 +363,9 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 		return e.finishAppError(op, "dispatch",
 			&protocol.AppView{Kind: protocol.AppKindOpen, Package: app}, dispatchErr)
 	}
+	startedDispatch := time.Now()
 	launch, launchErr := e.dev.LaunchApp(work.Ctx, session.Display.ID, component)
+	e.finishStage(work, stageDispatch, startedDispatch)
 	e.recordUIReceipt(work, launch.Receipt)
 	if launch.Receipt == device.DispatchNotDispatched {
 		return e.finishOpenNotDispatched(work, op, session, app, 0, false)
@@ -714,7 +718,9 @@ func (e *Engine) finishOpenPrimary(work *workState, op *operationState, session 
 				Ownership: TaskShared, Reused: appBoolPtr(true),
 			}, dispatchErr)
 		}
+		startedDispatch := time.Now()
 		receipt, focusErr := e.dev.FocusTask(work.Ctx, reuse.TaskID)
+		e.finishStage(work, stageDispatch, startedDispatch)
 		e.recordUIReceipt(work, receipt)
 		if receipt == device.DispatchNotDispatched {
 			return e.finishOpenNotDispatched(work, op, session, app, reuse.TaskID, true)
@@ -752,7 +758,9 @@ func (e *Engine) finishOpenPrimary(work *workState, op *operationState, session 
 			Ownership: TaskShared,
 		}, dispatchErr)
 	}
+	startedDispatch := time.Now()
 	launch, launchErr := e.dev.LaunchApp(work.Ctx, 0, component)
+	e.finishStage(work, stageDispatch, startedDispatch)
 	e.recordUIReceipt(work, launch.Receipt)
 	if launch.Receipt == device.DispatchNotDispatched {
 		return e.finishOpenNotDispatched(work, op, session, app, 0, false)

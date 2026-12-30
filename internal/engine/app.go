@@ -92,13 +92,13 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 	}()
 	switch req.Kind {
 	case protocol.AppKindFind, protocol.AppKindList:
-		e.setOperationReference(op, referenceKind(req.Reference))
+		e.setOperationReference(op, referenceKind(req.Reference), req.Reference)
 		return e.appQuery(ctx, op, req)
 	case protocol.AppKindOpen:
-		e.setOperationReference(op, protocol.RecoveryReferenceO)
+		e.setOperationReference(op, protocol.RecoveryReferenceO, req.Reference)
 		return e.appOpen(ctx, op, req)
 	}
-	e.setOperationReference(op, protocol.RecoveryReferenceO)
+	e.setOperationReference(op, protocol.RecoveryReferenceO, req.Reference)
 	switch req.Kind {
 	case protocol.AppKindClaim:
 		return e.appClaim(ctx, op, req)
@@ -399,6 +399,7 @@ func (e *Engine) finishAppExecuted(work *workState, op *operationState, view *pr
 	public, phase := e.appPostObservation(work, op, true)
 	if public != nil {
 		result.Observation = public
+		e.diagnosisFailure(op, public)
 	}
 	if phase == "post_observation_failed" {
 		result.Recovery = e.finishAppOperation(op, OutcomeExecuted, "post_observation_failed", nil, view)
@@ -440,6 +441,7 @@ func (e *Engine) finishAppUncertainWorkAfter(work *workState, op *operationState
 	if work != nil {
 		if public, postPhase := e.appPostObservation(work, op, false); public != nil {
 			result.Observation = public
+			e.diagnosisFailure(op, public)
 			phase = postPhase
 		}
 	}
@@ -496,6 +498,7 @@ func (e *Engine) appQueryClosed(op *operationState, work *workState) *protocol.R
 			op.Outcome = ""
 			op.Error = apiErr.Public()
 			op.Recovery = nil
+			e.sealDiagnosisLocked(op)
 			e.recordSessionLastWorkLocked(op, apiErr.Code, op.FinishedAt)
 			e.logOpFinishedLocked(op, apiErr)
 		}
@@ -522,6 +525,7 @@ func (e *Engine) appQueryCancelled(op *operationState, phase string) *protocol.R
 		op.Outcome = ""
 		op.Error = nil
 		op.Recovery = nil
+		e.sealDiagnosisLocked(op)
 		e.recordSessionLastWorkLocked(op, "", op.FinishedAt)
 		e.logOpFinishedLocked(op, nil)
 	}

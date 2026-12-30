@@ -402,7 +402,7 @@ func TestResultToolSectionOrder(t *testing.T) {
 		OperationID: "P9", Outcome: "not_executed",
 		Shell:        &ShellView{Termination: "not_started"},
 		Notification: &NotificationView{State: "unavailable", Error: e.Public()},
-		Diagnosis:    &DiagnosisView{Summary: "s", Coverage: "own_records"},
+		Diagnosis:    &DiagnosisView{Summary: "s", Coverage: "own_records", Window: emptyDiagnosisWindow()},
 		MessageID:    "M1", Saved: &saved, Error: e.Public(),
 	}
 	got := string(marshal(t, result))

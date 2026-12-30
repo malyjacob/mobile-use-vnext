@@ -1777,7 +1777,7 @@ func TestDecodeResultTextDiagnosis(t *testing.T) {
 		"diagnosis.error_counts={\"no_safe_point\":2,\"uncertain\":1}\n" +
 		"diagnosis.timing_ms={\"total\":12}\n" +
 		"\n" +
-		"timeline v1 events=1\n" +
+		"timeline v2 events=1\n" +
 		"event {\"at\":\"22:00:00\",\"phase\":\"session\",\"code\":\"drift\"}\n" +
 		"end timeline\n" +
 		"end result\n"

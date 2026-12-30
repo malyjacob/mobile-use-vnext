@@ -105,7 +105,9 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 			halted = true
 			continue
 		}
+		startedDispatch := time.Now()
 		result, removeErr := e.dev.RemoveTask(work.Ctx, target.task.TaskID)
+		e.finishStage(work, stageDispatch, startedDispatch)
 		switch result.Receipt {
 		case device.DispatchTerminated:
 			if removeErr != nil {

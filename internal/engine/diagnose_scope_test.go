@@ -13,7 +13,7 @@ import (
 func diagnosisForTest(t *testing.T, e *Engine, reference string) *protocol.DiagnosisView {
 	t.Helper()
 	result, apiErr := e.Diagnose("agent", &protocol.DiagnoseRequest{
-		Reference: reference, HasRef: reference != "",
+		Reference: reference, HasRef: reference != "", Detail: true,
 	})
 	if apiErr != nil {
 		t.Fatalf("diagnose: %v", apiErr)
@@ -59,7 +59,7 @@ func TestDiagnoseOwnCurrentSession(t *testing.T) {
 		if len(view.Issues) != len(codes) || len(view.Timeline) != events || view.Truncated {
 			t.Fatalf("diagnosis scope: %+v, want %d events and codes %v", view, events, codes)
 		}
-		wantCounts := make(map[string]int, len(codes))
+		wantCounts := make(map[string]uint64, len(codes))
 		for _, code := range codes {
 			if !hasDiagnosisIssue(view, "admission", code) {
 				t.Fatalf("issues = %+v, missing %q", view.Issues, code)
@@ -75,7 +75,7 @@ func TestDiagnoseOwnCurrentSession(t *testing.T) {
 	original := diagnosisForTest(t, e, "PoldFailure")
 	if original.Coverage != "original_record" || original.Operation != "PoldFailure" || original.ErrorCounts != nil ||
 		!hasDiagnosisIssue(original, "admission", protocol.CodeOperationUnknown) ||
-		!hasDiagnosisIssue(original, "session", protocol.CodeSessionEnded) {
+		hasDiagnosisIssue(original, "session", protocol.CodeSessionEnded) {
 		t.Fatalf("old reference: %+v", original)
 	}
 
@@ -84,8 +84,9 @@ func TestDiagnoseOwnCurrentSession(t *testing.T) {
 	check(1, protocol.CodeSessionExists)
 
 	current.State = SessionEnded
-	check(5, protocol.CodeOperationUnknown, protocol.CodeDeviceBusy,
-		protocol.CodeSessionExists, protocol.CodeNotificationUnavailable)
+	current.EndedAt = started.Add(time.Minute)
+	current.StartedAt = started
+	check(2, protocol.CodeSessionExists, protocol.CodeNotificationUnavailable)
 }
 
 func TestDiagnoseOwnDeduplicatesRepeatedIssues(t *testing.T) {
@@ -112,7 +113,7 @@ func TestDiagnoseOwnDeduplicatesRepeatedIssues(t *testing.T) {
 	if first := view.Timeline[0].At; first != formatTimeUTC(time.Unix(3, 0)) {
 		t.Fatalf("earliest retained event = %q, want third event", first)
 	}
-	if want := map[string]int{protocol.CodeDeviceBusy: 10}; !maps.Equal(view.ErrorCounts, want) {
+	if want := map[string]uint64{protocol.CodeDeviceBusy: 10}; !maps.Equal(view.ErrorCounts, want) {
 		t.Fatalf("error_counts = %v, want %v", view.ErrorCounts, want)
 	}
 }
@@ -125,7 +126,7 @@ func TestDiagnoseOwnUniqueIssueOverflow(t *testing.T) {
 		protocol.CodeSessionExists, protocol.CodeSessionExpired, protocol.CodeTargetChanged,
 		protocol.CodeInvalidRequest, protocol.CodeDeviceUnavailable,
 	}
-	wantCounts := make(map[string]int)
+	wantCounts := make(map[string]uint64)
 	wantIssues := []protocol.DiagnosisIssue{{Phase: "availability", Code: protocol.CodeDeviceUnavailable}}
 	for i, code := range codes {
 		id := fmt.Sprintf("P%d", i)
@@ -173,23 +174,23 @@ func TestDiagnoseOwnErrorCountFallback(t *testing.T) {
 		"P5": {ID: "P5", Agent: "agent", State: OperationFinished, Outcome: OutcomeExecuted},
 	}}
 	view := diagnosisForTest(t, e, "")
-	if want := map[string]int{OutcomeUncertain: 2}; !maps.Equal(view.ErrorCounts, want) {
+	if want := map[string]uint64{OutcomeUncertain: 2}; !maps.Equal(view.ErrorCounts, want) {
 		t.Fatalf("error_counts = %v, want %v", view.ErrorCounts, want)
 	}
 }
 
 func TestDiagnoseBudgetTrimsCountsLast(t *testing.T) {
 	view := &protocol.DiagnosisView{
-		Summary: "记录到近期问题", Coverage: "own_records",
-		ErrorCounts:      map[string]int{protocol.CodeDeviceBusy: 10},
+		Summary: "记录到近期问题", Coverage: "own_records", Window: emptyWindowForBudget(),
+		ErrorCounts:      map[string]uint64{protocol.CodeDeviceBusy: 10},
 		HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}},
 		Issues: []protocol.DiagnosisIssue{
 			{Phase: "availability", Code: protocol.CodeDeviceUnavailable},
 			{Phase: "admission", Code: protocol.CodeDeviceBusy},
 		},
 		Timeline: []protocol.DiagnosisEvent{
-			{At: "2026-11-28T00:00:00Z", Phase: "observe", Code: protocol.CodeDeviceBusy},
-			{At: "2026-11-28T00:00:01Z", Phase: "observe", Code: protocol.CodeDeviceBusy},
+			{At: "2026-11-28T00:00:00Z", Tool: "observe", OperationID: "P1", Retained: new(true), Error: protocol.CodeDeviceBusy},
+			{At: "2026-11-28T00:00:01Z", Tool: "observe", OperationID: "P1", Retained: new(true), Error: protocol.CodeDeviceBusy},
 		},
 	}
 	full, err := protocol.JSON(view)
@@ -207,10 +208,10 @@ func TestDiagnoseBudgetTrimsCountsLast(t *testing.T) {
 		drop func()
 	}{
 		{"first event", func() { want.Timeline = want.Timeline[1:] }},
-		{"second event", func() { want.Timeline = want.Timeline[1:] }},
+		{"second event", func() { want.Timeline = nil }},
 		{"historical issue", func() { want.HistoricalIssues = nil }},
 		{"last issue", func() { want.Issues = want.Issues[:1] }},
-		{"first issue", func() { want.Issues = nil }},
+
 		{"counts", func() { want.ErrorCounts = nil }},
 	}
 	for _, step := range steps {
@@ -242,24 +243,27 @@ func TestDiagnoseHistoryScope(t *testing.T) {
 	e.operations["Pother"] = &operationState{Agent: "other", State: OperationFinished, Error: &protocol.Error{Code: "foreign"}}
 	check := func(summary string, issues, history int) {
 		t.Helper()
-		d := e.diagnoseOwnLocked("agent", now)
+		q := diagnosisQuery{d: &protocol.DiagnosisView{}, now: now}
+		q.windowLocked(e, "agent")
+		q.projectWindow()
+		d := q.d
 		if d.Summary != summary || len(d.Issues) != issues || len(d.HistoricalIssues) != history || d.HistoricalIssues[0].Code != "retired_cleanup_dropped" || d.Truncated || len(d.ErrorCounts) != 0 {
 			t.Fatalf("unexpected diagnosis %+v", d)
 		}
 	}
-	check("当前会话未记录到问题", 0, 1)
+	check("当前会话（统计不完整）中没有操作", 0, 1)
 	e.operations["P2"] = &operationState{ID: "P2", Agent: "agent", State: OperationRunning, Kind: "observe", CreatedAt: now}
-	check("当前会话有操作仍在进行", 0, 1)
+	check("当前会话（统计不完整）有操作仍在进行", 0, 1)
 	e.cleanup = &cleanupState{State: protocol.CleanupUnconfirmed}
-	check("当前会话记录到问题", 1, 1)
+	check("当前会话（统计不完整）存在可用性或收尾问题", 1, 1)
 	e.session.State = SessionEnded
-	check("当前无活动会话，仍有操作在进行", 0, 2)
+	check("最近结束的会话（统计不完整）有操作仍在进行", 0, 2)
 	delete(e.operations, "P2")
-	check("当前无活动会话，近期未记录到问题", 0, 2)
+	check("最近结束的会话（统计不完整）中没有操作", 0, 2)
 	e.cleanup.State = protocol.CleanupPending
-	check("当前无活动会话，近期未记录到问题", 0, 1)
+	check("最近结束的会话（统计不完整）中没有操作", 0, 1)
 	e.cleanup.Error = &protocol.Error{Code: "execution_unconfirmed"}
-	check("当前无活动会话，近期未记录到问题", 0, 2)
+	check("最近结束的会话（统计不完整）中没有操作", 0, 2)
 	e.deviceReady = false
-	check("当前无活动会话，近期记录到问题", 1, 2)
+	check("最近结束的会话（统计不完整）存在可用性或收尾问题", 1, 2)
 }

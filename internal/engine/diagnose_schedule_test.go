@@ -104,7 +104,7 @@ func TestDiagnoseScheduleTransitions(t *testing.T) {
 	if !(w.AcquireSeq < r.EnqueueSeq && r.EnqueueSeq < w.ReleaseSeq && w.ReleaseSeq < r.AcquireSeq && r.AcquireSeq < r.ReleaseSeq) || r.WaitMS != 13 || r.ExitSeq != 0 {
 		t.Fatalf("order: %+v", own.Schedule)
 	}
-	foreign, _ := e.Diagnose("other", nil)
+	foreign, _ := e.Diagnose("other", &protocol.DiagnoseRequest{Detail: true})
 	exit := foreign.Diagnosis.Schedule[0]
 	if exit.ExitSeq <= r.ReleaseSeq || exit.AcquireSeq != 0 || exit.WaitMS != 1000 || exit.ExitReason != "cancelled" {
 		t.Fatalf("exit: %+v", exit)
@@ -121,12 +121,12 @@ func TestDiagnoseScheduleLimit(t *testing.T) {
 		e.scheduleReleaseLocked(op)
 	}
 	e.mu.Unlock()
-	e.session = &sessionState{State: SessionActive, Origin: "Pnew", Agent: "agent", StartedAt: time.Now()}
+	e.session = &sessionState{State: SessionActive, Mode: "virtual", Origin: "Pnew", Agent: "agent", StartedAt: time.Now()}
 	d := diagnosisForTest(t, e, "")
 	if d.Truncated || len(d.Schedule) != 8 || d.Schedule[0].OperationID != "P9" || d.Schedule[7].OperationID != "P2" || len(diagnosisForTest(t, e, "P0").Schedule) != 1 {
 		t.Fatalf("limit: %+v", d)
 	}
-	d.Timeline = []protocol.DiagnosisEvent{{At: "now", Phase: "snap"}}
+	d.Timeline = []protocol.DiagnosisEvent{{At: "2026-12-30T00:00:00Z", Tool: "snap", OperationID: "P1", Retained: new(true)}}
 	raw, _ := protocol.JSON(d)
 	trimDiagnosisBudget(d, len(raw)-1)
 	if !d.Truncated || len(d.Schedule) != 7 || d.Schedule[6].OperationID != "P3" || len(d.Timeline) != 1 {

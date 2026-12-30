@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `79`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `80`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 79`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 80`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
@@ -700,7 +700,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 可选顶层对象 [`install`](control-protocol.md#安装预留) 只用于申请和释放安装预留。请求携带该对象时，成功响应返回同序号的 `install` 回执。更新检查和后台下载不改变普通心跳。
 
 控制 App 自适应心跳同步接口（常规 1000ms，虚拟屏预览可见且活跃时 250ms），完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"79"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"80"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 标题与正文 UTF-8 字节合计）、`preview_hud`（必填受控数组，最多 8 条虚拟屏预览画布操作轨迹，空时为 `[]`，不影响 `control.revision`）、仅在匹配有效可见虚拟屏时返回的 `preview_content` 与条件性 `stop`、`install` 确认。[预览画布的内容状态](control-protocol.md#预览画布的内容状态)与 `preview_hud` 均不改变 `/api/*` 请求、响应字段或 MCP 工具目录。
 
 ---
@@ -716,7 +716,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"79","service_instance_id":"…","release_version":"0.109.0"}
+{"status":"ok","contract_version":"80","service_instance_id":"…","release_version":"0.110.0"}
 ```
 
 ---
@@ -1056,18 +1056,43 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 
 ### `POST /api/diagnose`
 
-可选 `diagnosis.schedule` 按最后调度转换倒序列出本 Agent 最近至多 8 个 P，不受当前会话起点限制。指定本人 P 时只列该项，指定 O 不列。只保留内存操作记录，超预算先裁最旧项。每项包含 `operation_id`、`tool`、`wait_ms`。按适用性返回 find 的 `cache_hit`、入队时的 `queue_depth` 和 `enqueue_seq`、取位 `acquire_seq`、释放 `release_seq`、未取位退出 `exit_seq` 与 `exit_reason`（如 queue_full、queue_timeout、cancelled 或公开错误码）。序号仅在同一服务实例内比较，不作授权依据。
+请求只允许可选的 `reference`（本人 O/P）和 `detail`（布尔，默认 false）。查询不分配 P、不占工作位、不读设备，不产生 `recovery`。仅显式引用定位到本人当前未过期活动会话时续租。诊断不返回树、图片、命令、正文或原始错误消息。
 
 ```json
-{}
-{"reference":"O2"}
+{"reference":"P3439_285","detail":true}
 ```
 
-- **无参**：返回 `coverage=own_records`。有本 Agent 未结束会话（含启动中）时，操作窗口只含该会话及自其起点起创建的本人无归属操作。无活动会话时汇总本 Agent 保留的近期操作。`summary` 标明窗口，按裁剪前主组有问题、有运行中操作、未记录到问题的优先级生成。有计时数据时返回 `timing_ms`。`timeline` 列出最近至多 8 条运行或失败事件，无事件时省略。
-- **主组**：`issues` 必出，依次列出当前可用性问题、当前未结束会话的收尾问题、窗口内由新到旧的操作问题。按 `(phase, code)` 去重，最多 8 项。可选 `error_counts` 按完整操作窗口统计已结束的失败或不确定操作，不计独立收尾提示和可用性问题。
-- **历史收尾**：仅无参可带 `historical_issues`，空时省略。按序列出全局曾淘汰未确认收尾记录的匿名提示 `retired_cleanup_dropped`（不指明 Agent 或会话）和本人最近会话已结束时的收尾问题。后者优先用收尾错误码，没有错误且状态为 `unconfirmed` 时用 `cleanup_unconfirmed`。当前会话存在时不另查旧会话。数组含 1–2 个不同的 `{"phase":"cleanup","code":"非空错误码"}`，不占主组名额，不影响摘要。
-- **无参截断**：仅当不同主组问题超过 8 项，或诊断对象超过 16 KiB 而发生裁剪，才置 `truncated=true`。按需依次删最旧调度、最旧时间线、历史组末项、主组末项、整个计数表。调度和时间线正常滚动、问题去重均不触发截断。`false` 不保证覆盖已淘汰记录。
-- **指定 `O`/`P`**：仅查原归属（不返回 `error_counts`；未知/他人引用返回 `coverage=record_unavailable`，无顶层 error；显式引用定位到当前未过期活动会话时按 20min 续租，无参查询不续租）。永不返回树、日志或正文。
+`diagnosis` 必含 `summary`、`coverage`、`truncated`、`issues`（无问题时为 `[]`）。已知的零和 false 保留，不适用字段省略。计数映射省略零项。诊断中所有节点引用最长 **64 字节**。时间点使用带偏移的 RFC 3339，时长为非负整数毫秒。
+
+| coverage | 范围 |
+| --- | --- |
+| `session` | 本人 starting 或 active 会话，包括登记时处于该窗口的本人无归属 P |
+| `last_session` | 无活动会话时取本人仍可定位的最近结束会话，按结束时间、代次降序，经过时间止于结束 |
+| `own_records` | 无可定位会话时汇总本人保留的 P，可为空 |
+| `original_record` | 指定本人 P 或 O，关联事实限于原归属，不使用新会话补全 |
+| `record_unavailable` | 未知、淘汰及他人引用同样返回成功查询，只有固定摘要、覆盖范围、false 截断标志和空问题数组 |
+
+#### 会话与保留窗口
+
+`stats.coverage` 为 `full_session`（本进程全程累计）、`partial_session`（会话统计不完整）或 `retained_records`（仅在册记录）。`session` 有归属时包含 origin、state、mode、elapsed_ms，结束时含 reason。详细模式增加 started、ended 和 `timing_ms` 中适用的 service_uptime、session_elapsed、cleanup（仅尚未完成的收尾）。`cleanup` 列出已有 state、exec、tasks、recents、display。
+
+- `operations` 含 total、retained、finished、running、errors、uncertain、partial。total 为 finished 与 running 之和。按实际登记计 `tools`，重复调用不重复登记。errors 只计有错误的完成 P，`error_counts` 也计无错误码的 uncertain。`warning_counts` 按每 P 每码一次。主问题按可用性、当前收尾、近期不同失败排序，按 phase 与 code 去重，最多 8 项。历史收尾提示 `historical_issues` 最多 2 项。详细模式或发生淘汰时给 `retention`，含本人会话保留的 O 数和全程统计的 P 淘汰数。
+- `wait` 按实际等待结果计 total、timeout，按 met、unmet、unknown 和缺失条件区分超时。超时本身不增加错误。`observation` 分 published、complete、partial 和 failed，仅发布项进入质量统计 `quality`。执行、等待、观察和收尾分别表达。
+- 详细模式按适用性给出 `actions`、`app_actions`、`wait_breakdown`、`wait_ms`、`quality_stop`、`tree`、`visual`、`nodes`、`identity`、`scroll`、`text`、`auto_recovery`、`watch`、`cache`。节点数包含无引用节点，身份按相邻同显示代次紧凑树中非空 Ref 的去重集合比较，分别累计交集、新增和消失。折叠链不重复计。`queue` 统计本窗口入队、超时、拒绝和实际排队时长，默认仅在排队或拒绝时返回。
+- `performance_ms` 汇总已完成 P 的 p50、p95、max。分位取向上取整的秩，每流保留 8192 种毫秒值。超限后仍统计总数、总和、最大值和已有键，标记 `metric_limited` 及 `overflow_count`。把超限样本分别置于其最小、最大位置计算秩，相同则给单值，否则给该分位的 `_lower_ms` 和 `_upper_ms`。算术溢出按 uint64 饱和，置 `arithmetic_limited` 并降级全程覆盖。
+- 详细 `performance` 先 all 后工具字典序，`stages` 按 queue、revalidate、dispatch、settle、capture、projection、image、wait、watch 排列。每个阶段按 P 累计后取整，count 为有该阶段的完成 P 数，calls 为完成区段数，avg 向下取整。阶段可嵌套。`slowest` 取耗时最长 5 项，同值优先较新完成者。
+- `events` 按种类、工具、分支、码、原因和条件分组，最多保留 32 组。按执行不确定或部分执行、观察失败与关键警告、操作或附加连拍失败、等待超时与观察不完整、其他警告的顺序选出默认 8 或详细 16 组，按完成顺序展示。超过组容量标记 `events_limited`，count 仅表示连续保留期间的次数。详细 `timeline` 独立列最近 8 个真实终态，含正常完成。全程按完成序号排列，保留记录回退按完成时间与 ID 排列。
+
+详细查询的可选 `diagnosis.schedule` 按最后调度转换倒序列出本 Agent 最近至多 8 个 P，不受当前会话起点限制。指定本人 P 时只列该项，默认仅在排队或异常时列出，指定 O 不列。只保留内存操作记录，超预算先裁最旧项。每项包含 `operation_id`、`tool`、`wait_ms`。按适用性返回 find 的 `cache_hit`、入队时的 `queue_depth` 和 `enqueue_seq`、取位 `acquire_seq`、释放 `release_seq`、未取位退出 `exit_seq` 与 `exit_reason`（如 queue_full、queue_timeout、cancelled 或公开错误码）。序号仅在同一服务实例内比较，不作授权依据。
+
+#### 指定原记录
+
+- P 的 `operation` 为原编号，`operation_info` 给出工具、分支、状态、阶段与核实的归属。按事实返回 `outcome`、`input.claimed`、`references.input/output`、`text_input`、`scroll`、`auto_recovery`、`wait`、`watch`、`act_watch`、`warnings`、`error`。原操作错误不改变查询成功状态。默认计时有 operation、queue_wait、wait。详细模式增加会话与服务计时、适用的 session_offset、创建与完成时间、有效 `wait_plan`、等待匹配引用、各阶段 calls 和 elapsed。冻结时缺失阶段可标 `operation_info.stages_partial`。
+- O 的 `observation` 给出 id、origin、revision、status，`source` 标明来源 P、工具和分支。`capture.age_ms` 表示采集年龄。详细模式增加采集时间、屏幕和生命周期时间。`lifecycle.state` 与 claimed_by 表示历史关系，输入资格查 `status(O)`。
+- P 保留已交付的观察摘要。O 淘汰后按 P 仍可读，详细模式显示 `observation.retained=false`。按事实给出质量、图片缺失、树格式和变化、视觉变化。P 默认树摘要只给 tree_change。详细模式区分 delta 基线 base 与上次可比观察 previous，提供节点数、`comparison` 与 `identity`。详细时间线只列原记录和已知会话边界。
+- 历史 P 的可查性按本人、编号和原登记实例核实。P 输入给 `input_retained`，认领者给 `claimed_by_retained`，来源失效时两种密度均给 `source.retained=false`。同名新登记不恢复旧关系。
+
+诊断对象最大 16 KiB。正常滚动和淘汰不置 `truncated`，问题超限或预算删项才置位。汇总依次裁去最旧调度、最旧时间线、慢操作尾项、低优先级事件、阶段和工具性能尾项、身份与节点、详细专项组、历史提示、次要问题、警告及错误计数。P 详情先裁匹配引用组及调度，保留等待条件、总数和耗时。结构化与文本从同一份结果投影。
 
 ### `POST /api/app`
 
@@ -1215,4 +1240,4 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 维护证据与日志导出端点
 
 - **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
-- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 79` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 80` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。

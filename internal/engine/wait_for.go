@@ -100,7 +100,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 		return duplicate, nil
 	}
 	defer func() { e.applyFrozenResult(op, &finalResult) }()
-	e.setOperationReference(op, referenceKind(req.Reference))
+	e.setOperationReference(op, referenceKind(req.Reference), req.Reference)
 	if apiErr := req.ValidateOptions(); apiErr != nil {
 		return e.finishObserveError(op, "admission", apiErr), nil
 	}
@@ -109,6 +109,9 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 		return e.finishObserveError(op, "admission", matcherErr), nil
 	}
 
+	e.mu.Lock()
+	op.diag.plan = diagnosisPlan(req)
+	e.mu.Unlock()
 	e.setControlActivity(op, controlWaitActivity(req))
 	timeout := time.Duration(req.TimeoutSeconds) * time.Second
 	work, forceFull, admissionErr := e.acquireWaitWork(op, agent, req.Reference, ctx, timeout)
@@ -171,6 +174,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 		// published, so no condition can be reported as matched on a frame.
 		result.Wait = wait
 		e.setOperationWait(op, wait)
+		e.diagnosisFailure(op, result.Observation)
 		result.Recovery = e.finishOperation(op, "", "failed", captureErr)
 		return result, nil
 	}
@@ -396,11 +400,15 @@ func (e *Engine) sampleWaitFrame(work *workState, session *sessionState,
 	}
 	frameCtx, cancel := context.WithDeadline(work.Ctx, deadline)
 	defer cancel()
+	startedCapture := time.Now()
 	cap, apiErr := e.readPollCapture(frameCtx, session)
+	e.finishStage(work, stageCapture, startedCapture)
 	if apiErr != nil {
 		return nil, frameCtx.Err() != nil, true
 	}
+	startedProjection := time.Now()
 	projection, projectErr := work.Projector.Preview(&cap)
+	e.finishStage(work, stageProjection, startedProjection)
 	if projectErr != nil {
 		return nil, false, true
 	}
@@ -501,7 +509,9 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	}
 	publication.quality = waitQualityOf(e.cfg.Wait, run, source)
 	if tree == nil {
+		startedImage := time.Now()
 		e.encodeImageForDisplay(attempt, effectiveDisplay)
+		e.finishStage(work, stageImage, startedImage)
 		if attempt.meta != nil {
 			attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 			attempt.meta.Base64 = encodeBase64(attempt.data)
@@ -519,7 +529,9 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 		return publication, coreErr
 	}
 
+	startedImage := time.Now()
 	e.encodeImageForDisplay(attempt, tree.capture.Display)
+	e.finishStage(work, stageImage, startedImage)
 	if attempt.meta != nil {
 		if staleErr := e.staleImage(attempt.source, tree.capture.CapturedAt); staleErr != nil {
 			attempt.meta, attempt.data = nil, nil

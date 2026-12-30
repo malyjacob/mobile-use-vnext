@@ -133,6 +133,8 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	e.ui, e.legacyUI = nil, nil
 	e.uiCheckpointReady = false
 	op.SessionOrigin = op.ID
+	session.diagnostics = newDiagLedger()
+	op.bindDiagnosis(session)
 	work.SessionEpoch = session.Epoch
 	e.baselines = nil
 	e.activeBaselineID = ""
@@ -308,6 +310,7 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 			op.InputState = protocol.RecoveryInputRetired
 		}
 		e.mu.Unlock()
+		e.diagnosisFailure(op, result.Observation)
 		result.Recovery = e.finishOperation(op, OutcomeExecuted, "first_observation_failed", nil)
 		return result, nil
 	}

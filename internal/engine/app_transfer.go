@@ -292,7 +292,9 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 			protocol.CodeDeviceUnavailable, "恢复账本不可用，任务未搬移"))
 	}
 
+	startedMove := time.Now()
 	result, moveErr := e.dev.MoveTask(work.Ctx, task.RootID, task.TaskID, session.Display.ID)
+	e.finishStage(work, stageDispatch, startedMove)
 	switch moveErr {
 	case nil:
 	default:
@@ -644,7 +646,9 @@ func (e *Engine) appHandoff(ctx context.Context, op *operationState, req *protoc
 			protocol.CodeDeviceUnavailable, "恢复账本不可用，任务未搬移"))
 	}
 
+	startedMove := time.Now()
 	result, moveErr := e.dev.MoveTask(work.Ctx, task.RootID, task.TaskID, 0)
+	e.finishStage(work, stageDispatch, startedMove)
 	if moveErr != nil && result.Receipt == device.DispatchNotDispatched {
 		e.setTransferState(transfer, TransferNotDispatched)
 		e.mu.Lock()
@@ -801,7 +805,9 @@ func (e *Engine) restoreHandoffForeground(work *workState, landed *device.Task) 
 		(foreground.TaskID == nil || *foreground.TaskID == landed.TaskID) {
 		return protocol.ForegroundRestoreConfirmed
 	}
+	startedDispatch := time.Now()
 	receipt, focusErr := e.dev.FocusTask(work.Ctx, landed.TaskID)
+	e.finishStage(work, stageDispatch, startedDispatch)
 	if focusErr != nil || receipt != device.DispatchTerminated {
 		return protocol.ForegroundRestoreUnconfirmed
 	}

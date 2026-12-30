@@ -40,7 +40,7 @@ func (e *Engine) KeepaliveCtx(ctx context.Context, agent, p string, req *protoco
 		// second time and never replays device work.
 		return duplicate, nil
 	}
-	e.setOperationReference(op, referenceKind(req.Reference))
+	e.setOperationReference(op, referenceKind(req.Reference), req.Reference)
 	e.mu.Lock()
 	// Expiry admission and replacement share the application instant. A request
 	// that arrived before expiry cannot renew after waiting past that boundary.

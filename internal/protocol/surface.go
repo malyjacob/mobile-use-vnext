@@ -2,7 +2,6 @@ package protocol
 
 import (
 	"encoding/json/jsontext"
-	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -170,8 +169,9 @@ func (r *KeepaliveRequest) EffectiveDurationMinutes() (int, *APIError) {
 	return r.DurationMinutes, nil
 }
 
-// DiagnoseRequest is diagnose(reference=None).
+// DiagnoseRequest is diagnose(reference=None, detail=false).
 type DiagnoseRequest struct {
+	Detail    bool
 	Reference string
 	HasRef    bool
 }
@@ -516,20 +516,25 @@ func decodeKeepalive(body []byte) (*KeepaliveRequest, *APIError) {
 	return req, nil
 }
 
-// DecodeDiagnose admits diagnose(reference).
+// DecodeDiagnose admits diagnose(reference=None, detail=false).
 func DecodeDiagnose(body []byte) (*DiagnoseRequest, *APIError) {
 	return decodeArguments("diagnose", body, decodeDiagnose)
 }
 
 func decodeDiagnose(body []byte) (*DiagnoseRequest, *APIError) {
 	var presence struct {
+		Detail    jsontext.Value `json:"detail"`
 		Reference jsontext.Value `json:"reference"`
 	}
 	var wire struct {
+		Detail    bool   `json:"detail"`
 		Reference string `json:"reference"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
+	}
+	if string(presence.Detail) == "null" {
+		return nil, Invalid("detail 必须是布尔值")
 	}
 	hasRef := len(presence.Reference) > 0
 	if hasRef && string(presence.Reference) == "null" {
@@ -540,7 +545,7 @@ func decodeDiagnose(body []byte) (*DiagnoseRequest, *APIError) {
 			return nil, err
 		}
 	}
-	return &DiagnoseRequest{Reference: wire.Reference, HasRef: hasRef}, nil
+	return &DiagnoseRequest{Detail: wire.Detail, Reference: wire.Reference, HasRef: hasRef}, nil
 }
 
 // ValidPackageName reports whether value is a syntactically valid Android
@@ -1156,219 +1161,6 @@ type InspectionContext struct {
 	Role      Role   `json:"role"`
 	Text      string `json:"text,omitzero"`
 	Shortened bool   `json:"shortened,omitzero"`
-}
-
-// DiagnosisView is the bounded diagnose report. It contains only controlled
-// phases, codes, times and coverage, never raw logs or user content.
-type DiagnosisView struct {
-	Summary          string
-	Issues           []DiagnosisIssue
-	HistoricalIssues []DiagnosisIssue
-	Schedule         []DiagnosisSchedule
-	ErrorCounts      map[string]int
-	TimingMS         map[string]int64
-	Timeline         []DiagnosisEvent
-	Coverage         string
-	Truncated        bool
-	Operation        string
-	Outcome          string
-}
-
-// DiagnosisIssue is one controlled phase/code pair.
-type DiagnosisIssue struct {
-	Phase string
-	Code  string
-}
-
-// DiagnosisEvent is one short ordered diagnostic event.
-type DiagnosisEvent struct {
-	At    string
-	Phase string
-	Code  string
-}
-
-// MarshalJSONTo writes the diagnosis object.
-func (d *DiagnosisView) MarshalJSONTo(enc *jsontext.Encoder) error {
-	if d == nil {
-		return writeNull(enc)
-	}
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return err
-	}
-	if err := writeName(enc, "summary"); err != nil {
-		return err
-	}
-	if err := writeString(enc, d.Summary); err != nil {
-		return err
-	}
-	if err := writeDiagnosisIssues(enc, "issues", d.Issues); err != nil {
-		return err
-	}
-	if len(d.HistoricalIssues) > 0 {
-		if err := validateHistoricalIssues(d.HistoricalIssues, d.Coverage); err != nil {
-			return err
-		}
-		if err := writeDiagnosisIssues(enc, "historical_issues", d.HistoricalIssues); err != nil {
-			return err
-		}
-	}
-	if len(d.Schedule) > 0 {
-		if err := writeName(enc, "schedule"); err != nil {
-			return err
-		}
-		if err := MarshalJSONTo(enc, d.Schedule); err != nil {
-			return err
-		}
-	}
-	if len(d.ErrorCounts) > 0 {
-		if err := writeName(enc, "error_counts"); err != nil {
-			return err
-		}
-		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-			return err
-		}
-		keys := make([]string, 0, len(d.ErrorCounts))
-		for key := range d.ErrorCounts {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if err := writeName(enc, key); err != nil {
-				return err
-			}
-			if err := writeInt(enc, d.ErrorCounts[key]); err != nil {
-				return err
-			}
-		}
-		if err := enc.WriteToken(jsontext.EndObject); err != nil {
-			return err
-		}
-	}
-	if len(d.TimingMS) > 0 {
-		if err := writeName(enc, "timing_ms"); err != nil {
-			return err
-		}
-		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-			return err
-		}
-		keys := make([]string, 0, len(d.TimingMS))
-		for key := range d.TimingMS {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if err := writeName(enc, key); err != nil {
-				return err
-			}
-			if err := writeInt64(enc, d.TimingMS[key]); err != nil {
-				return err
-			}
-		}
-		if err := enc.WriteToken(jsontext.EndObject); err != nil {
-			return err
-		}
-	}
-	if len(d.Timeline) > 0 {
-		if err := writeName(enc, "timeline"); err != nil {
-			return err
-		}
-		if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-			return err
-		}
-		for _, event := range d.Timeline {
-			if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-				return err
-			}
-			if err := writeName(enc, "at"); err != nil {
-				return err
-			}
-			if err := writeString(enc, event.At); err != nil {
-				return err
-			}
-			if err := writeName(enc, "phase"); err != nil {
-				return err
-			}
-			if err := writeString(enc, event.Phase); err != nil {
-				return err
-			}
-			if event.Code != "" {
-				if err := writeName(enc, "code"); err != nil {
-					return err
-				}
-				if err := writeString(enc, event.Code); err != nil {
-					return err
-				}
-			}
-			if err := enc.WriteToken(jsontext.EndObject); err != nil {
-				return err
-			}
-		}
-		if err := enc.WriteToken(jsontext.EndArray); err != nil {
-			return err
-		}
-	}
-	if err := writeName(enc, "coverage"); err != nil {
-		return err
-	}
-	if err := writeString(enc, d.Coverage); err != nil {
-		return err
-	}
-	if err := writeName(enc, "truncated"); err != nil {
-		return err
-	}
-	if err := writeBool(enc, d.Truncated); err != nil {
-		return err
-	}
-	if d.Operation != "" {
-		if err := writeName(enc, "operation_id"); err != nil {
-			return err
-		}
-		if err := writeString(enc, d.Operation); err != nil {
-			return err
-		}
-	}
-	if d.Outcome != "" {
-		if err := writeName(enc, "outcome"); err != nil {
-			return err
-		}
-		if err := writeString(enc, d.Outcome); err != nil {
-			return err
-		}
-	}
-	return enc.WriteToken(jsontext.EndObject)
-}
-
-func writeDiagnosisIssues(enc *jsontext.Encoder, name string, issues []DiagnosisIssue) error {
-	if err := writeName(enc, name); err != nil {
-		return err
-	}
-	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-		return err
-	}
-	for _, issue := range issues {
-		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-			return err
-		}
-		if err := writeName(enc, "phase"); err != nil {
-			return err
-		}
-		if err := writeString(enc, issue.Phase); err != nil {
-			return err
-		}
-		if err := writeName(enc, "code"); err != nil {
-			return err
-		}
-		if err := writeString(enc, issue.Code); err != nil {
-			return err
-		}
-		if err := enc.WriteToken(jsontext.EndObject); err != nil {
-			return err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndArray); err != nil {
-		return err
-	}
-	return nil
 }
 
 func writeInt64(enc *jsontext.Encoder, value int64) error {

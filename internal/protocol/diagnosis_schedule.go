@@ -97,8 +97,14 @@ func (s *DiagnosisSchedule) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
+func diagnosisWindow(coverage string) bool {
+	return coverage == "session" || coverage == "last_session" || coverage == "own_records"
+}
+
 func validateSchedule(items []DiagnosisSchedule, coverage, operation string) error {
-	if len(items) == 0 || len(items) > 8 || (coverage != "own_records" && (coverage != "original_record" || len(items) != 1 || items[0].OperationID != operation)) {
+	window := diagnosisWindow(coverage) && operation == ""
+	single := coverage == "original_record" && len(items) == 1 && operation != "" && items[0].OperationID == operation
+	if len(items) == 0 || len(items) > 8 || (!window && !single) {
 		return fmt.Errorf("invalid diagnosis.schedule scope or size")
 	}
 	for i, item := range items {

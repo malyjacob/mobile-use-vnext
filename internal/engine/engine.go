@@ -389,6 +389,7 @@ func WithImageEncoder(enc ImageEncoder) Option {
 // Engine is the single authority. All exported methods are safe for concurrent
 // use; device I/O always happens outside the state lock.
 type Engine struct {
+	registration       uint64
 	evidence           *evidenceSlot
 	evidenceGeneration uint64
 	scheduleSeq        uint64
@@ -551,16 +552,17 @@ type appState struct {
 }
 
 type sessionState struct {
-	Projector Projector
-	Origin    string
-	Agent     string
-	Mode      string
-	State     string
-	StartedAt time.Time
-	ExpiresAt time.Time
-	EndedAt   time.Time
-	Reason    string
-	Display   device.Display
+	diagnostics *diagLedger
+	Projector   Projector
+	Origin      string
+	Agent       string
+	Mode        string
+	State       string
+	StartedAt   time.Time
+	ExpiresAt   time.Time
+	EndedAt     time.Time
+	Reason      string
+	Display     device.Display
 	// lastAppGeometry is the geometry the control App last reported during the
 	// active session. Only a real change against it is allowed to write
 	// pendingAppGeometry, so a stale in-flight heartbeat can never roll a
@@ -629,6 +631,9 @@ type baselineState struct {
 }
 
 type observationState struct {
+	frame               *diagFrame
+	source              protocol.DiagnosisSource
+	sourceSeq, claimSeq uint64
 	// Set only on the request-local admission copy, never on a published O.
 	planningStopped   func() bool
 	SessionSnapshot   *protocol.Session
@@ -658,6 +663,7 @@ type observationState struct {
 }
 
 type operationState struct {
+	diag diagOperation
 	// RequestID and ObservationID are in-memory correlation identifiers for
 	// structured event logging. Neither appears on the wire or in the ledger.
 	RequestID          string

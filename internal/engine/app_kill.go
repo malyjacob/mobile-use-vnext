@@ -100,7 +100,9 @@ func (e *Engine) appKill(_ context.Context, op *operationState, req *protocol.Ap
 		return e.finishAppError(op, "dispatch", view, dispatchErr)
 	}
 
+	startedDispatch := time.Now()
 	result, _ := e.dev.ForceStopPackage(work.Ctx, final.Package, final.AndroidUserID)
+	e.finishStage(work, stageDispatch, startedDispatch)
 	confirmed := e.recordKillReceipt(work, op, epoch, display, final, result)
 	if result.Receipt == device.DispatchNotDispatched {
 		return e.finishAppError(op, "dispatch", view, e.killNotDispatchedError(work))

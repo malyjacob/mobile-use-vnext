@@ -9,7 +9,7 @@
 
 ---
 
-排查只读冲突时，先区分 queue_full、queue_timeout 与交付容量不足。用同一 Agent 的 `diagnose` 核对调度序号；前一项取位后、释放前出现另一项入队才说明真实重叠。详见[只读工作排队](interface.md#只读工作排队)。
+排查只读冲突时，先区分 queue_full、queue_timeout 与交付容量不足。用同一 Agent 的 `diagnose({"detail":true})` 核对调度序号；前一项取位后、释放前出现另一项入队才说明真实重叠。详见[只读工作排队](interface.md#只读工作排队)。
 
 ## 1. 环境与端口
 
@@ -55,9 +55,9 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.109.0` 和契约号 `"79"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.110.0` 和契约号 `"80"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
-- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 79` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
+- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 80` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
 ---
 
@@ -138,7 +138,7 @@ foreach ($mode in 'both','text','structured') {
 | **`503 display_unavailable`** | 无法探得目标 SFID，或首尾 SFID 不一致。确认会话显示可用后用新 `P` 重试。 |
 | **`503 image_stale`** | 末帧超出 15s 时效。用新 `P` 重试。 |
 | **`ledger_corrupt` / `ledger_unavailable`** | 检查 App 私有状态目录、存储空间与权限，**保留账本与现场**排查原因，勿随意删除。 |
-| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 79` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
+| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 80` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
 | **`409 target_changed`** | 按封闭 9 值 `details.reason` 与受控 `error.message` 判断。全部 7 种空间动作不再输出 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`；失败的零派发恢复尝试按时间顺序逐条写入 `act.auto_recovery` 日志（不含节点 `ref`）。首次响应附新 `O` 时用新 `O` + 新 `P` 重试；`details.blocking_refs`（至多 3 项）与瘦身 `details.candidates`（`{ref, relation, executable[, tap_confidence]}`，至多 4 项）仅在 `tap`/`long_press`/`text`/`scroll` 首次成功交付新 `O` 时出现，`status(P)` 与重复 `P` 不携带。`scroll` 候选保持遮罩/跨窗过滤与面积降序；非 `scroll` 候选按原目标语义、前景窗口、尺寸与距离排序，并按前景/其余分层过滤 ≥50% 屏巨型容器与 ≥4 倍包裹祖先。 |
 | **动作 `uncertain` 或传输漏收** | 收到 `uncertain` 时先读随附的新 O，传输漏收才用原 `P` 调 `status(P)` 查询。无新 O 时按结果给出的 `recovery` 入口核验现场，保留原动作事实，勿盲目重放。 |
 

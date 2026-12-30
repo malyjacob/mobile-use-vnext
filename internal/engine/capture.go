@@ -107,9 +107,10 @@ type imageAttempt struct {
 // goroutine never writes the attempt; the caller applies the outcome only at
 // the aggregation point after every STOP gate.
 type imageEncodeOutcome struct {
-	meta *protocol.ImageMeta
-	data []byte
-	err  error
+	elapsed time.Duration
+	meta    *protocol.ImageMeta
+	data    []byte
+	err     error
 	// rawErr is the exact encoder error before mapping to the public code.
 	rawErr error
 }
@@ -127,6 +128,7 @@ func (e *Engine) awaitImageEncode(ctx context.Context, work *workState,
 		if e.workRevoked(work) || ctx.Err() != nil {
 			return false
 		}
+		e.recordStage(work, stageImage, res.elapsed)
 		applyImageEncodeOutcome(attempt, res)
 		return true
 	case <-ctx.Done():
@@ -314,8 +316,9 @@ func (e *Engine) captureAndPublishWithOptions(ctx context.Context, work *workSta
 				quality := e.cfg.ImageQuality
 				maxBytes := e.cfg.MaxImageBytes
 				go func() {
+					encStart := time.Now()
 					meta, data, err := e.imaging.Encode(source, display, maxLong, quality, maxBytes)
-					ch <- imageEncodeOutcome{meta: meta, data: data, err: err, rawErr: err}
+					ch <- imageEncodeOutcome{elapsed: time.Since(encStart), meta: meta, data: data, err: err, rawErr: err}
 				}()
 			}
 			targetOK := e.verifyImageTarget(ctx, displayTarget(session.Display), probe.SFID)
@@ -379,7 +382,9 @@ func (e *Engine) captureAndPublishWithOptions(ctx context.Context, work *workSta
 	if errors.Is(attempt.rawErr, imaging.ErrGeometry) &&
 		!sameScreenGeometry(encodedDisplay, tree.capture.Display) {
 		attempt.err, attempt.rawErr = nil, nil
+		startedImage := time.Now()
 		e.encodeImageForDisplay(attempt, tree.capture.Display)
+		e.finishStage(work, stageImage, startedImage)
 	} else if attempt.meta != nil &&
 		!sameScreenGeometry(encodedDisplay, tree.capture.Display) {
 		attempt.meta, attempt.data = nil, nil
@@ -489,6 +494,10 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		e.mu.Unlock()
 		return nil, nil, stopped
 	}
+	prior := e.current
+	if prior != nil && (prior.SessionEpoch != currentSession.Epoch || prior.DisplayGeneration != currentSession.Display.Generation) {
+		prior = nil
+	}
 	nextRevision := currentSession.Revision + 1
 	// Snapshot the baselines usable by the revision being published. This is a
 	// non-mutating filter: a rejected acquisition must not prune a baseline
@@ -510,6 +519,11 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		}
 	}
 
+	var priorTree *protocol.ReadTree
+	if prior != nil {
+		priorTree = prior.Compact
+	}
+	nodeCount, comparison, identity := diagnosisNodes(work.Ctx, priorTree, tree.compact)
 	visualChange := ""
 	compactSame, fullSame := false, false
 	if previousObs != nil &&
@@ -523,6 +537,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 			visualChange = e.compareActionVisual(work, previousObs, tree, compactSame)
 		}
 	}
+	deltaStart := time.Now()
 	var candidates []baselineDeltaCandidate
 	if len(pool) > 0 {
 		e.setWorkPhase(work, phase+".baseline")
@@ -557,6 +572,9 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	}
 
 	sortBaselineDeltaCandidates(candidates)
+	if len(pool) > 0 {
+		e.finishStage(work, stageProjection, deltaStart)
+	}
 	if selection.actWait != nil {
 		if err := selection.actWait.prepare(tree.compact); err != nil {
 			return nil, nil, err
@@ -761,6 +779,18 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		Projection: tree.projection, Compact: tree.compact, Cost: tree.cost,
 		Status: ObservationReady, Full: delta == nil,
 	}
+	frame := &diagFrame{obs: protocol.DiagnosisObservation{ID: obs.ID, Status: status}, quality: quality, tree: protocol.DiagnosisTree{Format: "full", Nodes: nodeCount, TreeChange: publishedTreeChange}, comparison: comparison, identity: identity, visual: visualChange}
+	if delta != nil {
+		frame.tree.Format = "delta"
+		frame.tree.Base = delta.Base
+	}
+	if image != nil {
+		frame.obs.ImageMissing = new(image.Error != nil)
+		if image.Error != nil {
+			frame.obs.ImageError = image.Error.Code
+		}
+	}
+	e.commitDiagnosisFrameLocked(work, obs, prior, frame)
 	for _, victim := range victims {
 		delete(e.observations, victim.ID)
 	}
@@ -1275,6 +1305,7 @@ func (e *Engine) captureSettledTree(ctx context.Context, work *workState, sessio
 func (e *Engine) readCapture(ctx context.Context, work *workState, session *sessionState,
 	phase string) (device.Capture, *protocol.APIError) {
 	e.setWorkPhase(work, phase+".tree")
+	capStart := time.Now()
 	var cap device.Capture
 	var err error
 	if a, ok := ctx.Value(evidenceContextKey{}).(*evidenceAttempt); ok {
@@ -1288,6 +1319,7 @@ func (e *Engine) readCapture(ctx context.Context, work *workState, session *sess
 	} else {
 		cap, err = e.dev.Capture(ctx, session.Display)
 	}
+	e.finishStage(work, stageCapture, capStart)
 	if err != nil {
 		return device.Capture{}, protocol.NewError(503, protocol.CodeHierarchyFailed, "未能取得节点树")
 	}
@@ -1394,6 +1426,7 @@ func (e *Engine) projectCapture(work *workState, phase string, cap device.Captur
 }
 
 func (e *Engine) projectCaptureContext(ctx context.Context, work *workState, phase string, cap device.Capture) (*treeAttempt, *protocol.APIError) {
+	defer e.finishStage(work, stageProjection, time.Now())
 	e.setWorkPhase(work, phase+".project")
 	// Foreground-changed rejections can arrive here before identity matching.
 	if apiErr := prepareCaptureTap(ctx, &cap); apiErr != nil {
@@ -1490,7 +1523,9 @@ func (e *Engine) readImage(ctx context.Context, work *workState, phase string,
 	}
 	e.setWorkPhase(work, phase+".image")
 	imageCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	startedCapture := time.Now()
 	source, err := e.dev.CaptureImage(imageCtx, sfid)
+	e.finishStage(work, stageCapture, startedCapture)
 	cancel()
 	if err != nil || len(source.Data) == 0 {
 		attempt.err = protocol.NewError(503, protocol.CodeImageCapture, "未能读取目标屏幕截图")

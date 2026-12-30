@@ -119,7 +119,9 @@ func (e *Engine) readVisual(w *workState, q device.VisualRequest, end, treeTime 
 	if ctx.Err() != nil || time.Until(end) < time.Millisecond {
 		return empty, "budget"
 	}
+	startedCapture := time.Now()
 	s, err := e.visualSampler.SampleVisual(ctx, q)
+	e.finishStage(w, stageCapture, startedCapture)
 	if err == nil && ctx.Err() == nil && s.Track == device.VisualScreencap && q.Track != device.VisualGeometry &&
 		!e.verifyImageTarget(device.WithVisualProbe(ctx), target, q.Display.SFID) {
 		return empty, "invalid"

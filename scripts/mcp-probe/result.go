@@ -151,7 +151,10 @@ type diagnosisIssue struct {
 }
 
 type diagnosisView struct {
-	Operation        string           `json:"operation_id"`
+	Stats *struct {
+		Coverage string `json:"coverage"`
+	} `json:"stats"`
+	Operation        string           `json:"operation"`
 	Coverage         string           `json:"coverage"`
 	Issues           []diagnosisIssue `json:"issues"`
 	HistoricalIssues []diagnosisIssue `json:"historical_issues"`

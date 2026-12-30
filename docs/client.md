@@ -21,7 +21,7 @@ instance, err := c.Discover(ctx)
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
 - **动作编码**：Go 调用方使用 `ActRequest.Operation`。编码器把 `Operation.Type` 写入顶层 `kind`，其余动作参数与 `reference` 同级，保留目标、连拍与等待对象。
-- **契约与准入**：当前共同契约为 `"79"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"80"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -71,7 +71,7 @@ type Response struct {
 
 ### 结果分层要点
 
-- 无参诊断用 `Result.Diagnosis.HistoricalIssues` 读取历史收尾提示，主组始终在 `Issues`。调度与时间线只列最近样本，即使 `Truncated=false` 也不能据此排除更早的失败。
+- `DiagnoseRequest{Detail:true}` 请求详细诊断。指定引用时同时设置 `Reference` 和 `HasRef:true`。用 `Result.Diagnosis.Coverage` 判定范围，`Window` 为会话或保留记录汇总，`Record` 为单条 P/O 事实，记录不可用时两者均为空。两种结构在线上均直接展开到 `diagnosis`。历史收尾提示在 `HistoricalIssues`，当前问题在 `Issues`。样本正常轮转不触发 `Truncated`。
 - **`Result` 原样保留**：包含 `outcome`（`executed`/`not_executed`/`uncertain`/`partial`）、`phase`、`session`、`observation`、`inspection`、`app`、`shell`、`wait`、`watch`、`act_watch`、`notification`、`diagnosis`、`cleanup`、`error`、`recovery` 与条件性 `Result.auto_recovery`（`act` 零派发重验恢复进入派发时出现，规则见 [接口契约 §2](interface.md#2-结果分层与错误)）。客户端不改写主事实：`observation.status=failed` 的 503 仍是带完整 `Result` 的正常结构化响应。
 - **失败结果携带观察/上下文**：`act` 重验在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(retry, O, effective)`；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发）首次结果在活动会话且现场正常时携带新 `ready O`（重复 `P`/`status(P)`/冻结结果携带 `observe(P, retired)`，不带 `O`）。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
 - **核对疑似前缀与换行警告**。`Response.Result.Warnings`（最多 6 条）可包含 `Code="text_readback_mismatch"`、`Stage="verify"`、`Reason="suspected_decorated_prefix"` 与两项码点长度（写前提示态原文加请求全文），或 `Code="text_enter_newline"`、`Stage="submit"`、`Reason="newline_inserted"`（`submit="enter_key"` 后观察检测到单换行插入，无长度与 `refs`）。`accepted=true` 时的读回不符/不可用不再阻断提交；控件拒写返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`），并在活动会话下可能附带新 `ready O`。`uncertain` 首响交付带图的新 O 时，客户端同时返回结构化错误与 `Response.Image`，详见 §5。核对新观察，必要时用 `Snap` 补充画面。不得据此警告修剪正文或自动重发。

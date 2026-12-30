@@ -103,25 +103,70 @@ var rmfCompositeInventory = map[string]string{
 	"InspectionBlock":   "Context ContextTruncated Root Marks",
 	"InspectionMark":    "Kind Ref Hit",
 	"InspectionContext": "Relation Ref Role Text Shortened",
-	"DiagnosisIssue":    "Phase Code",
-	"DiagnosisEvent":    "At Phase Code",
-	"Error":             "Code Message Details",
-	"Quality":           "State Samples StopReason",
-	"Effect":            "State",
-	"Observation":       "Status ID Origin Revision CapturedAt ActionableUntil Quality Screen Foreground TreeChange VisualChange Tree Missing Image Error",
-	"Session":           "Origin State Mode Agent StartedAt ExpiresAt EndedAt Reason",
-	"NotificationView":  "State Error",
-	"Recovery":          "Entry Reference InputState Cause",
-	"Cleanup":           "State Execution Tasks Recents Display Error",
-	"DiagnosisView":     "Summary Issues HistoricalIssues Schedule ErrorCounts TimingMS Timeline Coverage Truncated Operation Outcome",
-	"DiagnosisSchedule": "OperationID Tool CacheHit QueueDepth WaitMS ExitReason EnqueueSeq AcquireSeq ReleaseSeq ExitSeq",
-	"AppView":           "Kind Items TaskItems HasItems Total HasTotal Truncated CapturedAt DisplayID Foreground Package TaskID Ownership Reused StatePreserved HasStatePreserved SourceDisplayID ForegroundRestore Tasks HasTasks Complete AndroidUserID SourceTaskID TargetTaskIDs HasTargetTaskIDs RemainingTaskIDs HasRemainingTaskIDs TargetPIDs KilledPIDs RemainingPIDs HasTargetPIDs HasKilledPIDs HasRemainingPIDs Restarted HasRestarted PackageState",
-	"TextInputView":     "Write Submit",
-	"WarningView":       "Code Stage Reason ExpectedLen ActualLen Refs",
-	"AutoRecoveryView":  "Strategy OriginalRef RecoveredRef Attempts",
-	"WaitResult":        "Trigger ObservationID Condition Matches Total TargetTotal Unknown UnknownTotal Truncated ElapsedMS",
-	"WatchResult":       "FPS RequestedFrames CapturedFrames DroppedFrames Cols Rows ElapsedMS FrameOffsetsMS",
-	"ActWatchResult":    "Status CaptureStartAfterActionMS CaptureToObservationMS Summary Error",
+
+	"Error":            "Code Message Details",
+	"Quality":          "State Samples StopReason",
+	"Effect":           "State",
+	"Observation":      "Status ID Origin Revision CapturedAt ActionableUntil Quality Screen Foreground TreeChange VisualChange Tree Missing Image Error",
+	"Session":          "Origin State Mode Agent StartedAt ExpiresAt EndedAt Reason",
+	"NotificationView": "State Error",
+	"Recovery":         "Entry Reference InputState Cause",
+	"Cleanup":          "State Execution Tasks Recents Display Error",
+
+	"DiagnosisView":           "Summary Issues HistoricalIssues Schedule ErrorCounts TimingMS Timeline Coverage Truncated Operation Outcome EventsLimited ArithmeticLimited Session Cleanup Stages Window Record",
+	"DiagnosisIssue":          "Phase Code",
+	"DiagnosisEvent":          "Seq At OperationID Tool Action Phase Code Outcome Error WaitTrigger Condition WarningCodes ObservationStatus Retained",
+	"DiagnosisSession":        "Origin State Mode ElapsedMS Reason Started Ended",
+	"DiagnosisCleanup":        "State Exec Tasks Recents Display",
+	"DiagnosisWindow":         "Stats Operations Retention Tools Actions AppActions WarningCounts Wait WaitBreakdown WaitMS Observation Quality QualityStop Tree Visual Nodes Identity Scroll Text AutoRecovery Watch Queue Cache PerformanceMS Performance Slowest Events",
+	"DiagnosisStats":          "Coverage",
+	"DiagnosisOperations":     "Total Retained Finished Running Errors Uncertain Partial",
+	"DiagnosisRetention":      "OperationsEvicted ObservationsRetained",
+	"DiagnosisWaitCounts":     "Total Timeout TimeoutMet TimeoutUnmet TimeoutUnknown TimeoutUnspecified",
+	"DiagnosisBreakdown":      "Standalone Attached Exists Absent Unique Stable Elapsed Timeout",
+	"DiagnosisWaitMS":         "Total Max",
+	"DiagnosisPublished":      "Published Complete Partial Failed",
+	"DiagnosisQualityCounts":  "Stable Unstable Unknown",
+	"DiagnosisTreeCounts":     "Full Delta Unchanged MatchedBase DetailOnly",
+	"DiagnosisVisualCounts":   "Major Minor Unchanged Unknown",
+	"DiagnosisNodes":          "Samples Min Avg Max",
+	"DiagnosisIdentityCounts": "Comparisons Retained Created Retired",
+	"DiagnosisScrollCounts":   "Total Observed NotObserved Unknown NotExecuted",
+	"DiagnosisTextCounts":     "Total SubmitRequested SubmitExecuted ReadbackMismatch EnterNewline",
+	"DiagnosisRecoveryCounts": "Total TransientRetry TextRebind ContainerRebind ScrollRebind",
+	"DiagnosisWatchCounts":    "Standalone Attached Complete Failed NotStarted Dropped",
+	"DiagnosisQueue":          "Queued Timeout Rejected WaitMS",
+	"DiagnosisCache":          "AppFindHits AppFindMisses",
+	"DiagnosisMetric":         "Tool Name Count Calls Elapsed Avg P50 P95 Max MetricLimited OverflowCount P50LowerMS P50UpperMS P95LowerMS P95UpperMS",
+	"DiagnosisSlow":           "OperationID Tool Action OperationMS Retained QueueWaitMS WaitMS SettleMS",
+	"DiagnosisRepresentative": "OperationID Tool Action Kind Code Reason Condition ElapsedMS Count Retained At",
+	"DiagnosisRecord":         "OperationInfo References Input Lifecycle TextInput Scroll AutoRecovery WaitPlan Wait Watch ActWatch Warnings Error Observation Source Capture Screen Quality Tree Comparison Identity Visual",
+	"DiagnosisOperation":      "Tool Action State Phase Origin StagesPartial",
+	"DiagnosisReferences":     "Input InputRetained Output",
+	"DiagnosisInput":          "Claimed",
+	"DiagnosisLifecycle":      "CreatedAt FinishedAt State ClaimedBy ClaimedByRetained RetiredAt ActionableUntil",
+	"DiagnosisText":           "Write Submit Method",
+	"DiagnosisScroll":         "Direction Amount Effect",
+	"DiagnosisPlan":           "Until Stable TimeoutMS",
+	"DiagnosisWait":           "Until Trigger Condition Total ElapsedMS ObservationID Matches TargetTotal Unknown UnknownTotal Truncated",
+	"DiagnosisBurst":          "Status CaptureStartAfterActionMS CaptureToObservationMS Summary Error",
+	"DiagnosisError":          "Phase Code Reason Scope Stage RetryParameter",
+	"DiagnosisObservation":    "ID Origin Revision Status Error Retained ImageMissing ImageError",
+	"DiagnosisSource":         "OperationID Tool Action Retained",
+	"DiagnosisCapture":        "AgeMS CapturedAt",
+	"DiagnosisScreen":         "Width Height Rotation Display",
+	"DiagnosisTree":           "Format Base Previous Nodes TreeChange",
+	"DiagnosisComparison":     "PreviousNodes NodeDelta",
+	"DiagnosisIdentity":       "Retained Created Retired",
+	"DiagnosisVisual":         "Change",
+	"DiagnosisSchedule":       "OperationID Tool CacheHit QueueDepth WaitMS ExitReason EnqueueSeq AcquireSeq ReleaseSeq ExitSeq",
+	"AppView":                 "Kind Items TaskItems HasItems Total HasTotal Truncated CapturedAt DisplayID Foreground Package TaskID Ownership Reused StatePreserved HasStatePreserved SourceDisplayID ForegroundRestore Tasks HasTasks Complete AndroidUserID SourceTaskID TargetTaskIDs HasTargetTaskIDs RemainingTaskIDs HasRemainingTaskIDs TargetPIDs KilledPIDs RemainingPIDs HasTargetPIDs HasKilledPIDs HasRemainingPIDs Restarted HasRestarted PackageState",
+	"TextInputView":           "Write Submit",
+	"WarningView":             "Code Stage Reason ExpectedLen ActualLen Refs",
+	"AutoRecoveryView":        "Strategy OriginalRef RecoveredRef Attempts",
+	"WaitResult":              "Trigger ObservationID Condition Matches Total TargetTotal Unknown UnknownTotal Truncated ElapsedMS",
+	"WatchResult":             "FPS RequestedFrames CapturedFrames DroppedFrames Cols Rows ElapsedMS FrameOffsetsMS",
+	"ActWatchResult":          "Status CaptureStartAfterActionMS CaptureToObservationMS Summary Error",
 }
 
 // TestResultFieldManifest is the completeness gate required by the proposal:
@@ -329,6 +374,14 @@ func TestCanonicalJSONCoversManifest(t *testing.T) {
 	missing := make([]string, 0)
 	for _, field := range manifest.fields {
 		path := field.wirePath
+		// The three metric positions have disjoint required and forbidden members.
+		switch path {
+		case "diagnosis.performance_ms.tool", "diagnosis.performance_ms.name", "diagnosis.performance_ms.count", "diagnosis.performance_ms.avg", "diagnosis.performance_ms.calls", "diagnosis.performance_ms.elapsed", "diagnosis.performance[*].name", "diagnosis.performance[*].calls", "diagnosis.performance[*].elapsed", "diagnosis.stages[*].tool":
+			if rmfJSONPathPresent(path, paths) {
+				t.Errorf("forbidden metric member %s", path)
+			}
+			continue
+		}
 		// Truncation is legal only below compact roots. Require absence at
 		// forbidden positions and exercise the wire fact on a compact child.
 		switch path {
@@ -751,6 +804,10 @@ func rmfAnalyzeManifest() rmfManifest {
 				if field.PkgPath != "" {
 					continue
 				}
+				if valueType == reflect.TypeOf(protocol.DiagnosisView{}) && (field.Name == "Record" || field.Name == "Window") {
+					scanValue(field.Type, wirePath, wirePath, stack)
+					continue
+				}
 				fieldWireName, ok := rmfFieldWireName(valueType, field)
 				if !ok {
 					continue
@@ -882,8 +939,7 @@ func rmfFieldWireName(owner reflect.Type, field reflect.StructField) (string, bo
 	switch goPath {
 	case "protocol.Result.StartOperation":
 		return "start_operation_id", true
-	case "protocol.DiagnosisView.Operation":
-		return "operation_id", true
+
 	case "protocol.AppView.TaskItems":
 		return "items", true
 	case "protocol.AppView.TargetTaskIDs":
@@ -1083,15 +1139,12 @@ func rmfResultFixtures() []rmfFixture {
 					{OperationID: "P1", Tool: "app.find", CacheHit: new(false), QueueDepth: 1, EnqueueSeq: 3, ExitSeq: 4, ExitReason: "cancelled"},
 					{OperationID: "P2", Tool: "snap", AcquireSeq: 1, ReleaseSeq: 2},
 				},
-				ErrorCounts: map[string]int{"no_safe_point": 2, "uncertain": 1},
-				TimingMS:    map[string]int64{"capture": 7, "encode": 3},
+				ErrorCounts: map[string]uint64{"no_safe_point": 2, "uncertain": 1},
+				TimingMS:    map[string]int64{"service_uptime": 7, "session_elapsed": 3},
 				Timeline: []protocol.DiagnosisEvent{
-					{At: "2026-11-10T00:00:03Z", Phase: "capture", Code: "complete"},
+					{At: "2026-11-10T00:00:03Z", Tool: "observe", OperationID: "P2", Phase: "finished", Retained: new(true)},
 				},
-				Coverage:  "request",
-				Truncated: false,
-				Operation: "P1",
-				Outcome:   "executed",
+				Coverage: "own_records", Window: manifestWindow(),
 			},
 			Cleanup: &protocol.Cleanup{
 				State:     protocol.CleanupPending,
@@ -1673,8 +1726,8 @@ func rmfResultFixtures() []rmfFixture {
 		},
 	}
 
-	return []rmfFixture{
-		{name: "diagnosis_history", result: protocol.Result{Diagnosis: &protocol.DiagnosisView{Summary: "own", Coverage: "own_records", Issues: []protocol.DiagnosisIssue{}, HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}}}}},
+	return append(diagnosisFixtures(), []rmfFixture{
+		{name: "diagnosis_history", result: protocol.Result{Diagnosis: &protocol.DiagnosisView{Summary: "own", Coverage: "own_records", Window: manifestWindow(), Issues: []protocol.DiagnosisIssue{}, HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}}}}},
 		{name: "act_warnings", result: protocol.Result{OperationID: "Pwarning", Outcome: "executed", Warnings: []protocol.WarningView{
 			{Code: "ambiguous_point", Refs: []string{"n1", "n2"}},
 			{Code: "text_focus_conflict", Stage: "focus", Reason: "multiple_focused_editors", Refs: []string{"n3"}},
@@ -1690,7 +1743,7 @@ func rmfResultFixtures() []rmfFixture {
 		staticNoSafeTrajectory,
 		autoRecoveryTransientRetry, autoRecoveryTextRebind, autoRecoveryContainerRebind,
 		autoRecoveryScrollRebind, autoRecoveryCoordinate, revalidateRejection,
-	}
+	}...)
 }
 
 // rmfInt64Ptr returns one int64 pointer for optional wire members.
@@ -1783,13 +1836,13 @@ func rmfDeterministicResult(iteration int) *protocol.Result {
 	rotate := iteration % len(keys)
 	details := make(map[string]any, len(keys))
 	timing := make(map[string]int64, len(keys))
-	counts := make(map[string]int, len(keys))
+	counts := make(map[string]uint64, len(keys))
 	children := make(map[string][]protocol.ReadChild, len(keys))
 	for offset := range keys {
 		key := keys[(offset+rotate)%len(keys)]
 		details[key] = values[key]
-		timing[key] = values[key]
-		counts[key] = int(values[key]) + 1
+		timing[map[string]string{"n1": "service_uptime", "n2": "session_elapsed", "n3": "cleanup"}[key]] = values[key]
+		counts[map[string]string{"n1": "device_busy", "n2": "uncertain", "n3": "no_safe_point"}[key]] = uint64(values[key]) + 1
 		children[key] = []protocol.ReadChild{{Rest: true, Except: []string{key + "0"}}}
 	}
 	for key, value := range rmfNoSafeTrajectoryDetails() {
@@ -1815,9 +1868,9 @@ func rmfDeterministicResult(iteration int) *protocol.Result {
 		Diagnosis: &protocol.DiagnosisView{
 			Issues:           []protocol.DiagnosisIssue{},
 			HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}},
-			ErrorCounts:      counts,
-			TimingMS:         timing,
-			Coverage:         "own_records",
+			Summary:          "own", Window: manifestWindow(), ErrorCounts: counts,
+			TimingMS: timing,
+			Coverage: "own_records",
 		},
 	}
 }
@@ -2042,6 +2095,10 @@ func v4ScanType(valueType reflect.Type, wirePath, coveredBy string, stack map[re
 		for index := 0; index < valueType.NumField(); index++ {
 			field := valueType.Field(index)
 			if field.PkgPath != "" {
+				continue
+			}
+			if valueType == reflect.TypeOf(protocol.DiagnosisView{}) && (field.Name == "Record" || field.Name == "Window") {
+				problems = append(problems, v4ScanType(field.Type, wirePath, wirePath, stack, table, manifest)...)
 				continue
 			}
 			fieldWireName, ok := rmfFieldWireName(valueType, field)

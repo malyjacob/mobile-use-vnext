@@ -93,7 +93,9 @@ func (e *Engine) runWatch(work *workState, op *operationState, fps float64, fram
 	}
 	e.setOperationPhase(op, "image")
 	e.setWorkPhase(work, "watch.image")
+	startedImage := time.Now()
 	sheet, grid, err := e.watchEncoder.EncodeContactSheet(cells, geometry)
+	e.finishStage(work, stageImage, startedImage)
 	if err != nil || len(sheet.Data) == 0 {
 		return fail(imageEncodeError(err))
 	}
@@ -121,6 +123,7 @@ func (e *Engine) runWatch(work *workState, op *operationState, fps float64, fram
 
 func (e *Engine) captureWatch(work *workState, sfid uint64, frames int, interval time.Duration,
 	geometry imaging.Geometry, grid imaging.Grid) ([]*image.RGBA, []int64, time.Time, *protocol.APIError) {
+	defer e.finishStage(work, stageWatch, time.Now())
 	cells := make([]*image.RGBA, 0, frames)
 	offsets := make([]int64, 0, frames)
 	var lastCapturedAt time.Time
@@ -141,7 +144,9 @@ func (e *Engine) captureWatch(work *workState, sfid uint64, frames int, interval
 			return nil, nil, time.Time{}, staleImageDisplay()
 		}
 		frameCtx, cancel := context.WithTimeout(work.Ctx, watchFrameTimeout)
+		startedCapture := time.Now()
 		source, err := e.dev.CaptureImage(frameCtx, sfid)
+		e.finishStage(work, stageCapture, startedCapture)
 		timedOut := errors.Is(frameCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)
 		cancel()
 		if work.Ctx.Err() != nil {
@@ -156,7 +161,9 @@ func (e *Engine) captureWatch(work *workState, sfid uint64, frames int, interval
 		if err != nil || source.CapturedAt.IsZero() {
 			continue
 		}
+		startedImage := time.Now()
 		cell, err := e.watchEncoder.DecodeCell(source.Data, geometry, grid)
+		e.finishStage(work, stageImage, startedImage)
 		if errors.Is(err, imaging.ErrGeometry) {
 			return nil, nil, time.Time{}, staleImageDisplay()
 		}

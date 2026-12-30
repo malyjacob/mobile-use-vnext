@@ -417,7 +417,9 @@ func (e *Engine) captureSample(ctx context.Context, work *workState, session *se
 		return nil, apiErr
 	}
 	readTook := time.Since(started)
+	startedProjection := time.Now()
 	projection, err := work.Projector.Preview(&cap)
+	e.finishStage(work, stageProjection, startedProjection)
 	if err != nil {
 		return nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
 	}
@@ -490,6 +492,7 @@ func (e *Engine) settleCaptureWithGuard(ctx context.Context, work *workState, se
 	if e.workRevoked(work) || ctx.Err() != nil {
 		return nil, stopped
 	}
+	defer e.finishStage(work, stageSettle, time.Now())
 	frame, apiErr := e.captureSample(ctx, work, session, phase, guard.enabled)
 	if apiErr != nil {
 		return nil, apiErr

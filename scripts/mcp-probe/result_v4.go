@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json/v2"
+	"github.com/malyjacob/mobile-use-vnext/internal/diagnosistext"
 	"regexp"
 	"strconv"
 	"strings"
@@ -349,7 +350,7 @@ func v4Split(rest string) ([]string, *checkError) {
 
 func isV4BlockHeader(line string) bool {
 	for _, prefix := range []string{
-		treeBlockPrefix, "inspect v5 ", "shell v2 ", "shell v1 ", "timeline v1 ",
+		treeBlockPrefix, "inspect v5 ", "shell v2 ", "shell v1 ",
 		"app_items v1 ", "app_tasks v1 ",
 	} {
 		if strings.HasPrefix(line, prefix) {
@@ -402,11 +403,6 @@ func (p *v4Parser) decodeBlock(lines []string, start int) (int, *checkError) {
 			return 0, failure
 		}
 		return decodeShellBlock(lines, start, p.object, p.seen)
-	case strings.HasPrefix(line, "timeline v1 "):
-		if failure := p.enter(22); failure != nil {
-			return 0, failure
-		}
-		return decodeTimelineBlock(lines, start, p.object, p.seen)
 	default:
 		return 0, failf("text_result_block_unknown")
 	}
@@ -654,41 +650,6 @@ func (p *v4Parser) decodeLine(lines []string, index int) (int, *checkError) {
 			return 0, failure
 		}
 		p.recordWaitNoteFacts(line)
-	case strings.HasPrefix(line, "diagnosis.issues="):
-		if failure := p.enter(21); failure != nil {
-			return 0, failure
-		}
-		if failure := p.decodeJSONField(line, "diagnosis.issues=", []string{"diagnosis", "issues"}); failure != nil {
-			return 0, failure
-		}
-	case strings.HasPrefix(line, "diagnosis.historical_issues="):
-		if failure := p.enter(21); failure != nil {
-			return 0, failure
-		}
-		if failure := p.decodeJSONField(line, "diagnosis.historical_issues=", []string{"diagnosis", "historical_issues"}); failure != nil {
-			return 0, failure
-		}
-	case strings.HasPrefix(line, "diagnosis.schedule="):
-		if failure := p.enter(21); failure != nil {
-			return 0, failure
-		}
-		if failure := p.decodeJSONField(line, "diagnosis.schedule=", []string{"diagnosis", "schedule"}); failure != nil {
-			return 0, failure
-		}
-	case strings.HasPrefix(line, "diagnosis.error_counts="):
-		if failure := p.enter(21); failure != nil {
-			return 0, failure
-		}
-		if failure := p.decodeDiagnosisErrorCounts(line); failure != nil {
-			return 0, failure
-		}
-	case strings.HasPrefix(line, "diagnosis.timing_ms="):
-		if failure := p.enter(21); failure != nil {
-			return 0, failure
-		}
-		if failure := p.decodeJSONField(line, "diagnosis.timing_ms=", []string{"diagnosis", "timing_ms"}); failure != nil {
-			return 0, failure
-		}
 	case strings.HasPrefix(line, "diagnosis "):
 		if failure := p.enter(21); failure != nil {
 			return 0, failure
@@ -696,6 +657,33 @@ func (p *v4Parser) decodeLine(lines []string, index int) (int, *checkError) {
 		if failure := p.decodeDiagnosis(line); failure != nil {
 			return 0, failure
 		}
+		for _, row := range lines[index+1:] {
+			if !strings.HasPrefix(row, "diagnosis.") {
+				break
+			}
+			if strings.HasPrefix(row, "diagnosis.error_counts=") {
+				if failure := p.decodeDiagnosisErrorCounts(row); failure != nil {
+					return 0, failure
+				}
+			}
+		}
+		body, next, err := diagnosistext.Body(lines, index+1)
+		if err != nil {
+			return 0, failf("text_result_diagnosis_invalid")
+		}
+		for k, b := range body {
+			if k == "error_counts" {
+				continue
+			}
+			v, err := decodeExactJSON(b)
+			if err != nil {
+				return 0, failf("text_result_diagnosis_invalid")
+			}
+			if failure := p.set([]string{"diagnosis", k}, v); failure != nil {
+				return 0, failure
+			}
+		}
+		return next, nil
 	case strings.HasPrefix(line, "cleanup.error.details="):
 		if failure := p.enter(23); failure != nil {
 			return 0, failure
@@ -1998,7 +1986,7 @@ func (p *v4Parser) decodeDiagnosis(line string) *checkError {
 	if failure != nil {
 		return failure
 	}
-	order := map[string]int{"summary": 0, "coverage": 1, "truncated": 2, "op": 3, "outcome": 4}
+	order := map[string]int{"summary": 0, "coverage": 1, "truncated": 2, "events_limited": 3, "arithmetic_limited": 4, "op": 5, "outcome": 6}
 	last := -1
 	seen := make(map[string]bool, 5)
 	for _, token := range tokens {
@@ -2028,18 +2016,18 @@ func (p *v4Parser) decodeDiagnosis(line string) *checkError {
 			if failure := p.set([]string{"diagnosis", "coverage"}, value); failure != nil {
 				return failure
 			}
-		case "truncated":
+		case "truncated", "events_limited", "arithmetic_limited":
 			if value != "true" && value != "false" {
 				return failf("text_result_diagnosis_invalid", field("field", key))
 			}
-			if failure := p.set([]string{"diagnosis", "truncated"}, value == "true"); failure != nil {
+			if failure := p.set([]string{"diagnosis", key}, value == "true"); failure != nil {
 				return failure
 			}
 		case "op":
 			if !validReference(value, 'P') {
 				return failf("text_result_diagnosis_invalid", field("field", key))
 			}
-			if failure := p.set([]string{"diagnosis", "operation_id"}, value); failure != nil {
+			if failure := p.set([]string{"diagnosis", "operation"}, value); failure != nil {
 				return failure
 			}
 		case "outcome":

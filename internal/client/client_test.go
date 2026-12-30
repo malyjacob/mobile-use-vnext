@@ -1565,7 +1565,7 @@ func TestStatusEncodingAndNoOperation(t *testing.T) {
 }
 
 func TestInspectAndDiagnoseNeverAllocateOperation(t *testing.T) {
-	captures := make(chan requestCapture, 3)
+	captures := make(chan requestCapture, 4)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/inspect", func(w http.ResponseWriter, request *http.Request) {
 		captures <- captureRequest(t, request)
@@ -1596,9 +1596,19 @@ func TestInspectAndDiagnoseNeverAllocateOperation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Diagnose() error: %v", err)
 	}
+	detailResponse, err := client.Diagnose(context.Background(), &protocol.DiagnoseRequest{Detail: true, HasRef: true, Reference: "P1"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	inspectCapture := <-captures
 	diagnoseCapture := <-captures
 	emptyDiagnoseCapture := <-captures
+	detailCapture := <-captures
+	assertToolRequest(t, detailCapture, "/api/diagnose")
+	assertNoOperationHeader(t, detailCapture.headers)
+	if detailResponse.OperationID != "" || detailCapture.body != `{"reference":"P1","detail":true}` {
+		t.Fatal("invalid detailed diagnosis request")
+	}
 
 	assertToolRequest(t, inspectCapture, "/api/inspect")
 	assertNoOperationHeader(t, inspectCapture.headers)

@@ -34,7 +34,7 @@ func (e *Engine) observeRegistered(ctx context.Context, agent string, op *operat
 	if evidence != nil && (ctx.Err() != nil || evidence.slot.ctx.Err() != nil) {
 		return e.finishObserveError(op, "admission", protocol.NewError(409, protocol.CodeStopped, "观察已撤销")), nil
 	}
-	e.setOperationReference(op, referenceKind(req.Reference))
+	e.setOperationReference(op, referenceKind(req.Reference), req.Reference)
 	observeAction := "capture"
 	if req.WaitMS > 0 {
 		observeAction = "wait"
@@ -128,6 +128,7 @@ func (e *Engine) observeRegistered(ctx context.Context, agent string, op *operat
 			result.Session = e.sessionViewLocked(e.session)
 		}
 		e.mu.Unlock()
+		e.diagnosisFailure(op, result.Observation)
 		result.Recovery = e.finishOperation(op, "", "failed", captureErr)
 		return result, nil
 	}
