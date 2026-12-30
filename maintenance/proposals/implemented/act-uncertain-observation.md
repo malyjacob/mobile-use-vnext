@@ -1,6 +1,7 @@
 # 提案：统一八种 act 的 uncertain 后观察与恢复建议
 
-状态：提案，未实现。
+状态：已实现（实现提交 `2b0d3160863945a2368c636d004268e8ab2105a1`，2026-12-30）。
+实现与验证记录：[act-uncertain-observation](../../verification/act-uncertain-observation.md)。
 基线提交：`4a7b89dd104fcda6bd8f4b214b1818ff0982101e`（分支 `master`，`2026-12-30`）。
 适用范围：八种 act 的认领后 uncertain 首响、重复 P、status(P) 与 HTTP、客户端、手机 HTTP MCP 投影。
 影响范围：internal/engine（act、text、派发回执、判稳、采集、提交、冻结、恢复）、internal/protocol、internal/httpapi、internal/client、internal/mcp、相关测试、docs 与 release/versions.json 及生成件。
@@ -13,7 +14,7 @@
 
 ## 0. 摘要
 
-按[工程流程](../process.md)分诊为契约取舍。用户已选方案 B。
+按[工程流程](../../process.md)分诊为契约取舍。用户已选方案 B。
 认领后动作结果不确定时，在原工作内尽量交付最新可操作观察，保留原动作事实。
 命令终止证据决定判稳方式。结束未知时延长最短观察窗口并提示迟到风险。
 包括 0.108.0 的控件拒写和既有聚焦失败交付。禁止自动重发、推断动作成功或延长执行权。
@@ -39,7 +40,7 @@
 | recovery.go:85–117、413 起，retirement.go:179–265 | 特定错误码优先于通用 outcome，text 单独建议 observe，冻结可先于处理函数完成 |
 | settle.go:73–110、642–705，app_transition.go:31–33，capture.go:1201–1238 | 常规按档判稳，累计样本数加末对相等不能证明连续三帧稳定，附图刷新还可能改变末帧 |
 | text_two_tier_test.go:628–651、action_contract_test.go:721–738、scroll_revalidate_test.go:523–546 | 现有用例覆盖聚焦回执未知不交付、聚焦后写未派发仍 uncertain、滚动效果未知 |
-| [接口契约](../../docs/interface.md) 第 146、168、619、628–653、745 行 | 认领前 422、认领后两类例外、质量与授权独立均有契约依据 |
+| [接口契约](../../../docs/interface.md) 第 146、168、619、628–653、745 行 | 认领前 422、认领后两类例外、质量与授权独立均有契约依据 |
 
 ### 1.3 为什么直觉会出错
 
@@ -204,7 +205,7 @@ text 的 focus、write、submit 分开归集。后一步未派发不能遮盖前
 
 同一源码提交用 scripts/build-probe.ps1 构建替换 Windows build/mcp-probe.exe，
 核验主机清单后以 adb forward 转发手机服务及 HTTP MCP 两端口，新探针独立进程核验手机 HTTP MCP。
-先核对设备和转发归属，按 [AGENTS.md](../../AGENTS.md) 第 26 条取对应密钥，仓库外私有配置用后删除。
+先核对设备和转发归属，按 [AGENTS.md](../../../AGENTS.md) 第 26 条取对应密钥，仓库外私有配置用后删除。
 分别记录磁盘替换、独立进程验证与依赖方切换，依赖 Agent 配置和重连由用户处理。
 
 ### 8.3 记录
@@ -239,6 +240,27 @@ text 的 focus、write、submit 分开归集。后一步未派发不能遮盖前
 5. 写验证记录，补实现 hash 与 §11，移入 implemented/ 并重写链接，单独提交归档，缺口如实标明。
 
 ---
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 提案条目 | 代码落点 |
+| --- | --- |
+| 第 4–5 节 回执归集与后观察 | `d766eff144da060b54ccb13fc0ce67b087e17078`，internal/engine/ui_execution.go 的 recordUIReceipt、act_uncertain.go 的 finishUncertainAct 和 sampleCompletion。控件拒写及聚焦失败共用结算 |
+| 条件提交与冻结 | 同提交 capture.go 的 publishTreeAttempt、retirement.go 的 freezeWorkLocked，同步结算新 O 与原 P |
+| 恢复与风险提示 | 同提交 recovery.go 的 planRecoveryFor、text_recovery.go 的 applyLiveTextRecoveryLocked、internal/protocol/warnings.go 的 ValidWarnings、internal/mcp/schema.go 的 ServerInstructions |
+| 错误响应图片 | `2b0d3160863945a2368c636d004268e8ab2105a1`，internal/client/client.go 的 postTimeout 在返回受控错误前解码新 O 附图，MCP projectExecution 交付图片块 |
+| 发布与验证 | 同一最终实现提交产出 0.109.0 / 79 / 115，Redmi 与 Windows 独立验证通过。中间提交 `44ff28b` 只修复全量测试发现的日志轮转测试同步问题 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 采样边界 | 两项草案审阅均采纳。暂不可读不能提前退出，近空与刷新也要满足三帧和 800ms，避免末对相等绕过判据。复检通过 |
+| 正式文档 | 两轮均采纳审计发现，分别修正提交不明的恢复指引和客户端错误附图例外，消除相互冲突的调用建议。复检 clean |
+| 主机脚本 | `scripts/build-probe.ps1` 实际构建 Android 测试目标。Windows 探针按仓库脚本 `scripts/build-host-tools.ps1` 生成并以 -VerifyOnly 核验 |
+| 范围 | 实机以双击换窗和 text 实测代表两档，未在手机逐个制造所有动作传输异常，避免干扰真实输入。其余入口由脚本设备测试覆盖。未替依赖 Agent 改配置或重连，按约定由用户处理 |
 
 ## 附：本提案不改变的事项
 
