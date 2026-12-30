@@ -150,7 +150,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 <details>
 <summary>展开查看：text 模式省略清单、compact 树语法（tree v8 / inspect v5）与基线重建细则</summary>
 
-1. **text 投影省略项**：省略整个 `observation.quality`、`observation.origin`、`observation.revision`、`observation.actionable_until`、`session.agent`、`inspection.origin`、默认 JPEG `media_type`、紧凑行内时间戳的日期与纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339）；`effect` 仅在明确态输出 `effect=observed`/`effect=not_observed`，条件省略 `effect=unknown`。需要全部无损审计字段与三态时请用 `structured` 或 `both`（`structured` 成功无图时 `content=[]`）。
+1. **text 投影省略项**：省略整个 `observation.quality`、`observation.origin`、`observation.revision`、`observation.actionable_until`、`session.agent`、`inspection.origin`、默认 JPEG `media_type`、紧凑行内时间戳的日期与纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339）；`effect` 存在时显式输出 `effect=observed`、`effect=not_observed` 或 `effect=unknown`。需要全部无损审计字段时请用 `structured` 或 `both`（`structured` 成功无图时 `content=[]`）。
 2. **`O`/`P` 编号与输入期限**：形如 `O4821_72` 与 `P7391_12`（`O`/`P` + 4 位 `1000`–`9999` 实例标签 + `_` + 单调序号）。`O` 输入期限默认约 15 分钟并受发布时续租后的会话租期截断，精确时间见 `structured`。
 3. **`outcome=partial` 恢复**：首次结果附带有效新 `ready O` 时省略 `recovery`；重复 `P`、`status(P)` 或交付失败在会话活动且无实时阻塞时给出 `observe(P, retired)`。
 4. **`tree v8` 与 compact 投影**

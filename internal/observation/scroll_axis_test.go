@@ -125,9 +125,7 @@ func TestScrollAxisFromChildLayout(t *testing.T) {
 		requireScrollAxis(t, snap.Tree, "容器", protocol.AxisX)
 	})
 
-	t.Run("child layout overrides class name", func(t *testing.T) {
-		// A horizontal class name whose children actually stack vertically must
-		// follow the observed layout.
+	t.Run("fixed class wins", func(t *testing.T) {
 		c := newCap(1080, 2400)
 		root := c.root()
 		container := c.add(root, withText(withClass(scrollable(visible(rect(0, 0, 1080, 600))), "android.widget.HorizontalScrollView"), "容器"))
@@ -135,8 +133,7 @@ func TestScrollAxisFromChildLayout(t *testing.T) {
 		c.add(container, withText(visible(rect(0, 200, 1080, 380)), "段二"))
 		c.add(container, withText(visible(rect(0, 400, 1080, 580)), "段三"))
 
-		snap := buildOne(t, NewBuilder(), c.capture())
-		requireScrollAxis(t, snap.Tree, "容器", protocol.AxisY)
+		requireScrollAxis(t, buildOne(t, NewBuilder(), c.capture()).Tree, "容器", protocol.AxisX)
 	})
 
 	t.Run("generic class with horizontal children", func(t *testing.T) {
@@ -279,6 +276,50 @@ func TestInferScrollAxisFromClassKeepsContainmentOrder(t *testing.T) {
 	for class, want := range cases {
 		if got := inferScrollAxisFromClass(class); got != want {
 			t.Fatalf("%s axis = %q, want %q", class, got, want)
+		}
+	}
+}
+
+func TestScrollAxisConservativeSamples(t *testing.T) {
+	row := []device.Rect{rect(0, 0, 300, 100), rect(600, 0, 900, 100)}
+	col := []device.Rect{rect(0, 0, 900, 300), rect(0, 300, 900, 600)}
+	for _, tc := range []struct {
+		name, class string
+		height      int
+		items       []device.Rect
+		wrapper     bool
+		want        protocol.Axis
+	}{
+		{"tall pair", "RecyclerView", 2000, row, false, ""},
+		{"wide pair", "HorizontalListView", 400, row, false, "x"},
+		{"vertical pair", "RecyclerView", 2000, col, false, "y"},
+		{"wide column", "RecyclerView", 600, col, false, ""},
+		{"fixed", "NestedScrollView", 400, row, false, "y"},
+		{"pager", "ViewPager", 2000, col, true, "x"},
+		{"page shell", "ViewPager2", 2000, col, true, "x"},
+		{"pages", "ViewPager2", 2000, col, false, "y"},
+		{"separate rows", "RecyclerView", 2000, append(row, rect(600, 120, 900, 220)), false, ""},
+		{"flat grid", "RecyclerView", 2000, append(row, rect(0, 120, 300, 220), rect(600, 120, 900, 220)), false, ""},
+		{"clipped grid", "RecyclerView", 150, append(row, rect(0, 120, 300, 150), rect(600, 120, 900, 150)), false, ""},
+		{"shadow fold", "RecyclerView", 2000, append(row, rect(0, 96, 300, 196), rect(600, 96, 900, 196)), false, ""},
+		{"mixed", "RecyclerView", 2000, append(row, rect(900, 0, 1080, 100), rect(0, 110, 1080, 160), rect(0, 160, 1080, 210)), false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCap(1080, 2400)
+			bounds := rect(0, 0, 1080, tc.height)
+			p := c.add(c.root(), withText(withClass(scrollable(visible(bounds)), tc.class), "container"))
+			if tc.wrapper {
+				p = c.add(p, withText(visible(bounds), "wrapper"))
+			}
+			for i, r := range tc.items {
+				c.add(p, withText(visible(r), string(rune('A'+i))))
+			}
+			requireScrollAxis(t, buildOne(t, NewBuilder(), c.capture()).Tree, "container", tc.want)
+		})
+	}
+	for _, class := range []string{"ViewPager2", "HorizontalListView"} {
+		if ScrollClassAxis(class) != "" {
+			t.Errorf("%s treated as fixed", class)
 		}
 	}
 }

@@ -254,8 +254,7 @@ func TestResultFieldManifest(t *testing.T) {
 
 // TestResultV4QualityEffectOmissionManifest pins quality as the remaining
 // omitted parent, proves effect is a dedicated object projection whose single
-// member inherits its coverage, and verifies unknown stays out of the readable
-// text while observed and not_observed stay explicit.
+// member inherits its coverage, and requires explicit unknown.
 func TestResultV4QualityEffectOmissionManifest(t *testing.T) {
 	if kind := v4ResultFields["effect"]; kind != v4Object {
 		t.Errorf("effect classification = %s, want v4Object", v4KindName(kind))
@@ -307,7 +306,7 @@ func TestResultV4QualityEffectOmissionManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encodeResultText: %v", err)
 	}
-	requireTestNotContains(t, text, "effect=")
+	requireTestContains(t, text, "effect=unknown")
 	requireTestNotContains(t, text, "quality=")
 
 	observed, err := encodeResultText([]byte(`{"operation_id":"P1","outcome":"executed",`+

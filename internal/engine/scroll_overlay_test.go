@@ -36,6 +36,14 @@ func scrollOverlayReject(t *testing.T, h *harness, observationID string, target 
 		Type: "scroll", Target: target, Direction: direction, Amount: amount,
 	})
 	details := proposalRequireStaticReason(t, result, code, reason)
+	if _, ok := details["candidates"]; !ok {
+		if reason == staticReasonNotScrollable && result.Error.Message != "目标节点及其祖先中不存在可滚动容器" {
+			t.Errorf("masked ref: %s", result.Error.Message)
+		}
+		if reason == staticReasonNoScrollContainer && result.Error.Message != "该坐标不落在可滚动容器内" {
+			t.Errorf("masked point: %s", result.Error.Message)
+		}
+	}
 	if h.device.captureCount() != captures || observationStatus(h, observationID) != ObservationReady {
 		t.Fatal("static scroll rejection captured or consumed the observation")
 	}
@@ -325,4 +333,36 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		listRef := scrollOverlayRefTarget(t, h, protocol.RoleScroll, screenRect()).Ref
 		proposalRequireCandidateExecutable(t, proposalCandidates(t, details), listRef)
 	})
+}
+
+func TestScrollGuidance(t *testing.T) {
+	for _, tc := range []struct{ class, suffix string }{
+		{"", "，当前页面未上报可滚动容器；若确认页面可滑，可改用 swipe"},
+		{"ScrollView", "；请改用 details.candidates 中的滚动容器"},
+		{"HorizontalScrollView", ""},
+	} {
+		runWithVirtualTime(t, "page_"+tc.class, func(t *testing.T) {
+			h := newHarness(t)
+			header := scrollOverlayTestRect(0, 0, 1080, 200)
+			specs := []rawNodeSpec{{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"}, scrollOverlayTestButton(0, header, "CANARY")}
+			if tc.class != "" {
+				specs = append(specs, rawNodeSpec{Parent: 0, Class: tc.class, Scrollable: true, Bounds: scrollOverlayTestRect(0, 300, 1080, 2000)})
+			}
+			h.device.scriptCaptures(scrollPageStep(specs))
+			id := h.startSession().Observation.ID
+			for _, target := range []*protocol.Target{{X: 500, Y: 100}, scrollOverlayRefTarget(t, h, protocol.RoleButton, header)} {
+				base, code, reason := "该坐标不落在可滚动容器内", protocol.CodeInvalidTarget, staticReasonNoScrollContainer
+				if target.UseRef {
+					base, code, reason = "目标节点及其祖先中不存在可滚动容器", protocol.CodeNodeUnsupported, staticReasonNotScrollable
+				}
+				result := h.actP(t, "", id, protocol.Operation{Type: "scroll", Target: target, Direction: "down", Amount: "page"})
+				proposalRequireStaticReason(t, result, code, reason)
+				requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO, protocol.RecoveryInputEffective, "")
+				if result.Error.Message != base+tc.suffix || observationStatus(h, id) != ObservationReady {
+					t.Errorf("unexpected rejection: %s", result.Error.Message)
+				}
+			}
+			proposalRequireNoDispatch(t, h)
+		})
+	}
 }

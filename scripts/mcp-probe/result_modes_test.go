@@ -312,7 +312,7 @@ func TestCheckScrollEffect(t *testing.T) {
 		{
 			name: "text omits effect", textOnly: true,
 			object: map[string]any{"observation": map[string]any{"id": "O1"}},
-			scroll: true,
+			scroll: true, reason: "scroll_effect_missing",
 		},
 		{
 			name: "text carries observed effect", textOnly: true,
@@ -333,7 +333,7 @@ func TestCheckScrollEffect(t *testing.T) {
 		{
 			name: "text carries unknown effect", textOnly: true,
 			object: map[string]any{"effect": map[string]any{"state": "unknown"}},
-			scroll: true, reason: "text_effect_state_invalid",
+			scroll: true,
 		},
 		{
 			name: "text effect state missing", textOnly: true,
@@ -343,7 +343,7 @@ func TestCheckScrollEffect(t *testing.T) {
 		{
 			name: "text carries future state", textOnly: true,
 			object: map[string]any{"effect": map[string]any{"state": "moved"}},
-			scroll: true,
+			scroll: true, reason: "scroll_effect_state_invalid",
 		},
 		{
 			name: "text effect state empty", textOnly: true,
@@ -399,9 +399,6 @@ func TestCheckScrollEffect(t *testing.T) {
 	}
 }
 
-// TestResultV4EffectLine pins the readable effect control scalar: only the two
-// definite states are projected, unknown is a mandatory text omission, and the
-// lossless json v1 fallback is accepted only when it does not carry unknown.
 func TestResultV4EffectLine(t *testing.T) {
 	legal := []struct {
 		name  string
@@ -434,6 +431,16 @@ func TestResultV4EffectLine(t *testing.T) {
 			text:  "result v4 ok\neffect=future_state\nend result\n",
 			state: "future_state",
 		},
+		{
+			name:  "unknown line",
+			text:  "result v4 ok\neffect=unknown\nend result\n",
+			state: "unknown",
+		},
+		{
+			name:  "unknown fallback",
+			text:  "result v4 ok\njson v1 path=\"/effect\" value={\"state\":\"unknown\"}\nend result\n",
+			state: "unknown",
+		},
 	}
 	for _, testCase := range legal {
 		t.Run("legal/"+testCase.name, func(t *testing.T) {
@@ -452,16 +459,6 @@ func TestResultV4EffectLine(t *testing.T) {
 		text   string
 		reason string
 	}{
-		{
-			name:   "unknown line",
-			text:   "result v4 ok\neffect=unknown\nend result\n",
-			reason: "text_result_effect_unknown_present",
-		},
-		{
-			name:   "unknown fallback",
-			text:   "result v4 ok\njson v1 path=\"/effect\" value={\"state\":\"unknown\"}\nend result\n",
-			reason: "text_result_effect_unknown_present",
-		},
 		{
 			name:   "empty token",
 			text:   "result v4 ok\neffect=\nend result\n",
@@ -646,8 +643,12 @@ func TestProjectQualityAndEffectChannels(t *testing.T) {
 			StructuredContent: unknownPayload,
 		}
 		if _, failure := project(result, resultModeBoth); failure == nil ||
-			failure.reason != "both_mode_effect_mismatch" {
-			t.Fatalf("failure = %v, want both_mode_effect_mismatch", failure)
+			failure.reason != "both_mode_object_mismatch" {
+			t.Fatalf("value mismatch: %v", failure)
+		}
+		result.Content = []sdk.Content{&sdk.TextContent{Text: "result v4 ok\nobs O4821_85\nend result\n"}}
+		if _, failure := project(result, resultModeBoth); failure == nil || failure.reason != "both_mode_effect_mismatch" {
+			t.Fatalf("missing unknown: %v", failure)
 		}
 	})
 
@@ -665,9 +666,6 @@ func TestProjectQualityAndEffectChannels(t *testing.T) {
 	})
 }
 
-// TestProjectEffectChannels drives the two definite effect states through the
-// text and both channels and proves the unknown state is omitted from text
-// while the structured channel keeps all three.
 func TestProjectEffectChannels(t *testing.T) {
 	for _, state := range []string{"observed", "not_observed", "unknown"} {
 		t.Run(state, func(t *testing.T) {
@@ -683,23 +681,14 @@ func TestProjectEffectChannels(t *testing.T) {
 			if failure != nil {
 				t.Fatalf("text project: %s %v", failure.reason, failure.fields)
 			}
-			if state == "unknown" {
-				if projected.view.Effect != nil {
-					t.Fatalf("text effect = %+v, want omitted", projected.view.Effect)
-				}
-				if _, present := projected.object["effect"]; present {
-					t.Fatal("text object carries unknown effect")
-				}
-			} else {
-				if projected.view.Effect == nil || projected.view.Effect.State != state {
-					t.Fatalf("text effect = %+v, want %s", projected.view.Effect, state)
-				}
-				if !textEffectLine(projected, state) {
-					t.Fatalf("text effect line = missing, want effect=%s", state)
-				}
-				if _, present := projected.object["effect"]; !present {
-					t.Fatal("text object omits definite effect")
-				}
+			if projected.view.Effect == nil || projected.view.Effect.State != state {
+				t.Fatalf("text effect = %+v, want %s", projected.view.Effect, state)
+			}
+			if !textEffectLine(projected, state) {
+				t.Fatalf("text effect line = missing, want effect=%s", state)
+			}
+			if _, present := projected.object["effect"]; !present {
+				t.Fatal("text object omits definite effect")
 			}
 			if _, failure := project(&sdk.CallToolResult{
 				Content:           []sdk.Content{&sdk.TextContent{Text: text}},

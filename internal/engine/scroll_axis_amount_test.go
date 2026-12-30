@@ -694,3 +694,25 @@ func TestScrollPointHardBlockedInnerCannotPromoteAncestor(t *testing.T) {
 		t.Fatalf("enclosure lost its selected inner scope: %+v %v", p, err)
 	}
 }
+
+func TestScrollAxisPager2(t *testing.T) {
+	specs := scrollAxisStripPage("ViewPager2")
+	specs[1].Class = "android.widget.HorizontalScrollView"
+	specs[2].Bounds = scrollOverlayTestRect(0, 200, 1000, 1800)
+	for i := 0; i < 2; i++ {
+		specs = append(specs, scrollOverlayTestButton(2, scrollOverlayTestRect(0, 200+i*800, 1000, 1000+i*800), string(rune('A'+i))))
+		obs, v := trajectoryView(t, buildCapture(device.Display{ID: 12, Width: 1080, Height: 2400, Density: 420}, specs))
+		n := v.byRaw[2]
+		if !directAxis(v, n, "down") {
+			t.Fatal("vertical ref rejected")
+		}
+		if i == 1 {
+			if n.Axis != "y" || classifyScrollChild(v, n, "right") != scrollChildOrtho {
+				t.Error("vertical pager must yield to horizontal parent")
+			}
+			if p, f := planDirectScroll(obs.Projection, refFacts(v, v.byRaw[1], true), "right", "page"); p == nil {
+				t.Errorf("outer blocked: %+v", f)
+			}
+		}
+	}
+}

@@ -365,7 +365,7 @@ var toolCatalog = []toolDefinition{
 			"  - tap / long_press: target {ref} or {x,y}; bubble (default true) and assume_action (default false) are ref-only. Assume only with independent evidence the target itself responds; never use routinely or to bypass a safety error. Verify the effect before retrying. Prefer the node's own action; check declared/inferred taps and never force coordinates through blockers.\n" +
 			"  - text: focuses and replaces field (\"\" clears). Omit submit (default) to leave drafts unsent; pass submit=\"n...\" for one authorized visible button click (no ENTER fallback), or submit=\"enter_key\" only for single-line Enter-submit fields (multiline editors usually insert a newline). Write-only omits text_input; never re-submit after automatic success. Involve the user for protected input.\n" +
 			"  - swipe: from/to pixels, optional duration_ms (50-2000, default 300).\n" +
-			"  - scroll: target ({ref} of scroll container or item inside it, or {x,y}), content direction to reveal, optional amount (default page). Compare edge items with effect (missing = unknown).\n" +
+			"  - scroll: target ({ref} of scroll container or item inside it, or {x,y}), content direction to reveal, optional amount (default page). Compare edge items with effect (observed, not_observed, or unknown).\n" +
 			"  - key: 59-key name, optional 1-4 distinct modifiers (HOME/APP_SWITCH forbid modifiers; HOME/APP_SWITCH/META require primary mode).\n" +
 			"  - double_tap / pinch: screen pixels only; pinch takes midpoint, expand/contract, optional amount (default normal).\n" +
 			"- Results: judge execution separately from observation, image, act_watch, and warnings; follow error.message and note lines.",

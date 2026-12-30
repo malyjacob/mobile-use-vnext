@@ -520,9 +520,7 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 	if rawValue, present := values["effect"]; present {
 		handled["effect"] = true
 		if line, ok := renderEffectV4(rawValue); ok {
-			if line != "" {
-				w.line(line)
-			}
+			w.line(line)
 		} else {
 			w.fallback("/effect", rawValue)
 		}
@@ -746,11 +744,7 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 //	effect=observed | effect=not_observed | effect=<state>
 //
 // The documented shape is closed: a non-null object carrying exactly the single
-// state member (a repeated state fails) whose value is a non-empty token. An
-// unknown state is the text-layer conditional omission, so the renderer
-// succeeds without publishing a line. Every other shape fails as a whole, so
-// the json v1 fallback keeps /effect complete instead of splitting
-// /effect/state.
+// state member whose value is a non-empty token. Other shapes use json v1.
 func renderEffectV4(raw []byte) (string, bool) {
 	if rawIsNull(raw) {
 		return "", false
@@ -762,9 +756,6 @@ func renderEffectV4(raw []byte) (string, bool) {
 	state, ok := rawStringValue(members[0].value)
 	if !ok || !resultToken(state) {
 		return "", false
-	}
-	if state == protocol.EffectUnknown {
-		return "", true
 	}
 	return "effect=" + state, true
 }

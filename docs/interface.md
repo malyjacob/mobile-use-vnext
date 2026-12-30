@@ -92,6 +92,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 - `code` 稳定，`message` 为受控中文短句（调用方仅依赖 `code` 与 `details` 枚举；阅读 `message` 可取得当前失败的处置指引）。
   - 低频拒绝与阶段错误的 `message` 使用静态白名单模板，不插值用户输入、树正文、包名或凭据，且不改变对应 `code`、`details` 键、`HTTPStatus` 或 `outcome`：覆盖 `end_refused_borrowed`、`close_refused_borrowed` 与已知播放态 `kill_refused_playback`（明确仅在用户明确授权时才传对应 `allow_*` 参数；`kill_refused_playback` 未知播放态分支不含该提示）、`device_busy` 的 `queue_full` 与 `queue_timeout`（区分未入队与 45 秒排队超时）、`text_target_uncertain` 与 `action_result_uncertain` 的 `focus_unconfirmed` 两种错误码、`text_result_uncertain` 的 `write_rejected`（`stage=write`）、`text_submit_not_executed` 的 `stage=submit` 提交未确认或活会话工作预算冻结入口（保留原 `details.stage`）、`snap` 严格截图的 `target_changed`/`foreground_changed`（不含 `foreground_unknown`）、`stale_screen` 的屏幕代次或身份/几何变化前缀（动作侧含 `，本次未派发`；节点采集超龄分支不含 `请先 observe 刷新页面并重新定位` 后缀）、`act` 重验 `target_changed` 与 `foreground_changed`、阻塞类 `no_safe_point`/`no_safe_trajectory`、`inspection_too_large`（提示改用 `ref` 或更窄 `target`）与 `content_unavailable` 淘汰分支（末尾附 `；重新 observe 只能获取当前新屏，无法复原历史页面`）。HTTP `/api/*`、MCP 文本 `error` 行与 `structured` 错误 `diagnostic v1` 均承载同一 `error.message`。
+  - 滚动坐标未命中（`no_scroll_container`）的基础消息为“该坐标不落在可滚动容器内”，非装饰节点无滚动祖先且内层兜底不成立（`not_scrollable`）为“目标节点及其祖先中不存在可滚动容器”。全页候选在遮罩过滤前为空时追加“，当前页面未上报可滚动容器；若确认页面可滑，可改用 swipe”。过滤后有 `executable=true` 候选时追加“；请改用 details.candidates 中的滚动容器”。原有候选全被遮挡或均不可执行时只返回基础消息。装饰摘要直拒与 `target_missing_action` 不追加指引。
 - `/api/*` 的 `error.details` 仅允许以下白名单键：`limit`、`budget`、`limit_ms`、`limit_s`、`app_code`、`field`、`task_ids`、`allowed_kinds`、`allowed_scopes`、`blocking_operation_id`、`start_operation_id`、`reason`、`target_actions`、`ancestor_ref`、`ancestor_actions`、`scope`、`scope_ref`、`candidates`、`blocking_refs`、`stage`、`dispatch`、`candidate_count`、`target_center`、`retry_parameter`。
   - `candidates`：至多 4 项对象数组，必有 `{ref, relation, executable}`，可选 `tap_confidence`（仅 `declared` 或 `inferred`；显式 `"native"` 在解码时归一化移除，不含 `role`/`actions`/`bounds`/`label`/`value`/`text`）；
   - `dispatch`：固定含 `{focus, write, submit}` 三键的字符串对象；`target_center` 为 `[x, y]` 非负整数数组；
@@ -716,7 +717,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"80","service_instance_id":"…","release_version":"0.110.0"}
+{"status":"ok","contract_version":"80","service_instance_id":"…","release_version":"0.111.0"}
 ```
 
 ---
@@ -833,7 +834,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 | `focused`/`selected`/`protected`/`checked` | 默认 `false`（已知 `false` 省略，已知 `true` 显式，未知 `null`） |
 | `value`/`hint`/`resource` | 未知省略（`null` 解码为未知）；compact 按文字证据省略非空短名，detailed 保留原公开节点的完整资源名 |
 | `truncated` | 非可空布尔；仅 compact 有动作非 `input`/`context` 节点 `label` 段超 `250` 码点置 `true`（`detailed`/`root`/`context` 永不为 `true`） |
-| `axis` | `x`/`y`/`both`（未知省略/`null`）；由服务对非 `context` 有几何 `role=scroll` 按子项单轴排布或类名强特征投影 `x`/`y`（缺席不代表双向） |
+| `axis` | `x`/`y`/`both`（未知省略/`null`）；由服务对非 `context` 有几何 `role=scroll` 依次按固定单轴类、子项排布、分页器默认值投影 `x`/`y`（缺席不代表双向） |
 | `context` | 仅 `true` 时输出 |
 
 #### 装饰摘要
@@ -849,7 +850,9 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 <details>
 <summary>展开查看轴向、几何、卡片文字与资源名的投影规则</summary>
 
-**轴向与几何。** 对有几何、非 `context` 的 `scroll`，优先按子项排布判定 `axis`。按原成员矩形采样装饰摘要，最多展开一层包装并取前 16 项，只使用非 `context`、正面积的直接子项。主轴中心跨度须 ≥24 px，主轴位移 ≥ 交轴的 2 倍，且至少半数相邻项的交轴重叠。未判定时看类名强特征，包括 `HorizontalScrollView`→`x`、`NestedScrollView`/`ListView`/`AbsListView`/非横向 `ScrollView`→`y`、`ViewPager` 默认 `x` 而 `Vertical`→`y`。`scroll` 即使没有 `swipe`、与祖先同框或面积很小，也保留已知矩形。需要普通节点的位置时，用原 O 调用 `inspect`。
+**轴向与几何。** 有几何、非 `context` 的 `scroll` 优先采用固定单轴类名。含 `HorizontalScrollView` 取 `x`，含 `ScrollView` 或 `ListView` 且不含 `Horizontal` 取 `y`（包括 `NestedScrollView`、`AbsListView`）。含 `ViewPager` 且含 `Vertical` 取 `y`，其余非 `ViewPager2` 的 `ViewPager` 取 `x`。
+
+其余容器按公开布局判轴。取前 16 个非 `context`、正面积的直接子项，装饰摘要按原成员矩形采样。只有一个非滚动子项时可展开一层包装，分页器不展开。至少两项才能判轴。主轴中心跨度须 ≥24 px，中心跨度与相邻中心绝对位移之和须分别达到交轴对应值的 2 倍。所有项在交轴上须有正长度公共交集，主轴位移之和不得超过跨度的 1.25 倍。仅两项时，横排还要求容器宽 ≥ 高，竖排要求高 ≥ 宽。证据不足时 `ViewPager2` 默认显示 `x`，此默认值不作为直接容器引用和重叠规划的固定类名约束。其他未知轴省略。`scroll` 即使没有 `swipe`、与祖先同框或面积很小，也保留已知矩形。需要普通节点的位置时，用原 O 调用 `inspect`。
 
 **精简顺序。** 先裁去可见短边 ≤4 px 的无字默认态普通 `view` 叶（可只带点击或长按），去掉 `input` 与 `value` 重复的单段标签。对有动作、非 `input`、非 `context` 的节点，每个超过 250 个 Unicode 码点的标签段只保留前 250 个码点，置 `truncated=true`，不加省略号。被动正文、`input.value` 和下述提升的文字保留全文。
 

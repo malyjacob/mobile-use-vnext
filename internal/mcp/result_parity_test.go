@@ -172,18 +172,14 @@ func TestAgentResultLosslessParity(t *testing.T) {
 	}
 }
 
-// TestEffectQualityModeParity proves text and both omit quality and the
-// unconcluded unknown effect from readable text while structured and the
-// structured half of both retain the complete protocol.Result values, including
-// samples=0 and not_sampled. A concluded effect is explicit in text in every
-// mode.
+// Text omits quality but preserves all three effect states.
 func TestEffectQualityModeParity(t *testing.T) {
 	cases := []struct {
 		name  string
 		state string
 		line  string
 	}{
-		{name: "unknown", state: protocol.EffectUnknown},
+		{name: "unknown", state: protocol.EffectUnknown, line: "\neffect=unknown\n"},
 		{name: "observed", state: protocol.EffectObserved, line: "\neffect=observed\n"},
 		{name: "not_observed", state: protocol.EffectNotObserved, line: "\neffect=not_observed\n"},
 	}
@@ -237,11 +233,7 @@ func TestEffectQualityModeParity(t *testing.T) {
 				if err != nil || flag || !sameJSONValue(wantText, decoded) {
 					t.Fatalf("text parity mode=%v err=%v", mode, err)
 				}
-				if testCase.line == "" {
-					requireTestNotContains(t, text, "effect=")
-				} else {
-					requireTestContains(t, text, testCase.line)
-				}
+				requireTestContains(t, text, testCase.line)
 				requireTestNotContains(t, text, "quality=")
 			}
 		})
@@ -707,7 +699,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "2b1ef8b8ebdc1d3a2f80313b99e3b894a8a426d36b38359a0aa1fd1610431c33"
+	const baseline = "b5cfc8df75c223edd2b2b2accde6b7fb976df4a3a752c6a181c7d3635bc036d7"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

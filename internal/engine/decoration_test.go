@@ -56,6 +56,9 @@ func TestDecorationEngine(t *testing.T) {
 		if err == nil || err.HTTPStatus != 422 || err.Details["reason"] != reason {
 			t.Fatalf("unsupported %s: %v", kind, err)
 		}
+		if kind == "scroll" && err.Message != "目标节点及其祖先中不存在可滚动容器" {
+			t.Errorf("decorative scroll: %s", err.Message)
+		}
 	}
 	parent := publicNodeByRawIndex(p, 1)
 	_, _, plan, err := staticTapRefCheck(obs, &protocol.Operation{Type: "tap", Target: &protocol.Target{UseRef: true, Ref: parent.Ref}})

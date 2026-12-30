@@ -285,7 +285,7 @@ func TestResultV4QualityEffectOmissionBoundaries(t *testing.T) {
 	notObserved := assertResultTextParity(t, []byte(`{"outcome":"executed","effect":{"state":"not_observed"}}`), false)
 	requireTestContains(t, notObserved, "\neffect=not_observed\n")
 	unknownEffect := assertResultTextParity(t, []byte(`{"outcome":"uncertain","effect":{"state":"unknown"}}`), false)
-	requireTestNotContains(t, unknownEffect, "effect=")
+	requireTestContains(t, unknownEffect, "\neffect=unknown\n")
 	// A future legal state token stays representable instead of being dropped.
 	future := assertResultTextParity(t, []byte(`{"outcome":"executed","effect":{"state":"future_state"}}`), false)
 	requireTestContains(t, future, "\neffect=future_state\n")

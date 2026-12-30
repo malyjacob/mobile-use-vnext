@@ -583,7 +583,11 @@ func resolveScrollRefPlan(obs *observationState, view *tapPublicView,
 		apiErr := newScrollUnsupportedError(reason,
 			tapStaticScopeTarget, target.Ref, "", targetActions, nil)
 		entries := collectPageScrollCandidates(obs, view, target.Ref)
-		attachStaticCandidates(apiErr, buildFilteredScrollCandidates(obs, view, operation, target, entries))
+		candidates := buildFilteredScrollCandidates(obs, view, operation, target, entries)
+		if reason == staticReasonNotScrollable {
+			apiErr.Message = scrollNoContainerMessage(apiErr.Message, entries, candidates)
+		}
+		attachStaticCandidates(apiErr, candidates)
 		return nil, apiErr
 	}
 	nearest := ancestors[0]
@@ -933,6 +937,19 @@ func newScrollInvalidTargetError(reason, scope, scopeRef, ancestorRef string) *p
 		apiErr.WithDetail("ancestor_ref", ancestorRef)
 	}
 	return apiErr
+}
+
+// Filtering can hide every container. Only the original list proves absence.
+func scrollNoContainerMessage(base string, entries []candidateEntry, candidates []map[string]any) string {
+	if len(entries) == 0 {
+		return base + "，当前页面未上报可滚动容器；若确认页面可滑，可改用 swipe"
+	}
+	for _, candidate := range candidates {
+		if candidate["executable"] == true {
+			return base + "；请改用 details.candidates 中的滚动容器"
+		}
+	}
+	return base
 }
 
 func newScrollUnsupportedError(reason, scope, scopeRef, ancestorRef string,

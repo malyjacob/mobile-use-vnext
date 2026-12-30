@@ -357,6 +357,8 @@ public final class ObservationFixtureActivity extends Activity {
             renderD09();
         } else if (SCENE_D10.equals(scene)) {
             renderD10();
+        } else if (scene.startsWith("axis-")) {
+            renderAxisFixture();
         } else {
             renderD01();
         }
@@ -364,7 +366,46 @@ public final class ObservationFixtureActivity extends Activity {
 
     private boolean isFixtureScene(String name) {
         return isOneOf(name, SCENE_D01, SCENE_D02, SCENE_D03, SCENE_D04,
-                SCENE_D05, SCENE_D06, SCENE_D07, SCENE_D08, SCENE_D09, SCENE_D10, "tap");
+                SCENE_D05, SCENE_D06, SCENE_D07, SCENE_D08, SCENE_D09, SCENE_D10, "tap",
+                "axis-two", "axis-four", "axis-empty", "axis-x", "axis-y");
+    }
+
+    private void renderAxisFixture() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.addView(plainText("Header " + scene), verticalParams(dp(72), 0));
+        View container;
+        if ("axis-x".equals(scene) || "axis-y".equals(scene)) {
+            boolean horizontal = "axis-x".equals(scene);
+            FrameLayout scroll = horizontal ? new HorizontalScrollView(this) : new ScrollView(this);
+            LinearLayout items = new LinearLayout(this);
+            items.setOrientation(horizontal ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            for (int i = 0; i < 40; i++) {
+                items.addView(plainText("Anchor " + i), dp(152), dp(64));
+            }
+            scroll.addView(items);
+            container = scroll;
+        } else {
+            // A custom scroll surface with stable geometry and no native class hint.
+            GridLayout grid = new GridLayout(this) {
+                @Override public void onInitializeAccessibilityNodeInfo(
+                        android.view.accessibility.AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(info);
+                    info.setScrollable(true);
+                }
+            };
+            grid.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            grid.setColumnCount(2);
+            int count = "axis-four".equals(scene) ? 4 : "axis-two".equals(scene) ? 2 : 0;
+            for (int i = 0; i < count; i++) {
+                grid.addView(plainText("Card " + i), dp(150), dp(52));
+            }
+            container = grid;
+        }
+        container.setContentDescription(scene);
+        root.addView(container, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(root);
     }
 
     private void renderD01() {

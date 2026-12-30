@@ -170,7 +170,10 @@ func resolveScrollPointPlan(obs *observationState, v *tapPublicView, op *protoco
 	}
 	if len(s.owners) == 0 {
 		err := newScrollInvalidTargetError(staticReasonNoScrollContainer, tapStaticScopePoint, "", "")
-		attachStaticCandidates(err, buildFilteredScrollCandidates(obs, v, op, nil, collectPageScrollCandidates(obs, v, "")))
+		entries := collectPageScrollCandidates(obs, v, "")
+		candidates := buildFilteredScrollCandidates(obs, v, op, nil, entries)
+		err.Message = scrollNoContainerMessage(err.Message, entries, candidates)
+		attachStaticCandidates(err, candidates)
 		return nil, err
 	}
 	multi := len(s.owners) > 1

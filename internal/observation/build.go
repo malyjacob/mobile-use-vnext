@@ -675,9 +675,7 @@ const (
 //
 // The projection is deterministic: it uses only the source class name and the
 // layout of the container's published children, so the same capture always
-// yields the same axis and no extra device read is involved. Child layout
-// evidence wins over the class name; when neither proves a single axis the
-// field stays empty (unknown) and the tree omits it.
+// yields the same axis. Fixed classes take precedence over sampled geometry.
 func populateScrollAxes(cap *device.Capture, public []*protocol.Node, order []int, decorations map[string][]int) {
 	if cap == nil {
 		return
@@ -690,53 +688,60 @@ func populateScrollAxes(cap *device.Capture, public []*protocol.Node, order []in
 		if node == nil || node.Context || node.Role != protocol.RoleScroll || node.Bounds == nil {
 			continue
 		}
-		if axis := inferScrollAxisFromChildren(node, cap, decorations); axis != "" {
-			node.Axis = axis
-			continue
+		class := cap.Nodes[rawIdx].ClassName
+		node.Axis = inferFixedScrollAxisFromClass(class)
+		if node.Axis == "" {
+			node.Axis = inferScrollAxisFromChildren(node, class, cap, decorations)
+			if node.Axis == "" {
+				node.Axis = inferScrollAxisFromClass(class)
+			}
 		}
-		node.Axis = inferScrollAxisFromClass(cap.Nodes[rawIdx].ClassName)
 	}
 }
 
-// ScrollClassAxis returns the class-only hint, independent of published layout.
-func ScrollClassAxis(class string) protocol.Axis { return inferScrollAxisFromClass(class) }
+// ScrollClassAxis returns only fixed axes usable as physical constraints.
+func ScrollClassAxis(class string) protocol.Axis { return inferFixedScrollAxisFromClass(class) }
 
-// inferScrollAxisFromClass maps native scroll container class names to their
-// fixed scroll axis. The order matters: HorizontalScrollView must be recognized
-// before the generic ScrollView rule, and a ViewPager defaults to horizontal
-// paging unless its class name marks a vertical variant.
 func inferScrollAxisFromClass(class string) protocol.Axis {
-	switch {
-	case strings.Contains(class, "HorizontalScrollView"):
-		return protocol.AxisX
-	case strings.Contains(class, "NestedScrollView"),
-		strings.Contains(class, "ListView"),
-		strings.Contains(class, "AbsListView"):
-		return protocol.AxisY
-	case strings.Contains(class, "ScrollView") && !strings.Contains(class, "Horizontal"):
-		return protocol.AxisY
-	case strings.Contains(class, "ViewPager"):
-		if strings.Contains(class, "Vertical") {
-			return protocol.AxisY
-		}
+	if axis := inferFixedScrollAxisFromClass(class); axis != "" {
+		return axis
+	}
+	if strings.Contains(class, "ViewPager2") {
 		return protocol.AxisX
 	}
 	return ""
 }
 
+func inferFixedScrollAxisFromClass(class string) protocol.Axis {
+	switch {
+	case strings.Contains(class, "HorizontalScrollView"):
+		return protocol.AxisX
+	case !strings.Contains(class, "Horizontal") && (strings.Contains(class, "ScrollView") || strings.Contains(class, "ListView")):
+		return protocol.AxisY
+	case strings.Contains(class, "ViewPager"):
+		if strings.Contains(class, "Vertical") {
+			return protocol.AxisY
+		}
+		if !strings.Contains(class, "ViewPager2") {
+			return protocol.AxisX
+		}
+	}
+	return ""
+}
+
 // inferScrollAxisFromChildren infers the scroll axis from how the published
-// children are laid out. A single non-scroll child is treated as a content
+// children are laid out. Outside pagers, a single non-scroll child is treated as a content
 // wrapper and its own children are sampled instead, which covers the common
 // "scroll container > one root content group > items" structure. Fewer than two
 // samples, a layout that is not dominated by one axis (a grid or a
 // two-dimensional canvas) and inconsistent cross-axis overlaps leave the axis
 // unknown.
-func inferScrollAxisFromChildren(node *protocol.Node, cap *device.Capture, decorations map[string][]int) protocol.Axis {
+func inferScrollAxisFromChildren(node *protocol.Node, class string, cap *device.Capture, decorations map[string][]int) protocol.Axis {
 	if node == nil {
 		return ""
 	}
 	items := scrollAxisSamples(node.Children, cap, decorations)
-	if len(items) == 1 && items[0].Role != protocol.RoleScroll {
+	if len(items) == 1 && items[0].Role != protocol.RoleScroll && !strings.Contains(class, "ViewPager") {
 		items = scrollAxisSamples(items[0].Children, cap, decorations)
 	}
 	if len(items) < scrollAxisMinItems {
@@ -750,7 +755,7 @@ func inferScrollAxisFromChildren(node *protocol.Node, cap *device.Capture, decor
 	prevX, prevY := boundsCenterX(prev), boundsCenterY(prev)
 	minX, maxX, minY, maxY := prevX, prevX, prevY, prevY
 	var sumDX, sumDY int64
-	overlapX, overlapY := 0, 0
+	left, right, top, bottom := prev.Left, prev.Right, prev.Top, prev.Bottom
 	for _, item := range items[1:] {
 		cur := item.Bounds
 		curX, curY := boundsCenterX(cur), boundsCenterY(cur)
@@ -758,27 +763,24 @@ func inferScrollAxisFromChildren(node *protocol.Node, cap *device.Capture, decor
 		sumDY += absInt64(curY - prevY)
 		minX, maxX = min(minX, curX), max(maxX, curX)
 		minY, maxY = min(minY, curY), max(maxY, curY)
-		if halfOpenIntersects(int64(prev.Left), int64(prev.Right), int64(cur.Left), int64(cur.Right)) {
-			overlapX++
-		}
-		if halfOpenIntersects(int64(prev.Top), int64(prev.Bottom), int64(cur.Top), int64(cur.Bottom)) {
-			overlapY++
-		}
-		prev, prevX, prevY = cur, curX, curY
+		left, right = max(left, cur.Left), min(right, cur.Right)
+		top, bottom = max(top, cur.Top), min(bottom, cur.Bottom)
+		prevX, prevY = curX, curY
 	}
-	pairs := int64(len(items) - 1)
+	// Require one common cross-axis interval and limit backtracking.
+	// A lone pair also needs supporting container geometry.
 	spanX, spanY := maxX-minX, maxY-minY
 
 	if spanX >= scrollAxisMinSpan &&
 		sumDX >= scrollAxisDominance*sumDY &&
 		spanX >= scrollAxisDominance*spanY &&
-		int64(overlapY)*2 >= pairs {
+		top < bottom && 4*sumDX <= 5*spanX && (len(items) != 2 || node.Bounds.Width() >= node.Bounds.Height()) {
 		return protocol.AxisX
 	}
 	if spanY >= scrollAxisMinSpan &&
 		sumDY >= scrollAxisDominance*sumDX &&
 		spanY >= scrollAxisDominance*spanX &&
-		int64(overlapX)*2 >= pairs {
+		left < right && 4*sumDY <= 5*spanY && (len(items) != 2 || node.Bounds.Height() >= node.Bounds.Width()) {
 		return protocol.AxisY
 	}
 	return ""
@@ -822,19 +824,6 @@ func boundsCenterX(b *protocol.Bounds) int64 {
 // boundsCenterY returns the half-open center row of the rectangle.
 func boundsCenterY(b *protocol.Bounds) int64 {
 	return (int64(b.Top) + int64(b.Bottom)) / 2
-}
-
-// halfOpenIntersects reports whether [aStart, aEnd) and [bStart, bEnd) share
-// positive length.
-func halfOpenIntersects(aStart, aEnd, bStart, bEnd int64) bool {
-	start, end := aStart, aEnd
-	if bStart > start {
-		start = bStart
-	}
-	if bEnd < end {
-		end = bEnd
-	}
-	return end > start
 }
 
 // absInt64 returns the absolute value of v. Centers are far below the int64

@@ -126,7 +126,7 @@ flowchart LR
 | **`both`** | 紧凑 `result v4` 文本与图片 | 完整无损 `Result` JSON（无 base64） |
 | **`structured`** | 图片（成功无图时 `[]`）；`isError=true` 时附最小 `diagnostic v1` | 完整无损 `Result` JSON（无 base64） |
 
-- **文本 vs 结构化分工**：`text`/`both` 中的 `result v4` 为上下文效率做紧凑投影，省略 `observation.quality`/`origin`/`revision`/`actionable_until`、`session.agent`、`inspection.origin`、默认 `image/jpeg` 与紧凑行内时间戳的日期/纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339），并将 `effect` 明确态投影为单行 `effect=observed`/`not_observed`（条件省略 `effect=unknown`）。`/api/*` 与 `structuredContent` 100% 保留全部审计字段与三态；base64 仅存在于 HTTP `observation.image.base64`/`image.base64` 与 MCP `ImageContent.data`。
+- **文本 vs 结构化分工**：`text`/`both` 中的 `result v4` 为上下文效率做紧凑投影，省略 `observation.quality`/`origin`/`revision`/`actionable_until`、`session.agent`、`inspection.origin`、默认 `image/jpeg` 与紧凑行内时间戳的日期/纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339），并将 `effect` 三态投影为单行 `effect=observed`、`effect=not_observed` 或 `effect=unknown`。`/api/*` 与 `structuredContent` 100% 保留全部审计字段与三态；base64 仅存在于 HTTP `observation.image.base64`/`image.base64` 与 MCP `ImageContent.data`。
 - **`structured` 错误辅助（`diagnostic v1`）**：以 `diagnostic v1 is_error=true` 开头、`end diagnostic` 结束，摘要操作号、状态、outcome、phase、恢复等解释字段。`wait` 仅列 `trigger` 和 `elapsed_ms`。不展开 `app` 列表，保留 `watch` 的非图像摘要字段。
 
 每条 warning 在 auto_recovery 之后独占一行，固定键序为 `code` → `stage` → `reason` → `expected_len` → `actual_len` → `refs`：
@@ -179,7 +179,7 @@ end result
 
 #### 固定成员输出顺序
 
-1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、`text_input write=… submit=…`（仅两字段）、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=<transient_retry|text_rebind|container_rebind|scroll_rebind> [original_ref=…] [recovered_ref=…] attempts=…`、紧随其后的 `warning code=… [stage=…] [reason=…] [expected_len=… actual_len=…] [refs=n1,n2]`；
+1. 动作与状态控制标量：`effect=<observed|not_observed|unknown>`、`text_input write=… submit=…`（仅两字段）、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=<transient_retry|text_rebind|container_rebind|scroll_rebind> [original_ref=…] [recovered_ref=…] attempts=…`、紧随其后的 `warning code=… [stage=…] [reason=…] [expected_len=… actual_len=…] [refs=n1,n2]`；
 2. `notify` 聚合行与错误子行；
 3. 顶层 `image` 行与错误子行；
 4. `watch` 摘要行（成功的首响紧随图片；重复 `P`/`status(P)` 只带摘要）；`act_watch` 行（`complete` 首响紧随分镜图；`failed` 另带 `act_watch.error` 子行；重复 `P`/`status(P)` 只带对象摘要）；
@@ -206,7 +206,7 @@ end result
 | `observation.revision` | 始终省略 | 内部递增版本 |
 | `observation.actionable_until` | 始终省略 | 由服务端裁定，精确值见 `structured` |
 | `observation.quality` | 始终省略整对象 | 审计数据保留在 `structuredContent` |
-| `effect` | 条件显式 | `observed`/`not_observed` 输出；`unknown` 省略；形状非法按 `json v1` 兜底 |
+| `effect` | 存在即显式 | 三态均输出；形状非法按 `json v1` 兜底 |
 | `observation.screen` | 条件省略 | 仅当顶层 `session` 非空或无树时输出（`rotation != 0` 恒输出 `rot=<1\|2\|3>`） |
 | `image.media_type` / `observation.image.media_type` | 省略 | 仅 `image/jpeg`；非 JPEG 写 `media=<type>` |
 | `session.agent` | 始终省略 | 单一固定 Agent 名 |

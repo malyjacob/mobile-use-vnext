@@ -764,17 +764,11 @@ func (p *v4Parser) setBool(line, key, fieldName string) *checkError {
 	return p.set([]string{key}, value == "true")
 }
 
-// decodeEffect parses the leading control-scalar effect line. The text layer
-// omits the unknown state and keeps every other published token, including a
-// future legal state, so an explicit effect=unknown line is a projection
-// failure rather than a state.
+// Syntax accepts future tokens. checkScrollEffect enforces the current contract.
 func (p *v4Parser) decodeEffect(line string) *checkError {
 	value := strings.TrimPrefix(line, "effect=")
 	if !resultToken(value) {
 		return failf("text_result_value_invalid", field("field", "effect"))
-	}
-	if value == effectUnknown {
-		return failf("text_result_effect_unknown_present")
 	}
 	return p.set([]string{"effect"}, map[string]any{"state": value})
 }
@@ -2134,15 +2128,6 @@ func (p *v4Parser) finish() *checkError {
 	if p.bareImageLine {
 		if _, found := lookupPath(p.object, []string{"image"}); !found {
 			p.object["image"] = map[string]any{}
-		}
-	}
-	// The text layer omits effect only when it is unknown. A definite effect is
-	// projected above as its own line; the only remaining zero-cost shape is the
-	// lossless json v1 fallback, which must still not smuggle an unknown state
-	// into the text channel.
-	if effect, present := p.object["effect"]; present {
-		if state, ok := effectStateToken(effect); ok && state == effectUnknown {
-			return failf("text_result_effect_unknown_present")
 		}
 	}
 	if observation, ok := p.object["observation"].(map[string]any); ok {

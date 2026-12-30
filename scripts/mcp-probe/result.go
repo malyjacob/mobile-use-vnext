@@ -38,8 +38,7 @@ const (
 	qualityStopNotSampled = "not_sampled"
 	waitTriggerElapsed    = "elapsed"
 
-	// The three published scroll-effect states. The text layer projects only the
-	// two definite states and omits unknown.
+	// Published scroll-effect states in every result mode.
 	effectObserved    = "observed"
 	effectNotObserved = "not_observed"
 	effectUnknown     = "unknown"
@@ -643,25 +642,25 @@ func checkObservationQualityOmitted(projected *callResult) *checkError {
 	return nil
 }
 
-// checkScrollEffect validates the effect fact and proves the two channels keep
-// their different shapes. Every structured scroll result must carry a valid
-// three-state object; no structured non-scroll result may carry the member,
-// even as explicit null. The text layer omits unknown and keeps every other
-// published token, so a text scroll may omit effect entirely while any effect
-// it does carry must be a non-empty token other than unknown; a text non-scroll
-// result still must not carry one.
+// checkScrollEffect requires a three-state effect exactly for scroll results.
 func checkScrollEffect(projected *callResult, scroll bool) *checkError {
 	if projected.textOnly {
 		value, present := lookupPath(projected.object, []string{"effect"})
 		if !present {
+			if scroll {
+				return failf("scroll_effect_missing")
+			}
 			return nil
 		}
 		if !scroll {
 			return failf("effect_on_non_scroll")
 		}
 		state, ok := effectStateToken(value)
-		if !ok || !resultToken(state) || state == effectUnknown {
+		if !ok || !resultToken(state) {
 			return failf("text_effect_state_invalid", field("state", state))
+		}
+		if !effectStates[state] {
+			return failf("scroll_effect_state_invalid", field("state", state))
 		}
 		return nil
 	}

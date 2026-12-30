@@ -1035,9 +1035,6 @@ func fakeResultText(payload map[string]any, isError bool) string {
 	}
 	builder.WriteByte('\n')
 
-	// effect is the first readable control scalar. The text layer projects only
-	// the definite states and omits unknown; any other shape falls back to the
-	// lossless json v1 line exactly like the live encoder.
 	writeFakeEffect(&builder, payload)
 	if input, ok := payload["text_input"].(map[string]any); ok {
 		builder.WriteString("text_input write=" + input["write"].(string) +
@@ -1143,9 +1140,7 @@ func fakeResultText(payload map[string]any, isError bool) string {
 }
 
 // writeFakeEffect renders the leading effect control scalar from the same
-// payload object the structured channel publishes. A definite closed object
-// becomes `effect=<state>`, unknown is omitted, and every other shape keeps the
-// documented lossless json v1 fallback.
+// payload object the structured channel publishes.
 func writeFakeEffect(builder *strings.Builder, payload map[string]any) {
 	value, present := payload["effect"]
 	if !present {
@@ -1154,13 +1149,8 @@ func writeFakeEffect(builder *strings.Builder, payload map[string]any) {
 	if effect, ok := value.(map[string]any); ok && len(effect) == 1 {
 		state, _ := effect["state"].(string)
 		if resultToken(state) {
-			switch state {
-			case effectObserved, effectNotObserved:
-				builder.WriteString("effect=" + state + "\n")
-				return
-			case effectUnknown:
-				return
-			}
+			builder.WriteString("effect=" + state + "\n")
+			return
 		}
 	}
 	encoded, err := json.Marshal(value)
@@ -3265,10 +3255,8 @@ func checkScrollActResult(projected *callResult, mode string) *checkError {
 		return failf("observation_quality_missing")
 	}
 	if mode == resultModeBoth {
-		if view.Effect.State == effectObserved || view.Effect.State == effectNotObserved {
-			if !textEffectLine(projected, view.Effect.State) {
-				return failf("text_effect_line_missing")
-			}
+		if !textEffectLine(projected, view.Effect.State) {
+			return failf("text_effect_line_missing")
 		}
 		if failure := checkQualityTextLine(projected); failure != nil {
 			return failure
