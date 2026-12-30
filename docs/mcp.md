@@ -110,7 +110,7 @@ flowchart LR
    - 阶段错误的 `error.details` 含 `stage`、`reason`、`dispatch`（固定 `focus`/`write`/`submit` 三键）及可选 `candidate_count`。文本模式写作 `error.details=<紧凑 JSON>`。详见 [接口契约 §6](interface.md#6-post-apiact)。
 2. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
 
-八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
+八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。请求 `image=true` 且首响成功交付带图的新 O 时，即使 `isError=true` 也附图片内容块。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
 
 </details>
 

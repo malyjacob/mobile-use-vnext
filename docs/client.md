@@ -74,7 +74,7 @@ type Response struct {
 - 无参诊断用 `Result.Diagnosis.HistoricalIssues` 读取历史收尾提示，主组始终在 `Issues`。调度与时间线只列最近样本，即使 `Truncated=false` 也不能据此排除更早的失败。
 - **`Result` 原样保留**：包含 `outcome`（`executed`/`not_executed`/`uncertain`/`partial`）、`phase`、`session`、`observation`、`inspection`、`app`、`shell`、`wait`、`watch`、`act_watch`、`notification`、`diagnosis`、`cleanup`、`error`、`recovery` 与条件性 `Result.auto_recovery`（`act` 零派发重验恢复进入派发时出现，规则见 [接口契约 §2](interface.md#2-结果分层与错误)）。客户端不改写主事实：`observation.status=failed` 的 503 仍是带完整 `Result` 的正常结构化响应。
 - **失败结果携带观察/上下文**：`act` 重验在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(retry, O, effective)`；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发）首次结果在活动会话且现场正常时携带新 `ready O`（重复 `P`/`status(P)`/冻结结果携带 `observe(P, retired)`，不带 `O`）。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
-- **核对疑似前缀与换行警告**。`Response.Result.Warnings`（最多 6 条）可包含 `Code="text_readback_mismatch"`、`Stage="verify"`、`Reason="suspected_decorated_prefix"` 与两项码点长度（写前提示态原文加请求全文），或 `Code="text_enter_newline"`、`Stage="submit"`、`Reason="newline_inserted"`（`submit="enter_key"` 后观察检测到单换行插入，无长度与 `refs`）。`accepted=true` 时的读回不符/不可用不再阻断提交；控件拒写返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`），并在活动会话下可能附带新 `ready O`。客户端在结构化错误路径上先返回，未将图片解码到 `Response.Image`。核对新观察，必要时用 `Snap` 补充画面。不得据此警告修剪正文或自动重发。
+- **核对疑似前缀与换行警告**。`Response.Result.Warnings`（最多 6 条）可包含 `Code="text_readback_mismatch"`、`Stage="verify"`、`Reason="suspected_decorated_prefix"` 与两项码点长度（写前提示态原文加请求全文），或 `Code="text_enter_newline"`、`Stage="submit"`、`Reason="newline_inserted"`（`submit="enter_key"` 后观察检测到单换行插入，无长度与 `refs`）。`accepted=true` 时的读回不符/不可用不再阻断提交；控件拒写返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`），并在活动会话下可能附带新 `ready O`。`uncertain` 首响交付带图的新 O 时，客户端同时返回结构化错误与 `Response.Image`，详见 §5。核对新观察，必要时用 `Snap` 补充画面。不得据此警告修剪正文或自动重发。
 - **动态与严格解码**：`effect`、`observation.quality`、`observation.tree_change`、`observation.visual_change`、`wait`、`watch`、`act_watch`、`DiagnosisView.ErrorCounts` 与 `AppView`（含 `kill` 三态/空数组）均由 `internal/protocol` 严格解码器透明读取，显式非法 `null`、空键或枚举越界按 `invalid_response` 拒绝；请求由 `internal/protocol` 的 `Encode` 严格构造。
 
 八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
@@ -169,7 +169,7 @@ type Error struct {
 
 ## 5. 图片
 
-- **观察附图（`observe`、`wait_for` 或 `act` 搭配 `image=true`）** 在 `Result.Error == nil` 且附图成功时，客户端解码一次 `observation.image.base64` 至 `Response.Image`（`Data` 为 JPEG 字节、`MediaType="image/jpeg"`，元数据来自 `observation.image`），随后**清空 `Base64` 载体**。若返回结构化错误，请先按 §3 核对 `Response.Result`，此时不生成 `Response.Image`。`act.wait_for` 的单图属于等待结束时的观察。
+- **观察附图（`observe`、`wait_for` 或 `act` 搭配 `image=true`）** 在 `Result.Error == nil` 或 `act` 的 `outcome=uncertain` 首响交付新 O，且附图成功时，客户端解码一次 `observation.image.base64` 至 `Response.Image`（`Data` 为 JPEG 字节、`MediaType="image/jpeg"`，元数据来自 `observation.image`），随后**清空 `Base64` 载体**。若返回结构化错误，请先按 §3 核对 `Response.Result`，仅上述 `uncertain` 交付允许结构化错误与 `Response.Image` 同时返回，调用方应同时检查二者。`act.wait_for` 的单图属于等待结束时的观察。
   - 核心树有效而图片失败：`observation.status=partial`、`missing=["image"]`、`image.error.code` 为 `image_capture_failed`/`image_encode_failed`/`image_too_large`/`image_stale`。
   - 图片成功而核心树失败：无新 `O`，`image.read_only=true`，不可作为输入依据。客户端不缓存图片，不提供历史图片补取。
 - **只读截图（`Client.Snap`）** 通过 `POST /api/snap` 取当前帧。以下请求分别示范全屏、严格节点、原屏矩形与预设。`Node` 与 `Region` 互斥。只有 `Node` 允许 `Strict`，`nil` 与 `new(false)` 都按原位置直接取图。严格模式重验一次，失败不跟随目标移动。节点或矩形使用保留的 O，预设和全屏也可用当前会话 P。

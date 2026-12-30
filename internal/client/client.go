@@ -652,12 +652,14 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 	}
 	if result.Error != nil {
 		// The service produced a structured failure: keep both the projection
-		// and the controlled error. HTTP status alone never overrides this.
-		return &Response{
-			HTTPStatus:  response.StatusCode,
-			OperationID: operationID,
-			Result:      &result,
-		}, &Error{
+		// and the controlled error. An uncertain act can still deliver a
+		// fresh observation. Decode its image before MCP strips the carrier.
+		if tool == "act" && result.Outcome == "uncertain" && result.Observation != nil && result.Observation.ID != "" {
+			if imageErr := decodeResponseImage(projected, tool); imageErr != nil {
+				return nil, imageErr
+			}
+		}
+		return projected, &Error{
 			OperationID: operationID,
 			Code:        result.Error.Code,
 			Message:     result.Error.Message,

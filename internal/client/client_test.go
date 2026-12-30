@@ -3203,12 +3203,12 @@ func TestActUncertainErrorDelivery(t *testing.T) {
 			if status == 409 {
 				code = "text_result_uncertain"
 			}
-			writeResponse(w, status, fmt.Sprintf(`{"operation_id":"Pact","outcome":"uncertain","warnings":[{"code":"action_completion_unknown"}],"observation":{"status":"complete","id":"O2","quality":{"state":"unstable","samples":13,"stop_reason":"max_samples"}},"error":{"code":%q,"message":"unknown"}}`, code))
+			writeResponse(w, status, fmt.Sprintf(`{"operation_id":"Pact","outcome":"uncertain","warnings":[{"code":"action_completion_unknown"}],"observation":{"status":"complete","id":"O2","image":{"base64":"AQID","media_type":"image/jpeg","width":1,"height":1},"quality":{"state":"unstable","samples":13,"stop_reason":"max_samples"}},"error":{"code":%q,"message":"unknown"}}`, code))
 		}))
-		response, err := newTestClient(t, server.URL).Act(context.Background(), &protocol.ActRequest{Reference: "O1", Operation: protocol.Operation{Type: "key", Key: "BACK"}}, WithOperationID("Pact"))
+		response, err := newTestClient(t, server.URL).Act(context.Background(), &protocol.ActRequest{Reference: "O1", Image: true, Operation: protocol.Operation{Type: "key", Key: "BACK"}}, WithOperationID("Pact"))
 		server.Close()
-		if response == nil || response.Result == nil || response.Result.Observation == nil || response.Result.Observation.ID != "O2" || len(response.Result.Warnings) != 1 || response.Result.Error == nil {
-			t.Fatalf("status=%d err=%v", status, err)
+		if err == nil || response == nil || response.Image == nil || len(response.Image.Data) != 3 || response.Result == nil || response.Result.Observation == nil || response.Result.Observation.Image == nil || response.Result.Observation.Image.Base64 != "" || response.Result.Observation.ID != "O2" || len(response.Result.Warnings) != 1 || response.Result.Error == nil {
+			t.Errorf("status=%d err=%v", status, err)
 		}
 	}
 }
