@@ -1,6 +1,7 @@
 # 提案：用虚拟时间缩短引擎测试等待并重平衡 16 组
 
-状态：提案，未实现。
+状态：已实现（实现提交 `99fe3ee73d4fbc3f0a305d0ba9a2cac0f09f662c`，2026-12-30）。
+[实现与验证记录](../../verification/engine-test-time-budget.md)
 基线提交：`54087ccd6e76c6c37cc5f5835569db0d05b23fd4`（分支 `master`，`2026-12-30`）。
 适用范围：Windows 主机默认引擎全量测试。
 影响范围：`internal/engine/*_test.go` 中经筛选的测试及夹具、`scripts/test-engine.ps1` 的分组表、维护记录。
@@ -18,12 +19,12 @@
 
 ### 1.1 现象与代价
 
-[上次整治](../verification/engine-test-prefix-groups.md#L43) 829 项用时 89.3 秒。
-[最近记录](../verification/act-text-write-rejection-submit-unification.md#L39) 1,264 项用时 156.8 秒。
+[上次整治](../../verification/engine-test-prefix-groups.md#L43) 829 项用时 89.3 秒。
+[最近记录](../../verification/act-text-write-rejection-submit-unification.md#L39) 1,264 项用时 156.8 秒。
 本次主代理在 Windows amd64、Go 1.27.1 下执行
 `pwsh -NoProfile -File scripts/test-engine.ps1 -TimingReportPath .state/engine-1264-baseline.csv`，
 墙钟 157.6 秒，进程退出 0。CSV 有 1,264 个不同顶层名称，1,263 PASS，
-仅 [TestInstallPhoneFixture](../../internal/engine/install_phone_fixture_test.go#L30) 按默认条件 SKIP。
+仅 [TestInstallPhoneFixture](../../../internal/engine/install_phone_fixture_test.go#L30) 按默认条件 SKIP。
 以下为各组进程秒数，CSV 为本地诊断材料，不入库。
 
 | 组 | 秒 | 组 | 秒 | 组 | 秒 | 组 | 秒 |
@@ -35,15 +36,15 @@
 
 ### 1.2 证据链
 
-- [脚本](../../scripts/test-engine.ps1#L49) 枚举名称、拒绝漏分和重复，按组 [启动独立进程](../../scripts/test-engine.ps1#L113)，[导出计时并汇总失败](../../scripts/test-engine.ps1#L141)。CSV 各项合计 1,430.95 秒，均摊 89.43 秒，尚未计进程和调度成本。按每组用例预算 75 秒估计，需要节省约 231 个累计用例秒。
-- G1b 的 [TestActSwipeWindow](../../internal/engine/act_swipe_window_test.go#L92) 用时 20.37 秒，各子项独立启动会话、脚本化采集并核对派发。G1d 的 [TestActRevalidationHierarchyAndTiers](../../internal/engine/act_revalidation_test.go#L333) 用时 19.22 秒，同文件顶层累计 59.38 秒。[scroll_test.go](../../internal/engine/scroll_test.go#L606) 累计 52.14 秒。G2b 的 [TestI03LateCandidateAndPreviewRejected](../../internal/engine/observation_continuity_integration_test.go#L1581) 用时 15.88 秒，涉及迟到结果，优先保留原调度。
-- [夹具](../../internal/engine/engine_test.go#L578) 注册 Shutdown 并可启动后台时钟，[启动会话](../../internal/engine/engine_test.go#L674) 调用真实引擎。[收敛等待](../../internal/engine/settle.go#L713) 在定时器和取消之间选择。上述计时只定位到用例，具体可节省的等待需以定向对照确认。
+- [脚本](../../../scripts/test-engine.ps1#L49) 枚举名称、拒绝漏分和重复，按组 [启动独立进程](../../../scripts/test-engine.ps1#L113)，[导出计时并汇总失败](../../../scripts/test-engine.ps1#L141)。CSV 各项合计 1,430.95 秒，均摊 89.43 秒，尚未计进程和调度成本。按每组用例预算 75 秒估计，需要节省约 231 个累计用例秒。
+- G1b 的 [TestActSwipeWindow](../../../internal/engine/act_swipe_window_test.go#L92) 用时 20.37 秒，各子项独立启动会话、脚本化采集并核对派发。G1d 的 [TestActRevalidationHierarchyAndTiers](../../../internal/engine/act_revalidation_test.go#L333) 用时 19.22 秒，同文件顶层累计 59.38 秒。[scroll_test.go](../../../internal/engine/scroll_test.go#L606) 累计 52.14 秒。G2b 的 [TestI03LateCandidateAndPreviewRejected](../../../internal/engine/observation_continuity_integration_test.go#L1581) 用时 15.88 秒，涉及迟到结果，优先保留原调度。
+- [夹具](../../../internal/engine/engine_test.go#L578) 注册 Shutdown 并可启动后台时钟，[启动会话](../../../internal/engine/engine_test.go#L674) 调用真实引擎。[收敛等待](../../../internal/engine/settle.go#L713) 在定时器和取消之间选择。上述计时只定位到用例，具体可节省的等待需以定向对照确认。
 
-- 滑动窗口使用的 [点击范围夹具](../../internal/engine/act_tap_scope_test.go#L535) 已关闭多项收敛策略，[重验重试](../../internal/engine/act.go#L375) 仍有独立等待。不能把该族总耗时直接归因于默认收敛。
+- 滑动窗口使用的 [点击范围夹具](../../../internal/engine/act_tap_scope_test.go#L535) 已关闭多项收敛策略，[重验重试](../../../internal/engine/act.go#L375) 仍有独立等待。不能把该族总耗时直接归因于默认收敛。
 
 ### 1.3 为什么直觉会出错
 
-[已有虚拟时间用例](../../internal/engine/act_watch_test.go#L332) 中的 16 秒休眠本次仅计 0.00 秒。不能按 Sleep 字面值估算收益，也不能按用例数量均分。
+[已有虚拟时间用例](../../../internal/engine/act_watch_test.go#L332) 中的 16 秒休眠本次仅计 0.00 秒。不能按 Sleep 字面值估算收益，也不能按用例数量均分。
 
 ## 2. 目标与非目标
 
@@ -83,7 +84,7 @@ B 同时降低累计成本和最慢组耗时，保留可复现的组归属。
 
 ### 6.2 配置与取值
 
-沿用 [脚本参数](../../scripts/test-engine.ps1#L1)，默认单组 5 分钟，保留并发下调与计时导出。90 秒为验收目标，不作强杀时限。
+沿用 [脚本参数](../../../scripts/test-engine.ps1#L1)，默认单组 5 分钟，保留并发下调与计时导出。90 秒为验收目标，不作强杀时限。
 
 ### 6.3 日志与可观测性
 
@@ -98,7 +99,7 @@ B 同时降低累计成本和最慢组耗时，保留可复现的组归属。
 
 ### 6.5 契约与文档影响
 
-[正式入口说明](../../docs/release.md#L74) 仍适用，无需改 docs、版本或契约。
+[正式入口说明](../../../docs/release.md#L74) 仍适用，无需改 docs、版本或契约。
 
 ## 7. 预期效果与能力边界
 
@@ -157,7 +158,22 @@ B 同时降低累计成本和最慢组耗时，保留可复现的组归属。
 3. 主代理执行一次最终全量，核对结果并记录差距。
 4. 先提交实现，再按实现提交归档、补 §11 和验证记录。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 条目 | 落点 |
+| --- | --- |
+| §5 虚拟时间 | internal/engine/engine_test.go 的 runWithVirtualTime 在 t.Run 内调用 synctest.Test，20 个文件、63 个顶层测试使用，含 TestActSwipeWindow、TestTextFocusBinding 和 TestAppTransitionEvidence |
+| §5 固定分组 | scripts/test-engine.ps1 的 $groups 按实测权重拆分 Act、App、I、Raw、Sn 等前缀，保留 16 组 |
+| §8 验收 | 79.8 秒，1,263 PASS、1 个原有 SKIP，漏分与重叠反向对照均通过 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 审阅 | CLEAN，两条建议均采纳，见 §9.2。定向测试发现的嵌套 t.Run 已恢复为外层普通分组，仅叶子使用虚拟时钟 |
+| 范围 | 无判据偏离。未改生产、非引擎或发布路径，未运行相应测试、构建和手机验证 |
 
 ## 附：本提案不改变的事项
 
