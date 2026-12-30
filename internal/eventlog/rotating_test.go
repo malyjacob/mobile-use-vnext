@@ -39,6 +39,18 @@ func TestValidateLogFilePath(t *testing.T) {
 	}
 }
 
+// Close has a production latency bound. Rotation assertions require the sink
+// to have finished, even when slow filesystem operations outlive that bound.
+func closeRotatingTestLogger(t *testing.T, logger *Logger) {
+	t.Helper()
+	logger.Close()
+	select {
+	case <-logger.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("rotating log writer did not finish")
+	}
+}
+
 func TestRotatingFileRotationAndLimits(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "logs", "service.log")
@@ -55,7 +67,7 @@ func TestRotatingFileRotationAndLimits(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		logger.Event(Info, "rot.tick", Int("count", i))
 	}
-	logger.Close()
+	closeRotatingTestLogger(t, logger)
 
 	if logger.WriteErrors() != 0 || rf.WriteErrors() != 0 {
 		t.Fatalf("unexpected write errors: logger=%d rf=%d", logger.WriteErrors(), rf.WriteErrors())
@@ -147,7 +159,7 @@ func TestRotatingFileLoggerDoesNotDoubleCountWriteErrors(t *testing.T) {
 	logger := NewWithOptions(Options{Out: rf, CloseSink: rf.Close})
 	logger.Event(Info, "engine.fail1")
 	logger.Event(Info, "engine.fail2")
-	logger.Close()
+	closeRotatingTestLogger(t, logger)
 
 	if rf.WriteErrors() != 2 || logger.WriteErrors() != 2 {
 		t.Fatalf("double counted write errors: rf=%d logger=%d", rf.WriteErrors(), logger.WriteErrors())
