@@ -7,10 +7,10 @@ import (
 )
 
 func TestWarningsRoundTrip(t *testing.T) {
-	if MaxWarnings != 5 {
-		t.Fatalf("MaxWarnings = %d, want 5", MaxWarnings)
+	if MaxWarnings != 6 {
+		t.Fatalf("MaxWarnings = %d, want 6", MaxWarnings)
 	}
-	raw := []byte(`{"warnings":[{"code":"overlapped_point","refs":["n1"]},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors","refs":["n3708"]},{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":12,"actual_len":12},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"},{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted"}]}`)
+	raw := []byte(`{"warnings":[{"code":"overlapped_point","refs":["n1"]},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors","refs":["n3708"]},{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":12,"actual_len":12},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"},{"code":"text_enter_newline","stage":"submit","reason":"newline_inserted"},{"code":"action_completion_unknown"}]}`)
 	var r Result
 	if err := json.Unmarshal(raw, &r); err != nil {
 		t.Fatal(err)

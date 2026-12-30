@@ -105,7 +105,7 @@ func TestActWaitRejectsBeforeClaim(t *testing.T) {
 		tap := h.tapRefRequest(t, ref, findRole(currentTree(t, h.engine).Root, protocol.RoleButton).Ref)
 		tap.WaitFor = &protocol.ActWaitOptions{}
 		r := h.actWith(t, "Pbad", tap)
-		if r.Outcome != OutcomeUncertain || r.Wait != nil || r.Observation != nil {
+		if r.Outcome != OutcomeUncertain || r.Wait != nil || !deliveredReadyObservation(r.Observation) {
 			t.Fatalf("uncertain=%+v", r)
 		}
 	})

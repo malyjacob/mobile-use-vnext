@@ -484,8 +484,8 @@ func TestStopAfterUnknownReceiptKeepsOutcomeAndClosesWindow(t *testing.T) {
 			if !released {
 				t.Fatal("uncertain act did not release the ordinary work slot")
 			}
-			if next != 1 {
-				t.Fatalf("uncertain act allocated O: %d", next)
+			if next != 2 || !deliveredReadyObservation(result.Observation) || result.Recovery != nil {
+				t.Fatalf("missing uncertain delivery: %d", next)
 			}
 
 			if terminal == "stop" {

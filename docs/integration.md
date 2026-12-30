@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 78`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 79`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -173,7 +173,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 78
+X-Mobile-Use-Contract: 79
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -181,7 +181,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '78'
+    'X-Mobile-Use-Contract' = '79'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -242,6 +242,8 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 - 对高后果或需要提前核对文字的场景，先省略 `submit` 写入并在 `act` 顶层请求 `image=true`。若得到 `partial` 或 `write_rejected` 且缺少图片，用新 O 的 `snap` 加输入框 `node` 和 `strict=true` 核对，缺少可用 O 则先遵循 `recovery`。确认可见全文、应用和按钮，且提交确定未发生后，才用当前按钮 ref 单独 `act(tap)` 并核对结果。文字被裁切、目标改变或提交不明时停止。消息、发布和交易等还需要独立的内容和目标证据。
 - **`P` 的两种引用用法 & `diagnose`**：`observe({"reference":"P7391_4"})` 的 `reference` 指向已有原操作以强制 full，本次请求仍需新 `P`；`status(P7391_4)` 与重发同 `P` 只读已保存事实（5 种 `app` 变更可回放定格 `AppView`，查询类重放仅带 `app.kind`）。`diagnose({})` 默认聚焦本 Agent 未结束会话窗口与 `error_counts`，无活动会话时汇总本人近期操作。历史收尾提示单列在 `historical_issues`，仅主组溢出或字节预算裁剪触发无参截断。传 `reference` 查特定记录时省略汇总计数和历史组。
 
+八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
+
 <details>
 <summary>展开查看：tap / scroll / text / 坐标手势静态目标解析、候选过滤与重验详情</summary>
 
@@ -263,7 +265,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 4. **阶段错误与 `auto_recovery`**：
    - `text` 派发失败读取 `error.details.stage`/`reason`/`dispatch`（不要解析 `message`）；`tap`/`long_press`/`text`/`scroll`/`swipe`/`double_tap`/`pinch` 的认领后重验 `409 target_changed` 统一使用 `{reason[, blocking_refs][, candidates]}`（不含 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`；`blocking_refs`/`candidates` 仅在 `tap`/`long_press`/`text`/`scroll` 首次成功交付新 `O` 时附带）。
    - 裸 `swipe` 按原起终点派发。起点最高可触窗口同层竞争时，静态 `422 ambiguous_point` 保留 O，可改选起点。重验时换窗或出现最高层竞争返回 `409 target_changed`（`reason=point_changed`），原窗口清单已知而新帧未知返回 `503 hierarchy_unavailable`，均消费 O。同窗切页或自绘浮层可能改变手势接收对象，需要绑定滚动容器时使用 `scroll(target.ref)`。
-   - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 与坐标手势不携带；纯坐标省略 `original_ref`/`recovered_ref`）；`strategy` 封闭为 `transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`，`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚。`text` 主重验在双侧可编辑时容忍输入值与 `Clickable`/`LongClickable` 翻转；普通 `tap`/`long_press` 的 Tier 1–5 主重验对自身文案仍严格，主重验失配后的零派发 `container_rebind` 按 N3 数字骨架与 M3 规则可跟随数字计数跳变（如 `"Refresh (2)"`→`"Refresh (3)"`），业务词翻转（如 `"确认"`→`"取消"`）仍拒绝。写入或提交仍 `uncertain` 且会话活动时按 `recovery entry=observe ref=<P>` 用新 P 核验现场，不要循环 `status(P)`。
+   - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 与坐标手势不携带；纯坐标省略 `original_ref`/`recovered_ref`）；`strategy` 封闭为 `transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`，`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚。`text` 主重验在双侧可编辑时容忍输入值与 `Clickable`/`LongClickable` 翻转；普通 `tap`/`long_press` 的 Tier 1–5 主重验对自身文案仍严格，主重验失配后的零派发 `container_rebind` 按 N3 数字骨架与 M3 规则可跟随数字计数跳变（如 `"Refresh (2)"`→`"Refresh (3)"`），业务词翻转（如 `"确认"`→`"取消"`）仍拒绝。写入或提交仍 `uncertain` 且无新 O、会话活动且可观察时按 `recovery entry=observe ref=<P>` 用新 P 核验现场，不要循环 `status(P)`。
 5. **坐标手势（`double_tap`/`pinch`）**：
    - 静态规划只读原 `O`：屏外坐标 `422 invalid_coordinates`；显示读数缺失 `503 display_unavailable`，读数冲突或与 `O.screen` 不符 `409 stale_screen`；窗口证据不可用 `503 hierarchy_unavailable`；唯一最高窗口不是前台应用的矩形窗口 `422 invalid_target`（`reason=no_geometry`），同层竞争 `422 ambiguous_point`（`reason=competing_targets`）；同窗中心竞争改为放行并附 ambiguous_point warning。
    - `pinch` 在屏与窗口可触区内依次避让、完全包围让位、局部重叠评分，评分平局时水平轴优先，同一档位不降级；两轴都放不下固定行程 `422 no_safe_trajectory`（`reason=insufficient_travel`），至少一轴放得下但均受异窗阻挡为 `reason=trajectory_blocked`。静态拒绝保留 `O`；认领后重验失败消费 `O`，显示/前台/窗口失败给 `503`/`409` 或 `409 target_changed`（`reason=point_changed`），`pinch` 轨迹失败给 `409 target_changed`（`reason=trajectory_blocked`），瞬态失败至多经 `150ms` 等待复检一帧且不重锚、不改轴、不降档。
@@ -479,7 +481,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `503 display_unavailable` | 无法探得目标 SFID，首尾 SFID 不一致，或坐标手势缺少显示读数 | 确认会话显示可用后用新 `P` 重试；手势需先恢复可读显示证据 |
 | `503 hierarchy_unavailable` | 层级、坐标手势的窗口证据不可用，或等待后的验证超时 | 已执行的动作按 `recovery` 用 `observe(P)` 恢复。派发前拒绝时，先核对当前页面再决定是否重试 |
 | `503 image_stale` | 末帧超出 15s 时效 | 用新 `P` 重试 |
-| `504 action_result_uncertain` | 输入已派发但结果未知 | 用 `status(P)` 查询或 `observe` 核验现场，不重放动作 |
+| `504 action_result_uncertain` | 输入已派发但结果未知 | 先读返回的新 O，否则按 `recovery` 核验现场，不重放动作 |
 | `409 session_not_found` / `operation_not_found` | 引用不属于当前身份或已淘汰 | 重新建立会话 |
 | `409 operation_unknown` | 原 `P` 已不可定位 | `status` 无法证明未执行；`end(P)` 封闭该 `P` 未来接纳（结果 `uncertain`），不结束其他会话 |
 | 传输超时且持有 `P` | 服务事实可能已提交 | 调 `status(P)` 查询，勿重发动作 |
@@ -495,7 +497,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '78'
+    'X-Mobile-Use-Contract' = '79'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

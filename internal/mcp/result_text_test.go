@@ -763,7 +763,7 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 				noteFacts.touchWarning = true
 			}
 			rows := warningRows
-			if len(rows) >= 5 {
+			if len(rows) >= protocol.MaxWarnings || (len(rows) == protocol.MaxWarnings-1 && w.Code != protocol.WarningActionCompletionUnknown) {
 				return bad()
 			}
 			row := map[string]any{"code": w.Code}

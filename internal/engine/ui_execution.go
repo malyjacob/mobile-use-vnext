@@ -225,6 +225,7 @@ func (e *Engine) clearTextPrimitive(work *workState, primitive string) {
 // unknown receipt or a receipt of an ended/retired token is persisted
 // synchronously, because the anchor can no longer stand for it.
 func (e *Engine) recordUIReceipt(work *workState, receipt device.DispatchReceipt) {
+	returnedAt := time.Now()
 	e.mu.Lock()
 	if work == nil || work.UI == nil || !e.ownsUITokenLocked(work.UI) {
 		e.mu.Unlock()
@@ -255,6 +256,8 @@ func (e *Engine) recordUIReceipt(work *workState, receipt device.DispatchReceipt
 		token.record.State = uiStateUnknown
 		work.DispatchUnknown = true
 	}
+	work.inputReturnedAt = returnedAt
+	work.completionUnknown = work.completionUnknown || token.record.State == uiStateUnknown
 	token.durable = false
 	e.executionEvidenceRevision++
 	e.refreshExecutionUnknownLocked()

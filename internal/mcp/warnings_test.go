@@ -31,6 +31,12 @@ func TestWarningsTestDecoderStrict(t *testing.T) {
 }
 
 func TestWarningsProjection(t *testing.T) {
+	body := `{"outcome":"uncertain","warnings":[{"code":"action_completion_unknown"}],"observation":{"status":"complete","id":"O2"},"error":{"code":"action_result_uncertain","message":"unknown"}}`
+	rendered, _ := encodeResultText([]byte(body), true, "")
+	if !strings.Contains(rendered, "warning code=action_completion_unknown") || !strings.Contains(rendered, "O2") {
+		t.Fatal(rendered)
+	}
+
 	good, _ := encodeResultText([]byte(`{"warnings":[{"code":"ambiguous_point","refs":["n1","n2"]},{"code":"text_readback_mismatch","stage":"verify","reason":"length_changed","expected_len":7,"actual_len":5}]}`), false, "")
 	if !strings.Contains(good, "warning code=ambiguous_point refs=n1,n2\nwarning code=text_readback_mismatch stage=verify reason=length_changed expected_len=7 actual_len=5\n") {
 		t.Fatal(good)

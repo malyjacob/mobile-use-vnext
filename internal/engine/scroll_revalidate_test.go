@@ -539,6 +539,9 @@ func TestScrollUncertainReceiptProjectsUnknown(t *testing.T) {
 		t.Fatalf("outcome = %s, want uncertain", result.Outcome)
 	}
 	requireEffect(t, result, protocol.EffectUnknown)
+	if !deliveredReadyObservation(result.Observation) || result.Recovery != nil {
+		t.Fatal("missing scroll delivery")
+	}
 	status, apiErr := h.engine.Status("agent", "Punknown")
 	if apiErr != nil {
 		t.Fatalf("status(P): %v", apiErr)

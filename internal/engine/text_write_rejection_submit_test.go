@@ -450,7 +450,8 @@ func TestWriteRejectedDeliveryFailureAndFreeze(t *testing.T) {
 		h.engine.mu.Lock()
 		work.Revoked = true
 		h.engine.mu.Unlock()
-		result := h.engine.finishTextWriteRejectedTerminal(work, op, nil, nil)
+		failure := h.engine.textError(op, 409, protocol.CodeTextResultUnknown, textWriteRejectedMessage, textStageWrite, textReasonWriteRejected, OutcomeUncertain, intPointer(1))
+		result := h.engine.finishUncertainAct(work, op, nil, nil, time.Time{}, failure, false)
 		if result.Outcome != OutcomeUncertain || result.Error == nil ||
 			result.Error.Code != protocol.CodeStopped {
 			t.Fatalf("result=%+v err=%+v, want control_revoked", result, result.Error)

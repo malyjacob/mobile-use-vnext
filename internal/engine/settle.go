@@ -133,6 +133,7 @@ func (p SettlePolicies) Validate() error {
 		policy SettlePolicy
 	}{
 		{"settle.act", p.Act},
+		{"settle.completion_unknown", completionPolicy()},
 		{"settle.act_gesture", p.ActGesture},
 		{"settle.act_text_write", p.ActTextWrite},
 		{"settle.act_key_edit", p.ActKeyEdit},
@@ -381,6 +382,7 @@ type sampleFrame struct {
 // observation. stopReason is always one of the protocol quality stop reasons
 // once the run is complete, so a projection can never leave it empty.
 type settleRun struct {
+	completion    *completionSamples
 	frame         *sampleFrame
 	samples       int
 	normalSamples int

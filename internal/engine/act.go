@@ -583,27 +583,8 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 				&operation, point)
 		}
 	}
-	if operation.Type == "text" {
-		switch {
-		case !textOut.actionEndedAt.IsZero() && isFocusUnconfirmedError(dispatchErr):
-			return e.finishTextFocusUnconfirmed(work, op, session, obs, textOut.actionEndedAt, dispatchErr, req.Image), nil
-		case isWriteRejectedError(dispatchErr):
-			return e.finishTextWriteRejected(work, op, session, obs, textOut.actionEndedAt, dispatchErr, req.Image), nil
-		}
-	}
 	if outcome == OutcomeUncertain {
-		e.markDispatchUnknown(work)
-		result := e.newResult(op)
-		result.Outcome = OutcomeUncertain
-		result.Error = dispatchErr.Public()
-		if scroll != nil {
-			// A dispatched scroll whose receipt is unconfirmed has no effect
-			// fact: unknown is the honest projection, never not_observed.
-			result.Effect = &protocol.Effect{State: protocol.EffectUnknown}
-		}
-		result.Recovery = e.finishOperation(op, OutcomeUncertain, "dispatch", dispatchErr)
-		e.addSessionIfEnded(result)
-		return result, nil
+		return e.finishUncertainAct(work, op, session, obs, textOut.actionEndedAt, dispatchErr, req.Image), nil
 	}
 	if outcome == OutcomePartial {
 		// A confirmed write whose submission certainly never left the engine is

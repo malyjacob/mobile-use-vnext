@@ -433,7 +433,8 @@ func TestErrorMessageSlimTextDefaults(t *testing.T) {
 			}
 			h.engine.mu.Unlock()
 		})
-		result := h.engine.finishTextFocusUnconfirmedTerminal(work, op, nil, nil)
+		failure := h.engine.textError(op, 409, protocol.CodeTextTargetUnknown, slimMsgTextTargetFocusUnconfirmed, textStageFocus, textReasonFocusUnconfirmed, OutcomeUncertain, nil)
+		result := h.engine.finishUncertainAct(work, op, nil, nil, time.Time{}, failure, false)
 		if result == nil || result.Error == nil || result.Outcome != OutcomeUncertain ||
 			result.Outcome != op.Outcome || result.Error.Code != protocol.CodeTextTargetUnknown {
 			t.Fatalf("focus default result = %+v", result)

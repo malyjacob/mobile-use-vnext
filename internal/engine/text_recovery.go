@@ -27,7 +27,7 @@ func (e *Engine) applyLiveTextProjection(op *operationState, result **protocol.R
 // applyLiveTextRecoveryLocked applies the live-context table to one text
 // result. The caller holds e.mu.
 func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protocol.Result, now time.Time) {
-	if op == nil || result == nil || op.Kind != "act" || op.ActAction != "text" ||
+	if op == nil || result == nil || op.Kind != "act" || (op.ActAction != "text" && op.Outcome != OutcomeUncertain) ||
 		op.State != OperationFinished || !op.Claimed {
 		return
 	}
@@ -44,7 +44,7 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 	// the caller would not be allowed to use. A failed or read-only placeholder
 	// carries no identity: it is the delivery-failure fact itself and stays on
 	// the result, it simply cannot suppress recovery.
-	if (op.Outcome == OutcomePartial || focusUnconfirmedOutcome(op) || writeRejectedOutcome(op)) &&
+	if (op.Outcome == OutcomePartial || op.Outcome == OutcomeUncertain) &&
 		result.Observation != nil && result.Observation.ID != "" &&
 		!e.textDeliveryReadyLocked(op, result.Observation, now) {
 		result.Observation = nil
@@ -52,7 +52,7 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 
 	origin := e.sessionByOriginLocked(op.SessionOrigin)
 	valid := origin != nil && e.session == origin && origin.State == SessionActive &&
-		now.Before(origin.ExpiresAt) && textBindingMatchesLocked(op, origin)
+		now.Before(origin.ExpiresAt) && (op.ActAction != "text" || textBindingMatchesLocked(op, origin))
 	inputState := protocol.RecoveryInputRetired
 	if !valid {
 		inputState = protocol.RecoveryInputRevoked
@@ -167,7 +167,7 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 	result.Recovery = base
 	result.BlockingCode = ""
 	result.BlockingOperationID = ""
-	if (op.Outcome == OutcomePartial || focusUnconfirmedOutcome(op) || writeRejectedOutcome(op)) &&
+	if (op.Outcome == OutcomePartial || op.Outcome == OutcomeUncertain) &&
 		deliveredReadyObservation(result.Observation) {
 		// The caller already holds the fresh ready observation of a partial or
 		// focus_unconfirmed completion: there is no next semantic step to
@@ -182,14 +182,13 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 // original session and agent. The caller holds e.mu.
 func (e *Engine) textDeliveryReadyLocked(op *operationState, observation *protocol.Observation,
 	now time.Time) bool {
-	if op == nil || op.TextStage == nil || observation == nil || observation.ID == "" ||
+	if op == nil || e.session == nil || observation == nil || observation.ID == "" ||
 		e.current == nil {
 		return false
 	}
 	current := e.current
 	if current.ID != observation.ID || current.Status != ObservationReady ||
-		current.Agent != op.Agent || current.SessionEpoch != op.TextStage.sessionEpoch ||
-		current.DisplayID != op.TextStage.displayID {
+		current.Agent != op.Agent || current.Origin != op.SessionOrigin || current.SessionEpoch != e.session.Epoch || current.DisplayID != e.session.Display.ID || current.DisplayGeneration != e.session.Display.Generation {
 		return false
 	}
 	return now.Before(current.ActionableUntil)

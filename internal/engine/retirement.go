@@ -188,6 +188,24 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
 		op.State, op.FinishedAt = OperationFinished, now
 		defer finishWarningsLocked(op)
+		if op.Kind == "act" && op.Claimed {
+			defer func() {
+				if op.Outcome != OutcomeUncertain {
+					return
+				}
+				if work.completionUnknown || work.UI != nil && work.UI.record.State == uiStateMayDispatch {
+					markCompletionRisk(op)
+				}
+				op.Recovery = newRecovery(protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP, protocol.RecoveryInputRetired, "")
+			}()
+			if u := work.uncertain; u != nil && authorityHeld && (!work.Deadline.IsZero() && !now.Before(work.Deadline) || work.Ctx != nil && work.Ctx.Err() == context.DeadlineExceeded) {
+				op.Outcome, op.Phase, op.Error = OutcomeUncertain, "work_deadline", u.err.Public()
+				op.HTTPStatus = u.err.HTTPStatus
+				e.actWatchFreezeLocked(op, true)
+				e.recordSessionLastWorkLocked(op, op.Error.Code, now)
+				return
+			}
+		}
 		if isReadOnlyImageWork(op.Kind) {
 			freezeImageReadLocked(op, work, authorityHeld)
 			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)

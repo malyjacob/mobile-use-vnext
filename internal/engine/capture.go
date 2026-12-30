@@ -268,7 +268,12 @@ func (e *Engine) captureAndPublishWithOptions(ctx context.Context, work *workSta
 	var encodeCh <-chan imageEncodeOutcome
 	if policy.Enabled {
 		guard := newSettleSparseGuard(phase, policy, sparsePrev, allowOpenSparse)
-		run, coreErr = e.settleCaptureWithGuard(ctx, work, session, phase, policy, guard)
+		if work.uncertain != nil && work.completionUnknown {
+			run = &settleRun{started: work.SettleAnchor, completion: &completionSamples{guard: guard}}
+			coreErr = e.sampleCompletion(ctx, work, session, run, wantImage)
+		} else {
+			run, coreErr = e.settleCaptureWithGuard(ctx, work, session, phase, policy, guard)
+		}
 		if coreErr != nil && coreErr.Code == protocol.CodeStopped {
 			// Revoked work never publishes an observation.
 			return nil, nil, coreErr
@@ -685,6 +690,14 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	prunedBaselines := baselineIDsMissingFrom(e.baselines, finalPool)
 	retainedBefore := len(e.observations)
 	commitAt := time.Now()
+	if u := work.uncertain; u != nil {
+		if e.operations[work.OperationID] != u.op || u.op.State != OperationRunning || !u.op.Claimed ||
+			e.treeSelectionTerminatedLocked(work, commitAt) || !e.textStageAuthorizedLocked(work) ||
+			!commitAt.Before(base.Add(e.cfg.ObservationLifetime)) || e.session.Display.Generation != session.Display.Generation || e.session.Display.ID != session.Display.ID {
+			e.mu.Unlock()
+			return nil, nil, stopped
+		}
+	}
 	if a := selection.actWait; a != nil {
 		op := e.operations[work.OperationID]
 		if op == nil || op.State != OperationRunning || !work.actReadOnly || e.treeSelectionTerminatedLocked(work, commitAt) {
@@ -769,6 +782,15 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	e.current = obs
 	e.commitPreviewObservationLocked(preview)
 	e.observations[observationID] = obs
+	if u := work.uncertain; u != nil {
+		if old := e.observations[work.ClaimedO]; old != nil && old.ClaimedBy == u.op.ID && old.Status == ObservationClaimed {
+			old.Status = ObservationRetired
+			old.RetiredAt = commitAt
+		}
+		u.op.Delivered = true
+		e.actWatchFreezeLocked(u.op, false)
+		e.finishOperationLocked(u.op, OutcomeUncertain, u.phase, u.err)
+	}
 	e.pruneObservationsLocked()
 	prunedObservations := retainedBefore - len(e.observations) + 1
 	public := e.observationPublicLocked(obs, status, tree.compact, delta, image,
@@ -1210,7 +1232,11 @@ func (e *Engine) captureSettledTree(ctx context.Context, work *workState, sessio
 	phase string, policy SettlePolicy, run *settleRun, imageRead bool) (*treeAttempt, *protocol.APIError) {
 	run.inSparse = false
 	run.sparseExhausted = true
-	if imageRead {
+	if run.completion != nil && imageRead {
+		if err := e.sampleCompletion(ctx, work, session, run, false); err != nil {
+			return nil, err
+		}
+	} else if imageRead {
 		frame, apiErr := e.captureSample(ctx, work, session, phase, run.sparseEntered)
 		switch {
 		case apiErr != nil && apiErr.Code == protocol.CodeStopped:

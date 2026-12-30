@@ -193,6 +193,9 @@ func TestActWarningsTextFocusQueryDoesNotErase(t *testing.T) {
 				t.Fatalf("outcome %s: %+v", result.Outcome, result.Error)
 			}
 			want := 1
+			if tc.outcome == OutcomeUncertain {
+				want++
+			}
 			if tc.focused {
 				want = 0
 			}

@@ -162,7 +162,7 @@ func recoveryCases() []planCase {
 		{"act delivered but uncertain", recoveryInput{Tool: "act", Reference: o,
 			Code: protocol.CodeTargetChanged, Phase: "dispatch", Outcome: uncertain,
 			Claimed: true, Delivered: true, InputState: retired},
-			wantRecovery(protocol.RecoveryEntryStatus, p, retired, "")},
+			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
 		{"act foreground changed", act(protocol.CodeForegroundChanged, "revalidate", notExecuted, true, retired),
 			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
 		{"act foreground unknown", act(protocol.CodeForegroundUnknown, "revalidate", notExecuted, true, retired),
@@ -173,11 +173,11 @@ func recoveryCases() []planCase {
 			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
 		// act: dispatched but unconfirmed.
 		{"act action uncertain", act(protocol.CodeActionUnknown, "dispatch", uncertain, true, retired),
-			wantRecovery(protocol.RecoveryEntryStatus, p, retired, "")},
+			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
 		{"act text target uncertain", act(protocol.CodeTextTargetUnknown, "dispatch", uncertain, true, retired),
-			wantRecovery(protocol.RecoveryEntryStatus, p, retired, "")},
+			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
 		{"act text result uncertain", act(protocol.CodeTextResultUnknown, "dispatch", uncertain, true, retired),
-			wantRecovery(protocol.RecoveryEntryStatus, p, retired, "")},
+			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
 		// act: degraded successes.
 		{"act post observation failed", act("", "post_observation_failed", executed, true, retired),
 			wantRecovery(protocol.RecoveryEntryObserve, p, retired, postObs)},
@@ -620,16 +620,14 @@ func TestRecoveryPostObservationFailed(t *testing.T) {
 		protocol.RecoveryInputRetired, protocol.RecoveryCausePostObservationFailed)
 }
 
-// TestRecoveryUncertainIsStatus is T5: every unconfirmed dispatch points at
-// status, never at retry.
-func TestRecoveryUncertainIsStatus(t *testing.T) {
+func TestRecoveryUncertainIsObserve(t *testing.T) {
 	for _, code := range []string{
 		protocol.CodeActionUnknown, protocol.CodeTextTargetUnknown, protocol.CodeTextResultUnknown,
 	} {
 		got := planRecovery(recoveryInput{Tool: "act", Reference: protocol.RecoveryReferenceO,
 			Code: code, Outcome: OutcomeUncertain, Claimed: true,
 			InputState: protocol.RecoveryInputRetired})
-		if !recoveryIs(got, protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP,
+		if !recoveryIs(got, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
 			protocol.RecoveryInputRetired, "") {
 			t.Fatalf("%s: recovery = %+v", code, got)
 		}

@@ -336,8 +336,8 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 		InputState: inputState, ActAction: op.ActAction,
 		Cleanup: cleanupValue(e.cleanupForOriginLocked(op.SessionOrigin)),
 	})
-	if op.Kind == "act" && op.ActAction == "text" {
-		// Text recovery is projected read-only from the saved semantic plan plus
+	if op.Kind == "act" && (op.ActAction == "text" || outcome == OutcomeUncertain && op.Claimed) {
+		// Act recovery is projected read-only from the saved semantic plan plus
 		// live facts. Temporary durability blockers must not pollute the stored
 		// observe base.
 		return op.Recovery

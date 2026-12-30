@@ -806,9 +806,12 @@ type workState struct {
 	ClaimedO string
 	// DispatchUnknown records input that may have reached Android without a
 	// confirmed completion. Session cleanup stays unconfirmed while set.
-	DispatchUnknown bool
-	UIStep          uint64
-	UI              *uiDispatchState
+	DispatchUnknown   bool
+	inputReturnedAt   time.Time
+	completionUnknown bool
+	uncertain         *uncertainDelivery
+	UIStep            uint64
+	UI                *uiDispatchState
 	// Activity is the request-local control projection copied at admission.
 	Activity controlActivity
 	// SettleAction selects the act post-observation settle tier. Empty means the
@@ -1716,7 +1719,7 @@ func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 	// real ready observation, but a duplicate P or status(P) never carries that
 	// observation, so the live projector must keep the base (or a live
 	// session/durability/device/busy override) on every replay.
-	if op.Kind == "act" && op.ActAction == "text" && op.State == OperationFinished && op.Claimed {
+	if op.Kind == "act" && op.State == OperationFinished && op.Claimed {
 		e.applyLiveTextRecoveryLocked(op, result, time.Now())
 	}
 	if session := e.sessionByOriginLocked(op.SessionOrigin); session != nil {

@@ -8,8 +8,9 @@ import (
 )
 
 // MaxWarnings bounds one result's controlled warnings: at most two planning
-// warnings plus three runtime text warnings.
-const MaxWarnings = 5
+// warnings plus three runtime text warnings and one completion warning.
+const MaxWarnings = 6
+const WarningActionCompletionUnknown = "action_completion_unknown"
 
 // WarningView describes one controlled planning degradation or runtime text
 // verification fact. Refs always belong to the request observation. Stage,
@@ -54,6 +55,10 @@ func ValidWarnings(v []WarningView) bool {
 			return false
 		}
 		switch w.Code {
+		case WarningActionCompletionUnknown:
+			if w.Stage != "" || w.Reason != "" || w.Refs != nil || w.ExpectedLen != nil || w.ActualLen != nil {
+				return false
+			}
 		case "action_assumed":
 			if len(w.Refs) != 1 {
 				return false
@@ -107,6 +112,9 @@ func ValidWarnings(v []WarningView) bool {
 		default:
 			return false
 		}
+	}
+	if len(v) == MaxWarnings && v[MaxWarnings-1].Code != WarningActionCompletionUnknown {
+		return false
 	}
 	return true
 }

@@ -492,7 +492,9 @@ func TestTextFinishedUncertainPlansObserveForFirstStatusAndDuplicate(t *testing.
 	if result.Outcome != OutcomeUncertain {
 		t.Fatalf("outcome = %q, want uncertain", result.Outcome)
 	}
-	requireObserveRecovery(t, result.Recovery)
+	if !deliveredReadyObservation(result.Observation) || result.Recovery != nil {
+		t.Fatal("missing write delivery")
+	}
 	tap, set, get, key := dev.counts()
 
 	status, apiErr := h.engine.Status("agent", "PtextRecovery")

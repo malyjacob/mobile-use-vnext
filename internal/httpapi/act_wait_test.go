@@ -46,8 +46,9 @@ func actWaitHTTP(ctx context.Context, s *Server, w http.ResponseWriter, body str
 
 type actWaitDevice struct {
 	*snapHTTPDevice
-	keys      int
-	blockTree bool
+	keys       int
+	blockTree  bool
+	unknownKey bool
 }
 
 func (d *actWaitDevice) Foreground(context.Context, int) (device.Foreground, error) {
@@ -56,6 +57,9 @@ func (d *actWaitDevice) Foreground(context.Context, int) (device.Foreground, err
 
 func (d *actWaitDevice) Key(context.Context, int, string, []string) (device.DispatchReceipt, error) {
 	d.keys++
+	if d.unknownKey {
+		return device.DispatchUnknown, io.ErrUnexpectedEOF
+	}
 	return device.DispatchTerminated, nil
 }
 
@@ -216,5 +220,27 @@ func TestActWaitHTTPVerificationDeadline(t *testing.T) {
 			t.Fatal("failed verification lost wait or recovery", w.Code, out.Outcome, out.Wait, out.Recovery, out.Error)
 		}
 		requireDelivery(t, s, 0, 0)
+	})
+}
+
+func TestActUncertainHTTP(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, d, prefix := newActWaitHTTP(t)
+		defer s.engine.Shutdown(t.Context())
+		d.unknownKey = true
+		for i := 0; i < 2; i++ {
+			w := httptest.NewRecorder()
+			actWaitHTTP(t.Context(), s, w, prefix+`"image":true}`)
+			out := decodeAppResult(t, w)
+			if w.Code != 504 || out.Outcome != "uncertain" || d.keys != 1 || len(out.Warnings) != 1 || out.Warnings[0].Code != protocol.WarningActionCompletionUnknown {
+				t.Fatalf("status=%d outcome=%s err=%v", w.Code, out.Outcome, out.Error)
+			}
+			if i == 0 && (out.Observation == nil || out.Observation.ID == "" || out.Observation.Image == nil || out.Recovery != nil) {
+				t.Fatal("missing delivery")
+			}
+			if i == 1 && (out.Observation != nil || out.Recovery == nil || out.Recovery.Entry != "observe") {
+				t.Fatal("bad replay")
+			}
+		}
 	})
 }

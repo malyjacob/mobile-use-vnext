@@ -625,7 +625,7 @@ func TestTextFocusUnconfirmedDeliveryFailureDropsPlaceholder(t *testing.T) {
 	}
 }
 
-func TestTextFocusUnknownReceiptDoesNotDeliver(t *testing.T) {
+func TestTextFocusUnknownReceiptDelivers(t *testing.T) {
 	h, dev, obsRef, _ := newTwoTierHarness(t, twoTierPage(true, false, false, "old"))
 	fastTextDeliverySettle(h)
 	h.device.scriptCaptures(twoTierPage(true, false, false, "old"))
@@ -644,12 +644,11 @@ func TestTextFocusUnknownReceiptDoesNotDeliver(t *testing.T) {
 	requireTextDetail(t, details, "stage", "focus")
 	requireTextDetail(t, details, "reason", "focus_unconfirmed")
 	requireTextDispatch(t, details, "unknown", "not_attempted", "not_attempted")
-	if result.Observation != nil {
-		t.Fatalf("unknown receipt delivered observation = %+v", result.Observation)
+	if !deliveredReadyObservation(result.Observation) || result.Recovery != nil || len(result.Warnings) == 0 || result.Warnings[len(result.Warnings)-1].Code != "action_completion_unknown" {
+		t.Fatalf("missing uncertain delivery: warnings=%v recovery=%v", result.Warnings, result.Recovery)
 	}
-	requireObserveRecovery(t, result.Recovery)
-	if got := h.device.captureCount() - before; got != 1 {
-		t.Fatalf("captures = %d, want only the revalidation frame", got)
+	if got := h.device.captureCount() - before; got < 4 {
+		t.Fatalf("captures=%d", got)
 	}
 }
 

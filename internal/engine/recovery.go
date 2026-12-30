@@ -86,6 +86,9 @@ func planRecoveryFor(in recoveryInput) *protocol.Recovery {
 		return newRecovery(protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
 			protocol.RecoveryInputRetired, "")
 	}
+	if in.Tool == "act" && in.Claimed && in.Outcome == OutcomeUncertain {
+		return newRecovery(protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP, protocol.RecoveryInputRetired, "")
+	}
 	if isSessionEndCode(in.Code) {
 		return newRecovery(protocol.RecoveryEntryEnd, protocol.RecoveryReferenceP, in.InputState, "")
 	}
@@ -102,15 +105,6 @@ func planRecoveryFor(in recoveryInput) *protocol.Recovery {
 		if in.Claimed || in.Tool != "act" {
 			return newRecovery(protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP, in.InputState, "")
 		}
-	}
-	if in.Tool == "act" && in.ActAction == "text" && in.Claimed &&
-		in.Outcome == OutcomeUncertain {
-		// A finished text action whose write/submission facts remain unconfirmed
-		// is not a self-loop on status: the semantic next step is one new
-		// observation. Live session/durability/device blockers may still
-		// override this read-only projection.
-		return newRecovery(protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-			protocol.RecoveryInputRetired, "")
 	}
 	if in.Outcome == OutcomeUncertain {
 		return newRecovery(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, in.InputState, "")
@@ -332,19 +326,19 @@ func appPlan(in recoveryInput) *protocol.Recovery {
 
 // appRefusalCodes are controlled app refusals with no advancing recovery step.
 var appRefusalCodes = map[string]struct{}{
-	protocol.CodeTaskNotFound:      {},
-	protocol.CodeTaskNotTracked:    {},
-	protocol.CodeTaskRootShared:    {},
-	protocol.CodeCloseBorrowed:     {},
-	protocol.CodeEndBorrowed:       {},
+	protocol.CodeTaskNotFound:          {},
+	protocol.CodeTaskNotTracked:        {},
+	protocol.CodeTaskRootShared:        {},
+	protocol.CodeCloseBorrowed:         {},
+	protocol.CodeEndBorrowed:           {},
 	protocol.CodeOpenPrimaryForeground: {},
-	protocol.CodeKillNotOwned:      {},
-	protocol.CodeKillTaskElsewhere: {},
-	protocol.CodeKillForeground:    {},
-	protocol.CodeKillPlayback:      {},
-	protocol.CodeKillProcessShared: {},
-	protocol.CodeAppCapacity:       {},
-	protocol.CodeTaskLifecycleBusy: {},
+	protocol.CodeKillNotOwned:          {},
+	protocol.CodeKillTaskElsewhere:     {},
+	protocol.CodeKillForeground:        {},
+	protocol.CodeKillPlayback:          {},
+	protocol.CodeKillProcessShared:     {},
+	protocol.CodeAppCapacity:           {},
+	protocol.CodeTaskLifecycleBusy:     {},
 }
 
 // appQueryPlan maps the read-only app kinds. A closed query has no advancing

@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 78| HTTP
+    ICLI -->|HTTP + Bearer + Contract 79| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -181,7 +181,9 @@ scroll 按 direction/amount 在选定容器的完整裁剪视口内计算目标�
 
 double_tap/pinch 保留显示前后双读数、输入代次与唯一最高前台应用窗口要求，重验核对窗口 ID/类型/包/矩形、任务/Android 用户与 UID。pinch 使用屏与窗口可触区交集，按固定档位、原轴及端点复检异窗与物理范围。静态同窗阻塞按干净轴、包围层让位、局部重叠评分依次选轴。输入仍经受管链一次派发，STOP 不等待设备，也不保证撤回已派发事件。
 
-窗口检查不能保证识别同窗切页；无 warning 不证明命中，executed 只表达派发执行事实。warning 在 engine 按原观察规划并随实际派发累计，运行期 `text_focus_conflict`、`text_readback_mismatch`、`text_readback_unavailable`、`text_enter_newline` 记录受控枚举与码点长度（`text_enter_newline` 不带长度与 `refs`）；running 查询不清内部事实，仅在已派发终态投影；`not_executed` 不输出 warning。首次响应、重复 P 与终态 status 使用同一终态快照。单次响应上限 5 条。完整格式与能力边界见[接口契约](interface.md#warnings-规划降级与运行期提示)。
+窗口检查不能保证识别同窗切页；无 warning 不证明命中，executed 只表达派发执行事实。warning 在 engine 按原观察规划并随实际派发累计，运行期 `text_focus_conflict`、`text_readback_mismatch`、`text_readback_unavailable`、`text_enter_newline` 记录受控枚举与码点长度（`text_enter_newline` 不带长度与 `refs`）；running 查询不清内部事实，仅在已派发终态投影；`not_executed` 不输出 warning。首次响应、重复 P 与终态 status 使用同一终态快照。单次响应上限 6 条（含一条 `action_completion_unknown`）。完整格式与能力边界见[接口契约](interface.md#warnings-规划降级与运行期提示)。
+
+八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
 
 ### text 的复合输入阶段
 
@@ -422,7 +424,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.108.0` / 契约 `78` / versionCode `114`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.109.0` / 契约 `79` / versionCode `115`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

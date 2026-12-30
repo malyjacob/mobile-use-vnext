@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 78| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 79| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -105,10 +105,12 @@ flowchart LR
    - `accepted=true` 遇读回不符/不可用一律记录 `text_readback_mismatch`（带 `stage=verify`、`reason`、`expected_len`/`actual_len`）或 `text_readback_unavailable`（`reason=node_stale|readback_timeout|readback_failed`）warning 后继续：省略 `submit` 时返回 `outcome=executed` 并附后观察；携带 `submit` 时继续进入提交阶段（无 `stage=verify` 的 `409 text_submit_not_executed` 出口）。
    - 已认领且携带 `submit` 时发布仅含 `write` 与 `submit` 两字段的 `text_input`。`submit="n..."` 依赖按钮自身新鲜重验（不再二次读回输入框），失败返回 `outcome=partial`（`409 text_submit_not_executed`、`stage=submit`）；`submit="enter_key"` 去掉内容全等校验，保留同前台、输入框存活持焦与无双焦点冲突门禁（遗留零候选重绑回写绑定状态，验证阶段已吻合而预提交读回不符/缺值时对称补记 `stage=verify` warning），门禁失败返回 `outcome=partial`（`stage=submit`）。`partial` 首次成功交付带新 ready `O` 且省略 `recovery`，重复 `P`/冻结/交付失败投影 `observe(P, retired)`。
    - `submit="enter_key"` 在 `outcome=executed` 且后观察成功时，零额外 RPC 检测同源非密码输入框是否新增单个换行符（`\n` 或 `\r\n`）；命中时保持 `outcome=executed` 并追加 `warning(code="text_enter_newline", stage="submit", reason="newline_inserted")`（无长度、无 `refs`）。
-   - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到读回警告、`text_enter_newline` 或 `partial`，先读 `text_input`、警告与新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标、提交状态和授权后只补确定未派发的提交点击（不要重复按回车或重写文字）。提交不明时先核对 `status(P)` 和页面回执，有重复风险时停止。草稿保持未提交。
-   - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）：聚焦回执已终止但绑定失败返回 `409 text_target_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），在原会话有效且未超时时经短暂判稳交付新 `ready O`，首次响应附 `observation` 并省略 `recovery`；聚焦回执未知或报错返回 `504 action_result_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），不进入判稳交付。409 分支交付失败、重放或 `status(P)` 不附 `observation` 并返回 `observe(P, retired)`；STOP/撤权优先返回 `409 control_revoked`。
+   - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到读回警告、`text_enter_newline` 或 `partial`，先读 `text_input`、警告与新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标、提交状态和授权后只补确定未派发的提交点击（不要重复按回车或重写文字）。提交不明时先核对首响新 O 和页面回执，无新 O 时遵循 `recovery`，传输漏收时用原 P 查 `status(P)`，有重复风险时停止。草稿保持未提交。
+   - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）：聚焦回执已终止但绑定失败返回 `409 text_target_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），在原会话有效且未超时时经短暂判稳交付新 `ready O`，首次响应附 `observation` 并省略 `recovery`；聚焦回执未知或报错返回 `504 action_result_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），按回执分档判稳并尝试交付。两类分支交付失败、重放或 `status(P)` 不附 `observation` 并返回 `observe(P, retired)`；STOP/撤权优先返回 `409 control_revoked`。
    - 阶段错误的 `error.details` 含 `stage`、`reason`、`dispatch`（固定 `focus`/`write`/`submit` 三键）及可选 `candidate_count`。文本模式写作 `error.details=<紧凑 JSON>`。详见 [接口契约 §6](interface.md#6-post-apiact)。
 2. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
+
+八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
 
 </details>
 

@@ -3195,3 +3195,20 @@ func TestActAssumeAction(t *testing.T) {
 		t.Fatal("missing assumption")
 	}
 }
+
+func TestActUncertainErrorDelivery(t *testing.T) {
+	for _, status := range []int{409, 504} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			code := "action_result_uncertain"
+			if status == 409 {
+				code = "text_result_uncertain"
+			}
+			writeResponse(w, status, fmt.Sprintf(`{"operation_id":"Pact","outcome":"uncertain","warnings":[{"code":"action_completion_unknown"}],"observation":{"status":"complete","id":"O2","quality":{"state":"unstable","samples":13,"stop_reason":"max_samples"}},"error":{"code":%q,"message":"unknown"}}`, code))
+		}))
+		response, err := newTestClient(t, server.URL).Act(context.Background(), &protocol.ActRequest{Reference: "O1", Operation: protocol.Operation{Type: "key", Key: "BACK"}}, WithOperationID("Pact"))
+		server.Close()
+		if response == nil || response.Result == nil || response.Result.Observation == nil || response.Result.Observation.ID != "O2" || len(response.Result.Warnings) != 1 || response.Result.Error == nil {
+			t.Fatalf("status=%d err=%v", status, err)
+		}
+	}
+}
