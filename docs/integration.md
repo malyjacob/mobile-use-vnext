@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 80`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 81`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -145,14 +145,14 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
   - `visual_change` 省略时没有比较结论，`unknown` 表示样本不可靠。`unchanged` 也可能漏掉细小文字或折线。不要单凭任一变化信号重复输入。
   - 缺少决定所需的画面细节时用 `snap`。预期内容尚未出现时用 `wait_for` 等待明确条件。树稀疏或稳定都不足以证明页面就绪。
 - **等待行 `wait`** 在独立等待和动作后等待中含义相同。例如 `wait trigger=unique observation=O4821_73 condition=met matches=[n12] total=1 elapsed_ms=675` 表示终页中只有一个符合目标描述的对象，编号 `n12` 属于 `O4821_73`。动作执行情况另看 `outcome`。
-- **恢复引导行 `recovery`**：写作 `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`；能确定性证明安全时 `ref=` 直接给出可抄用编号，否则给出抽象词 `O`/`P`（`structured` 中仍保持 `"O"`/`"P"`/`"none"`）。
+- **恢复引导行 `recovery`**：写作 `recovery <action> [<tool>(<arguments JSON>)] ["<message>"]`（`action` 为 `retry`/`revise`/`check`/`user`/`stop`；仅 `check` 可带封闭的 `status`/`observe`/`snap`/`app` 调用，`arguments` 按 `kind`、`reference`、`scope`、`wait_ms` 固定键序输出紧凑单行 JSON，`message` 为 JSON 双引号字符串；`structured` 中为 `{action[, call][, message]}`）。独立探针按原始 JSON 严格校验 `recovery`、`checkStatusSchema` 校验 `status` 的可选 `reference` 与 `wait_ms`（`0–5000`），并在 `both` 模式下比对文本与结构化 `recovery` 的精确相等性。
 
 <details>
 <summary>展开查看：text 模式省略清单、compact 树语法（tree v8 / inspect v5）与基线重建细则</summary>
 
 1. **text 投影省略项**：省略整个 `observation.quality`、`observation.origin`、`observation.revision`、`observation.actionable_until`、`session.agent`、`inspection.origin`、默认 JPEG `media_type`、紧凑行内时间戳的日期与纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339）；`effect` 存在时显式输出 `effect=observed`、`effect=not_observed` 或 `effect=unknown`。需要全部无损审计字段时请用 `structured` 或 `both`（`structured` 成功无图时 `content=[]`）。
 2. **`O`/`P` 编号与输入期限**：形如 `O4821_72` 与 `P7391_12`（`O`/`P` + 4 位 `1000`–`9999` 实例标签 + `_` + 单调序号）。`O` 输入期限默认约 15 分钟并受发布时续租后的会话租期截断，精确时间见 `structured`。
-3. **`outcome=partial` 恢复**：首次结果附带有效新 `ready O` 时省略 `recovery`；重复 `P`、`status(P)` 或交付失败在会话活动且无实时阻塞时给出 `observe(P, retired)`。
+3. **`outcome=partial` 恢复**：首次交付有效新 `ready O`（或重放确认活动原会话已有同代/更新有效 `O`）时返回 `action="check"` 与提示消息；无有效新 `O` 且会话活动、无实时阻塞时，返回 `action="check"`、`call=observe({"reference":"<P>"})` 与提示消息。
 4. **`tree v8` 与 compact 投影**
    - 读 `tree v8 full` 或 `tree v8 delta base=O4821_72`，两种头都没有计数。头后留一个空行，每层缩进一个空格。检查 `end tree` 和 `end result`。`both` 模式还可对照结构化结果核对中间是否缺行。
    - `updates` 的每一行都给出节点完整自身属性，孩子另行处理。已有父的 `children n10` 给出最终顺序，`children n10 []` 清空，未列父沿用原列表。普通行定义新节点，`refs n12` 接入旧节点，也可接在新父下。
@@ -173,7 +173,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 80
+X-Mobile-Use-Contract: 81
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -181,7 +181,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '80'
+    'X-Mobile-Use-Contract' = '81'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -237,12 +237,12 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 - **坐标手势**：`double_tap` 只在 `target:{x,y}` 完成两次接触；`pinch` 以 `target` 为两触点固定中点，`direction` 取 `expand`（张开）或 `contract`（收拢），`amount` 取 `small`/`normal`（省略 `normal`）。坐标是 `O.screen` 原始像素，不是 JPEG 像素；用图取点时按 §3.4 从 JPEG 回投到原屏。一次调用消费一个 `O` 并只派发一项手势；应用决定实际缩放比例，效果请用返回的 `O`、`snap` 或 `wait_for` 核验。
 - **智能定位与重试**：遇到静态 `422` 拒绝且 `error.details.candidates` 非空时，先根据行、父节点、附近文案和前后台关系确认候选符合原意，再用其 `executable=true` 的 `ref` 和**同一个 O + 新 P** 重试。重叠按钮可能都可执行，不能按列表顺序盲选。实际接收者由设备决定，点击后应核对业务效果；`422 unsupported_node_action`（`reason=no_interactive_ancestor`）若给出 `error.details.target_center`，可用原 O + 新 P 发起坐标点击（不传 `bubble`）。坐标手势的静态 `422`（`invalid_coordinates`/`invalid_target`/`ambiguous_point`/`no_safe_trajectory`）同样保留 `O`，可换坐标或显式换档后用新 `P` 重试。
 - **文字输入**。默认只写（省略 `submit`），适用于填表、草稿、清空及高后果内容先写后核，无需先 `tap`。仅对一次已授权提交显式传 `submit`：可见按钮编号 `"n..."`（无回车回退），或仅限单行回车提交框的 `"enter_key"`（多行编辑框按回车通常会插入换行，应传发送/发布按钮 ref 或先省略 `submit`）。
-- **先看整体结果，再看阶段**。纯写入省略 `text_input`。控件拒写（`accepted=false`）跳过轮询并返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），原会话有效且未超时时直接交付新 `ready O` 且省略 `recovery`（可改用 `key` 或界面按钮，勿盲目重复写入）。`accepted=true` 遇读回不符/不可用一律记录 `text_readback_*` warning 并继续提交（`submit="n..."` 依赖按钮自身新鲜重验，`submit="enter_key"` 保留同前台与输入框存活/持焦/无冲突门禁）；提交前安全门禁失败返回 `partial`（`409 text_submit_not_executed`、`stage=submit`、`text_input={write:executed,submit:not_executed}`），优先使用返回的新 ready O 与 warning 核对现场，只补缺失的提交，勿重放文字。`submit="enter_key"` 后观察检测到单换行插入时保持 `executed` 并附 `text_enter_newline` warning，应核对新 `O` 后改点发送/发布按钮而非重复回车。`focus_unconfirmed`（聚焦点击已派发、未写入）同样可能直接返回新页面 `ready O` 且省略 `recovery`；失败、重放或 `status(P)` 按 `observe(P, retired)` 处理。
+- **先看整体结果，再看阶段**。纯写入省略 `text_input`。控件拒写（`accepted=false`）跳过轮询并返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），原会话有效且未超时时直接交付新 `ready O` 并附 `recovery` `check` 提示消息（无新 `O` 且会话无阻塞时附 `call=observe({"reference":"<P>"})`；可改用 `key` 或界面按钮，勿盲目重复写入）。`accepted=true` 遇读回不符/不可用一律记录 `text_readback_*` warning 并继续提交（`submit="n..."` 依赖按钮自身新鲜重验，`submit="enter_key"` 保留同前台与输入框存活/持焦/无冲突门禁）；提交前安全门禁失败返回 `partial`（`409 text_submit_not_executed`、`stage=submit`、`text_input={write:executed,submit:not_executed}`），优先使用返回的新 ready O 与 warning 核对现场，只补缺失的提交，勿重放文字。`submit="enter_key"` 后观察检测到单换行插入时保持 `executed` 并附 `text_enter_newline` warning，应核对新 `O` 后改点发送/发布按钮而非重复回车。`focus_unconfirmed`（聚焦点击已派发、未写入）同样可能直接返回新页面 `ready O` 并附 `check` 提示消息；无新 `O` 且会话活动无阻塞时按 `recovery` 中的 `observe({"reference":"<P>"})` 核验现场。
 - **核对有额外前缀的搜索框**。`text_readback_mismatch` 的 `reason=suspected_decorated_prefix` 表示同一次写前提示态的原文恰好出现在请求全文前。真实正文也可能包含前缀。非空覆盖还可能只报 `length_changed`。不要按长度猜测、删除前缀或盲目重写；先在最新 `O` 或严格 `snap` 上核对可见文本与提交状态。`inspect` 和两种 `wait_for` 中的 `state.value` 都精确比较公开展示值。
 - 对高后果或需要提前核对文字的场景，先省略 `submit` 写入并在 `act` 顶层请求 `image=true`。若得到 `partial` 或 `write_rejected` 且缺少图片，用新 O 的 `snap` 加输入框 `node` 和 `strict=true` 核对，缺少可用 O 则先遵循 `recovery`。确认可见全文、应用和按钮，且提交确定未发生后，才用当前按钮 ref 单独 `act(tap)` 并核对结果。文字被裁切、目标改变或提交不明时停止。消息、发布和交易等还需要独立的内容和目标证据。
 - **`P` 的两种引用用法 & `diagnose`**：`observe({"reference":"P7391_4"})` 的 `reference` 指向已有原操作以强制 full，本次请求仍需新 `P`；`status(P7391_4)` 与重发同 `P` 只读已保存事实（5 种 `app` 变更可回放定格 `AppView`，查询类重放仅带 `app.kind`）。`diagnose({})` 默认聚焦本 Agent 未结束会话窗口与 `error_counts`，无活动会话时优先选取仍可定位的本人最近结束会话（`last_session`），无可用会话对象时才汇总本人的保留记录（`own_records`）。历史收尾提示单列在 `historical_issues`，仅主组溢出或字节预算裁剪触发无参截断。传 `reference` 查特定记录时省略汇总计数和历史组。
 
-八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
+八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。首响已交付有效新 O（或重放确认活动原会话已有同代/更新有效 O）时，`recovery` 返回 `check` 提示消息；无新 O 且会话活动、无实时阻塞时，返回 `check` 与 `observe({"reference":"<P>"})` 调用。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
 
 <details>
 <summary>展开查看：tap / scroll / text / 坐标手势静态目标解析、候选过滤与重验详情</summary>
@@ -265,7 +265,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 4. **阶段错误与 `auto_recovery`**：
    - `text` 派发失败读取 `error.details.stage`/`reason`/`dispatch`（不要解析 `message`）；`tap`/`long_press`/`text`/`scroll`/`swipe`/`double_tap`/`pinch` 的认领后重验 `409 target_changed` 统一使用 `{reason[, blocking_refs][, candidates]}`（不含 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`；`blocking_refs`/`candidates` 仅在 `tap`/`long_press`/`text`/`scroll` 首次成功交付新 `O` 时附带）。
    - 裸 `swipe` 按原起终点派发。起点最高可触窗口同层竞争时，静态 `422 ambiguous_point` 保留 O，可改选起点。重验时换窗或出现最高层竞争返回 `409 target_changed`（`reason=point_changed`），原窗口清单已知而新帧未知返回 `503 hierarchy_unavailable`，均消费 O。同窗切页或自绘浮层可能改变手势接收对象，需要绑定滚动容器时使用 `scroll(target.ref)`。
-   - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 与坐标手势不携带；纯坐标省略 `original_ref`/`recovered_ref`）；`strategy` 封闭为 `transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`，`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚。`text` 主重验在双侧可编辑时容忍输入值与 `Clickable`/`LongClickable` 翻转；普通 `tap`/`long_press` 的 Tier 1–5 主重验对自身文案仍严格，主重验失配后的零派发 `container_rebind` 按 N3 数字骨架与 M3 规则可跟随数字计数跳变（如 `"Refresh (2)"`→`"Refresh (3)"`），业务词翻转（如 `"确认"`→`"取消"`）仍拒绝。写入或提交仍 `uncertain` 且无新 O、会话活动且可观察时按 `recovery entry=observe ref=<P>` 用新 P 核验现场，不要循环 `status(P)`。
+   - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 与坐标手势不携带；纯坐标省略 `original_ref`/`recovered_ref`）；`strategy` 封闭为 `transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`，`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚。`text` 主重验在双侧可编辑时容忍输入值与 `Clickable`/`LongClickable` 翻转；普通 `tap`/`long_press` 的 Tier 1–5 主重验对自身文案仍严格，主重验失配后的零派发 `container_rebind` 按 N3 数字骨架与 M3 规则可跟随数字计数跳变（如 `"Refresh (2)"`→`"Refresh (3)"`），业务词翻转（如 `"确认"`→`"取消"`）仍拒绝。写入或提交仍 `uncertain` 且无新 O、会话活动且无实时阻塞时，按 `recovery` 返回的 `check observe({"reference":"<P>"})` 用新 P 核验现场，不要循环 `status(P)`。
 5. **坐标手势（`double_tap`/`pinch`）**：
    - 静态规划只读原 `O`：屏外坐标 `422 invalid_coordinates`；显示读数缺失 `503 display_unavailable`，读数冲突或与 `O.screen` 不符 `409 stale_screen`；窗口证据不可用 `503 hierarchy_unavailable`；唯一最高窗口不是前台应用的矩形窗口 `422 invalid_target`（`reason=no_geometry`），同层竞争 `422 ambiguous_point`（`reason=competing_targets`）；同窗中心竞争改为放行并附 ambiguous_point warning。
    - `pinch` 在屏与窗口可触区内依次避让、完全包围让位、局部重叠评分，评分平局时水平轴优先，同一档位不降级；两轴都放不下固定行程 `422 no_safe_trajectory`（`reason=insufficient_travel`），至少一轴放得下但均受异窗阻挡为 `reason=trajectory_blocked`。静态拒绝保留 `O`；认领后重验失败消费 `O`，显示/前台/窗口失败给 `503`/`409` 或 `409 target_changed`（`reason=point_changed`），`pinch` 轨迹失败给 `409 target_changed`（`reason=trajectory_blocked`），瞬态失败至多经 `150ms` 等待复检一帧且不重锚、不改轴、不降档。
@@ -472,8 +472,8 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `409 inspection_too_large` | 整树超过 128 KiB 或首个完整展开块连同必要字段超过 32 KiB | 按 `details.limit` 核对预算，换用更具体的 `target` 或子节点 `ref` |
 | `409 node_not_found` / `content_unavailable` | 补看编号不在对应 O 内，或历史树内容已淘汰 | 核对编号和 O 的配对。历史内容丢失时，活动会话可用 `observe` 获取当前状态 |
 | `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。7 种空间动作的 `details` 统一为 `{reason[, blocking_refs][, candidates]}`（不含 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`）；`details.blocking_refs` 与瘦身 `details.candidates`（`{ref, relation, executable[, tap_confidence]}`）仅随 `tap`/`long_press`/`text`/`scroll` 首次成功交付新 `O` 的响应出现：`scroll` 候选保持遮罩/跨窗过滤与面积降序，非 `scroll` 候选按原目标语义、前景窗口、尺寸与距离排序并分层过滤 ≥50% 屏巨型容器与 ≥4 倍包裹祖先，核对 `executable=true` 后使用新 `O` + 新 `P` 重试。 |
-| `409 text_result_uncertain` | 控件拒绝写入、回执未知/畸形或工作期限到期 | 核对 `text_input.write`（若有）与现场，禁止自动提交；`reason=write_rejected`（`stage=write`、`candidate_count=1`）优先使用返回的新 `ready O`（无新 `O` 按 `observe(P, retired)`）并视情况改用 `key` 或界面按钮，其余按 `reason`（`receipt_unknown`/`rpc_result_invalid`/`deadline_exceeded`）与 `recovery` 处理 |
-| `409 text_target_uncertain`（`focus`/`focus_unconfirmed`） | 聚焦点击已派发但未绑定、未写入；首次响应可能附新页面 `ready O` 并省略 `recovery` | 优先使用返回的新 `O`；无新 `O` 时按 `observe(P, retired)` 重新观察 |
+| `409 text_result_uncertain` | 控件拒绝写入、回执未知/畸形或工作期限到期 | 核对 `text_input.write`（若有）与现场，禁止自动提交；`reason=write_rejected`（`stage=write`、`candidate_count=1`）优先使用返回的新 `ready O`（无新 `O` 且会话无阻塞时按 `recovery` 中的 `observe({"reference":"<P>"})` 核验）并视情况改用 `key` 或界面按钮，其余按 `reason`（`receipt_unknown`/`rpc_result_invalid`/`deadline_exceeded`）与 `recovery` 处理 |
+| `409 text_target_uncertain`（`focus`/`focus_unconfirmed`） | 聚焦点击已派发但未绑定、未写入；首次交付新 `ready O` 时 `recovery` 为 `check` 提示消息 | 优先使用返回的新 `O`；无新 `O` 且会话无阻塞时按 `recovery` 中的 `observe({"reference":"<P>"})` 重新观察 |
 | `409 text_submit_not_executed` | `text` 写入已确认、提交确定未派发（`outcome=partial`，`stage=submit` 提交前安全复核或按钮重验拦截） | 直接使用结果附带的新 ready `O` 与 warning 继续（无新 `O` 时按 `recovery` 调 `observe`）；不重放原文字或盲目补 submit |
 | `503 delivery_unavailable` | 交付额度不足，或 `act.wait_for` 在动作派发前无法设置写期限 | 额度不足时等待已有传输完成。写期限设置失败时检查 HTTP 服务是否支持按请求设置期限，原 O 未被认领 |
 | `503 image_capture_failed` | `watch` 有效帧不足 2 帧、单帧读取超时，或 `snap`/带图采集读图失败 | 确认屏幕未熄灭且未受 DRM 保护；降低 `fps` 或 `frames` 后用新 `P` 重试 |
@@ -497,7 +497,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '80'
+    'X-Mobile-Use-Contract' = '81'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

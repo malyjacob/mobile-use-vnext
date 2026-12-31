@@ -43,7 +43,7 @@ func (e *Engine) Inspect(agent string, req *protocol.InspectRequest) (*protocol.
 	}
 	source, apiErr := e.inspectionSource(agent, req.Reference)
 	if apiErr != nil {
-		return nil, apiErr
+		return inspectErrorResult(apiErr, inspectRequestScope(req)), nil
 	}
 	formatter := e.publicTimeFormatterSnapshot()
 	view := &protocol.InspectionView{
@@ -58,7 +58,7 @@ func (e *Engine) Inspect(agent string, req *protocol.InspectRequest) (*protocol.
 		apiErr = e.inspectObjects(view, source, req, matcher)
 	}
 	if apiErr != nil {
-		return nil, apiErr
+		return inspectErrorResult(apiErr, inspectRequestScope(req)), nil
 	}
 	// The historical material stays readable even when the session ended while
 	// the tree was traversed. Only a successful read whose source observation
@@ -69,6 +69,35 @@ func (e *Engine) Inspect(agent string, req *protocol.InspectRequest) (*protocol.
 	}
 	e.mu.Unlock()
 	return &protocol.Result{Inspection: view}, nil
+}
+
+func inspectRequestScope(req *protocol.InspectRequest) string {
+	if req == nil {
+		return "tree"
+	}
+	if req.Ref != "" {
+		return "ref"
+	}
+	if req.Target != nil {
+		return "target"
+	}
+	return "tree"
+}
+
+func inspectErrorResult(apiErr *protocol.APIError, scope string) *protocol.Result {
+	status := apiErr.HTTPStatus
+	if status == 0 {
+		status = protocol.Status(apiErr.Code)
+	}
+	return &protocol.Result{
+		Error:      apiErr.Public(),
+		HTTPStatus: status,
+		Recovery: planRecovery(recoveryFacts{
+			Tool:         "inspect",
+			ErrorCode:    apiErr.Code,
+			InspectScope: scope,
+		}),
+	}
 }
 
 // inspectionSource resolves one observation by id and ownership. Every status

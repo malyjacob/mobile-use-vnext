@@ -59,18 +59,6 @@ func (e *Engine) refreshExecutionUnknownLocked() {
 	}
 }
 
-// Durable storage is a separate gate; it cannot rewrite the action outcome.
-func (e *Engine) durabilityRecoveryLocked(reference, inputState string, previous *protocol.Recovery) *protocol.Recovery {
-	if !e.ledgerUnsafe && !(e.ui != nil && e.ui.record.State != uiStateMayDispatch && !e.ui.durable) {
-		return previous
-	}
-	cause := ""
-	if previous != nil {
-		cause = previous.Cause
-	}
-	return newRecovery(protocol.RecoveryEntryStatus, reference, inputState, cause)
-}
-
 func (e *Engine) noteShellTerminalLocked(run *shellState) {
 	if run == nil || run.settled() {
 		return
@@ -288,6 +276,7 @@ func (e *Engine) recordUIReceipt(work *workState, receipt device.DispatchReceipt
 	if !needPersist {
 		token.durable = true
 	}
+	e.broadcastStatusLocked()
 	e.mu.Unlock()
 	if e.log != nil {
 		e.log.Event(eventlog.Info, "ui.window_closed",
@@ -349,6 +338,7 @@ func (e *Engine) persistUIReceipt(token *uiDispatchState) {
 			}
 		}
 	}
+	e.broadcastStatusLocked()
 	e.mu.Unlock()
 	err := e.persistSync(context.Background())
 	e.mu.Lock()

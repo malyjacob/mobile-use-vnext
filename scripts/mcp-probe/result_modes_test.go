@@ -5,10 +5,13 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 // probeNoteLine formats one controlled canonical note line for fixtures.
@@ -1919,24 +1922,182 @@ func TestProjectDiagnosisErrorCountsModes(t *testing.T) {
 	})
 }
 
-// TestDecodeResultTextRecoveryExactRef pins the recovery line grammar including
-// both the abstract kind and a resolved exact ID.
-func TestDecodeResultTextRecoveryExactRef(t *testing.T) {
-	for _, reference := range []string{"none", "O", "P", "O4821_85", "P7391_12"} {
-		text := "result v4 err\nrecovery entry=observe ref=" + reference +
-			" input=retired cause=cleanup_pending\nend result\n"
-		decoded, failure := decodeResultText(text)
-		if failure != nil {
-			t.Fatalf("recovery ref %q rejected: %s", reference, failure.reason)
-		}
-		if decoded.view.Recovery == nil || decoded.view.Recovery.Reference != reference {
-			t.Fatalf("recovery = %+v", decoded.view.Recovery)
-		}
+// TestDecodeResultTextRecoveryCanonical pins every canonical result v4 recovery
+// line shape (including escaped quotes and backslashes) and rejects legacy
+// entry=... lines, non-canonical JSON args, invalid spacing, and invalid
+// cross-field combinations.
+func TestDecodeResultTextRecoveryCanonical(t *testing.T) {
+	wait3000 := 3000
+	wait5000 := 5000
+	valid := []struct {
+		name string
+		line string
+		want *recoveryView
+	}{
+		{
+			name: "retry",
+			line: "recovery retry",
+			want: &recoveryView{Action: "retry"},
+		},
+		{
+			name: "revise",
+			line: `recovery revise "Choose a node from the referenced observation."`,
+			want: &recoveryView{Action: "revise", Message: "Choose a node from the referenced observation."},
+		},
+		{
+			name: "check_status_self",
+			line: "recovery check status({})",
+			want: &recoveryView{Action: "check", Call: &recoveryCallView{Tool: "status"}},
+		},
+		{
+			name: "check_status_wait",
+			line: `recovery check status({"wait_ms":3000})`,
+			want: &recoveryView{
+				Action: "check",
+				Call:   &recoveryCallView{Tool: "status", Arguments: recoveryCallArgsView{WaitMS: &wait3000}},
+			},
+		},
+		{
+			name: "check_status_op_wait_and_msg",
+			line: `recovery check status({"reference":"P123","wait_ms":5000}) "Check the operation before repeating it."`,
+			want: &recoveryView{
+				Action: "check",
+				Call: &recoveryCallView{
+					Tool:      "status",
+					Arguments: recoveryCallArgsView{Reference: "P123", WaitMS: &wait5000},
+				},
+				Message: "Check the operation before repeating it.",
+			},
+		},
+		{
+			name: "check_observe_op",
+			line: `recovery check observe({"reference":"P123"}) "Check the current screen without repeating the action."`,
+			want: &recoveryView{
+				Action: "check",
+				Call: &recoveryCallView{
+					Tool:      "observe",
+					Arguments: recoveryCallArgsView{Reference: "P123"},
+				},
+				Message: "Check the current screen without repeating the action.",
+			},
+		},
+		{
+			name: "check_snap_o",
+			line: `recovery check snap({"reference":"O123"})`,
+			want: &recoveryView{
+				Action: "check",
+				Call: &recoveryCallView{
+					Tool:      "snap",
+					Arguments: recoveryCallArgsView{Reference: "O123"},
+				},
+			},
+		},
+		{
+			name: "check_app_list_session",
+			line: `recovery check app({"kind":"list","reference":"P123","scope":"session"})`,
+			want: &recoveryView{
+				Action: "check",
+				Call: &recoveryCallView{
+					Tool:      "app",
+					Arguments: recoveryCallArgsView{Kind: "list", Reference: "P123", Scope: "session"},
+				},
+			},
+		},
+		{
+			name: "check_app_find",
+			line: `recovery check app({"kind":"find"})`,
+			want: &recoveryView{
+				Action: "check",
+				Call: &recoveryCallView{
+					Tool:      "app",
+					Arguments: recoveryCallArgsView{Kind: "find"},
+				},
+			},
+		},
+		{
+			name: "check_message_only",
+			line: `recovery check "Verify the previous effect before attempting it again."`,
+			want: &recoveryView{
+				Action:  "check",
+				Message: "Verify the previous effect before attempting it again.",
+			},
+		},
+		{
+			name: "check_message_with_escaped_quotes_and_delimiters",
+			line: `recovery check "Ask \"user\" (now) {ok} \\ entry=observe ref=P"`,
+			want: &recoveryView{
+				Action:  "check",
+				Message: `Ask "user" (now) {ok} \ entry=observe ref=P`,
+			},
+		},
+		{
+			name: "user",
+			line: `recovery user "Ask the user to unlock the device."`,
+			want: &recoveryView{Action: "user", Message: "Ask the user to unlock the device."},
+		},
+		{
+			name: "stop_bare",
+			line: "recovery stop",
+			want: &recoveryView{Action: "stop"},
+		},
 	}
-	bad := "result v4 err\nrecovery entry=observe ref=bad!=value\nend result\n"
-	if _, failure := decodeResultText(bad); failure == nil ||
-		failure.reason != "text_result_recovery_invalid" {
-		t.Fatalf("bad ref = %v", failure)
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			text := "result v4 err\n" + tc.line + "\nend result\n"
+			decoded, failure := decodeResultText(text)
+			if failure != nil {
+				t.Fatalf("valid recovery %q rejected: %s %v", tc.line, failure.reason, failure.fields)
+			}
+			if !reflect.DeepEqual(decoded.view.Recovery, tc.want) {
+				t.Fatalf("recovery = %+v, want %+v", decoded.view.Recovery, tc.want)
+			}
+		})
+	}
+	invalid := []struct {
+		name string
+		line string
+	}{
+		{"legacy_entry", "recovery entry=observe ref=P123 input=retired"},
+		{"legacy_entry_none", "recovery entry=retry ref=none"},
+		{"legacy_cause", "recovery entry=observe ref=P123 cause=post_observation_failed"},
+		{"bare_check", "recovery check"},
+		{"retry_with_message", `recovery retry "Try again."`},
+		{"retry_with_call", `recovery retry status({})`},
+		{"user_with_call", `recovery user status({}) "Ask user."`},
+		{"user_without_message", "recovery user"},
+		{"revise_without_message", "recovery revise"},
+		{"double_space", `recovery user  "Ask the user to unlock the device."`},
+		{"trailing_space", "recovery stop "},
+		{"trailing_after_call", `recovery check status({}) trailing`},
+		{"trailing_after_msg", `recovery user "Unlock." extra`},
+		{"wrong_key_order", `recovery check status({"wait_ms":5000,"reference":"P123"})`},
+		{"non_compact_args", `recovery check status({ "reference": "P123" })`},
+		{"duplicate_arg_key", `recovery check status({"reference":"P1","reference":"P2"})`},
+		{"unknown_arg_key", `recovery check snap({"reference":"O1","node":"n1"})`},
+		{"explicit_null_arg", `recovery check status({"reference":null})`},
+		{"float_wait_ms", `recovery check status({"wait_ms":3000.0})`},
+		{"wrong_wait_ms_self", `recovery check status({"wait_ms":5000})`},
+		{"wrong_wait_ms_op", `recovery check status({"reference":"P123","wait_ms":3000})`},
+		{"act_tool", `recovery check act({"reference":"O123"})`},
+		{"shell_tool", `recovery check shell({})`},
+		{"bare_P_ref", `recovery check status({"reference":"P"})`},
+		{"bare_O_ref", `recovery check snap({"reference":"O"})`},
+		{"illegal_scope", `recovery check app({"kind":"list","reference":"P123","scope":"all"})`},
+		{"non_ascii_message", `recovery user "请解锁"`},
+		{"leading_space_message", `recovery user " Unlock."`},
+		{"trailing_space_message", `recovery user "Unlock. "`},
+		{"overlong_message", `recovery user "` + strings.Repeat("a", protocol.MaxRecoveryMessageBytes+1) + `"`},
+		{"missing_args_parens", "recovery check status"},
+		{"empty_args_parens", "recovery check status()"},
+		{"missing_close_paren", `recovery check status({"reference":"P123"}`},
+	}
+	for _, tc := range invalid {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			text := "result v4 err\n" + tc.line + "\nend result\n"
+			if _, failure := decodeResultText(text); failure == nil || failure.reason != "text_result_recovery_invalid" {
+				t.Fatalf("line %q = %v, want text_result_recovery_invalid", tc.line, failure)
+			}
+		})
 	}
 }
 
@@ -2025,194 +2186,88 @@ func TestCompareResultTextToStructuredOmissions(t *testing.T) {
 	})
 }
 
-// TestResolveRecoveryReference pins every branch of the documented R1 rules,
-// including the four safety red lines.
-func TestResolveRecoveryReference(t *testing.T) {
-	cases := []struct {
-		name       string
-		view       resultView
-		requestRef string
-		want       string
-	}{
-		{
-			name: "none",
-			view: resultView{Recovery: &recoveryView{Entry: "retry", Reference: "none"}},
-			want: "none",
-		},
-		{
-			name: "retry O from observation",
-			view: resultView{
-				Observation: &observationView{ID: "O4821_9"},
-				Recovery:    &recoveryView{Entry: "retry", Reference: "O"},
+// TestRecoveryStructuredAndModes validates structured recovery strictly against
+// protocol.ValidRecovery, verifies text/both lossless round-trips (including
+// escaped quotes), and rejects legacy/null/malformed recovery payloads.
+func TestRecoveryStructuredAndModes(t *testing.T) {
+	diagnostic := []sdk.Content{&sdk.TextContent{Text: "diagnostic v1 is_error=true\ncode=device_busy\nend diagnostic\n"}}
+	good := map[string]any{
+		"operation_id": "P7391_9",
+		"error":        map[string]any{"code": "device_busy", "message": "busy"},
+		"recovery": map[string]any{
+			"action": "check",
+			"call": map[string]any{
+				"tool":      "status",
+				"arguments": map[string]any{"reference": "P7391_9", "wait_ms": 5000},
 			},
-			want: "O4821_9",
-		},
-		{
-			name:       "retry O from request",
-			view:       resultView{Recovery: &recoveryView{Entry: "retry", Reference: "O"}},
-			requestRef: "O4821_3",
-			want:       "O4821_3",
-		},
-		{
-			name: "status O from target",
-			view: resultView{
-				TargetReference: "O4821_4",
-				Recovery:        &recoveryView{Entry: "status", Reference: "O"},
-			},
-			want: "O4821_4",
-		},
-		{
-			name: "device busy exact",
-			view: resultView{
-				BlockingOperationID: "P7391_88",
-				Error:               &errorView{Code: "device_busy"},
-				Recovery:            &recoveryView{Entry: "status", Reference: "P"},
-			},
-			want: "P7391_88",
-		},
-		{
-			name: "device busy redline falls back",
-			view: resultView{
-				OperationID: "P7391_1",
-				Error:       &errorView{Code: "device_busy"},
-				Session:     &sessionView{Origin: "P7391_1"},
-				Recovery:    &recoveryView{Entry: "status", Reference: "P"},
-			},
-			want: "P",
-		},
-		{
-			name: "reference has no session",
-			view: resultView{
-				TargetReference: "P7391_old",
-				OperationID:     "P7391_new",
-				Error:           &errorView{Code: "reference_has_no_session"},
-				Recovery:        &recoveryView{Entry: "status", Reference: "P"},
-			},
-			want: "P7391_old",
-		},
-		{
-			name: "running op wins over session origin",
-			view: resultView{
-				OperationID:    "P7391_pending",
-				OperationState: operationRunning,
-				Session:        &sessionView{Origin: "P7391_origin"},
-				Recovery:       &recoveryView{Entry: "status", Reference: "P"},
-			},
-			want: "P7391_pending",
-		},
-		{
-			name: "start operation",
-			view: resultView{
-				StartOperation: "P7391_start",
-				Recovery:       &recoveryView{Entry: "status", Reference: "P"},
-			},
-			want: "P7391_start",
-		},
-		{
-			name: "observe P from session",
-			view: resultView{
-				Session:  &sessionView{Origin: "P7391_origin"},
-				Recovery: &recoveryView{Entry: "observe", Reference: "P"},
-			},
-			want: "P7391_origin",
-		},
-		{
-			name: "status P partial operation outranks session origin",
-			view: resultView{
-				OperationID: "P7391_partial",
-				Outcome:     outcomePartial,
-				Session:     &sessionView{Origin: "P7391_origin"},
-				Recovery:    &recoveryView{Entry: "status", Reference: "P"},
-			},
-			want: "P7391_partial",
-		},
-		{
-			name: "status P partial keeps live blocker priority",
-			view: resultView{
-				OperationID:         "P7391_partial",
-				Outcome:             outcomePartial,
-				BlockingOperationID: "P7391_block",
-				Error:               &errorView{Code: "device_busy"},
-				Recovery:            &recoveryView{Entry: "status", Reference: "P"},
-			},
-			want: "P7391_block",
-		},
-		{
-			name: "observe P partial outranks session origin",
-			view: resultView{
-				OperationID: "P7391_partial",
-				Outcome:     outcomePartial,
-				Session:     &sessionView{Origin: "P7391_origin"},
-				Recovery:    &recoveryView{Entry: "observe", Reference: "P", InputState: "retired"},
-			},
-			want: "P7391_partial",
-		},
-		{
-			name: "observe P partial error code resolves operation",
-			view: resultView{
-				OperationID: "P7391_partial",
-				Error:       &errorView{Code: "text_submit_not_executed"},
-				Recovery:    &recoveryView{Entry: "observe", Reference: "P", InputState: "retired"},
-			},
-			want: "P7391_partial",
-		},
-		{
-			name: "observe P partial without operation id falls back",
-			view: resultView{
-				Outcome:  outcomePartial,
-				Recovery: &recoveryView{Entry: "observe", Reference: "P", InputState: "retired"},
-			},
-			want: "P",
-		},
-		{
-			name: "observe P from request",
-			view: resultView{
-				Recovery: &recoveryView{Entry: "observe", Reference: "P"},
-			},
-			requestRef: "P7391_origin",
-			want:       "P7391_origin",
-		},
-		{
-			name: "observe P redline observation not found",
-			view: resultView{
-				OperationID: "P7391_own",
-				Error:       &errorView{Code: "observation_not_found"},
-				Recovery:    &recoveryView{Entry: "observe", Reference: "P"},
-			},
-			want: "P",
-		},
-		{
-			name: "end P from session origin",
-			view: resultView{
-				Session:  &sessionView{Origin: "P7391_origin"},
-				Recovery: &recoveryView{Entry: "end", Reference: "P"},
-			},
-			want: "P7391_origin",
-		},
-		{
-			name: "end P redline without session",
-			view: resultView{
-				OperationID: "P7391_own",
-				Error:       &errorView{Code: "session_ended"},
-				Recovery:    &recoveryView{Entry: "end", Reference: "P"},
-			},
-			want: "P",
-		},
-		{
-			name: "end P from error details",
-			view: resultView{
-				Error: &errorView{Code: "session_exists", Details: map[string]jsontext.Value{
-					"start_operation_id": jsontext.Value(`"P7391_existing"`),
-				}},
-				Recovery: &recoveryView{Entry: "end", Reference: "P"},
-			},
-			want: "P7391_existing",
+			"message": `Check "P7391_9" \ wait.`,
 		},
 	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			if actual := resolveRecoveryReference(testCase.view, testCase.requestRef); actual != testCase.want {
-				t.Fatalf("ref = %q, want %q", actual, testCase.want)
+	text := fakeResultText(good, true)
+	if strings.Contains(text, "entry=") || strings.Contains(text, "ref=") ||
+		strings.Contains(text, "input=") || strings.Contains(text, "cause=") {
+		t.Fatalf("legacy token leaked in text projection:\n%s", text)
+	}
+	for _, mode := range []string{resultModeText, resultModeStructured, resultModeBoth} {
+		t.Run("valid_"+mode, func(t *testing.T) {
+			res := &sdk.CallToolResult{IsError: true}
+			switch mode {
+			case resultModeText:
+				res.Content = []sdk.Content{&sdk.TextContent{Text: text}}
+			case resultModeStructured:
+				res.Content = diagnostic
+				res.StructuredContent = good
+			case resultModeBoth:
+				res.Content = []sdk.Content{&sdk.TextContent{Text: text}}
+				res.StructuredContent = good
+			}
+			projected, failure := project(res, mode, "")
+			if failure != nil {
+				t.Fatalf("%s rejected valid recovery: %s %v", mode, failure.reason, failure.fields)
+			}
+			rec := projected.view.Recovery
+			if rec == nil || rec.Action != "check" || rec.Call == nil ||
+				rec.Call.Tool != "status" || rec.Call.Arguments.Reference != "P7391_9" ||
+				rec.Call.Arguments.WaitMS == nil || *rec.Call.Arguments.WaitMS != 5000 ||
+				rec.Message != `Check "P7391_9" \ wait.` {
+				t.Fatalf("%s recovery = %+v", mode, rec)
+			}
+		})
+	}
+	badStructured := []struct {
+		name string
+		raw  string
+	}{
+		{"null", `{"recovery":null}`},
+		{"empty_object", `{"recovery":{}}`},
+		{"legacy_entry", `{"recovery":{"entry":"observe","reference":"P123"}}`},
+		{"case_variant", `{"recovery":{"Action":"stop"}}`},
+		{"unknown_key", `{"recovery":{"action":"stop","extra":true}}`},
+		{"duplicate_key", `{"recovery":{"action":"stop","action":"retry"}}`},
+		{"float_wait_ms", `{"recovery":{"action":"check","call":{"tool":"status","arguments":{"wait_ms":3000.0}}}}`},
+		{"exponent_wait_ms", `{"recovery":{"action":"check","call":{"tool":"status","arguments":{"wait_ms":3e3}}}}`},
+		{"act_tool", `{"recovery":{"action":"check","call":{"tool":"act","arguments":{"reference":"O1"}}}}`},
+		{"nested_node", `{"recovery":{"action":"check","call":{"tool":"snap","arguments":{"reference":"O1","node":"n1"}}}}`},
+		{"missing_arguments", `{"recovery":{"action":"check","call":{"tool":"status"}}}`},
+		{"bare_check", `{"recovery":{"action":"check"}}`},
+		{"user_with_call", `{"recovery":{"action":"user","call":{"tool":"status","arguments":{}},"message":"Unlock."}}`},
+		{"retry_with_message", `{"recovery":{"action":"retry","message":"Again."}}`},
+		{"non_ascii_message", `{"recovery":{"action":"user","message":"请解锁"}}`},
+		{"overlong_message", `{"recovery":{"action":"user","message":"` + strings.Repeat("x", protocol.MaxRecoveryMessageBytes+1) + `"}}`},
+	}
+	for _, tc := range badStructured {
+		t.Run("reject_structured_"+tc.name, func(t *testing.T) {
+			res := &sdk.CallToolResult{
+				IsError:           true,
+				Content:           diagnostic,
+				StructuredContent: jsontext.Value(tc.raw),
+			}
+			wantReason := "recovery_invalid"
+			if tc.name == "duplicate_key" {
+				wantReason = "structured_content_unusable"
+			}
+			if _, failure := project(res, resultModeStructured, ""); failure == nil || failure.reason != wantReason {
+				t.Fatalf("%s = %v, want %s", tc.name, failure, wantReason)
 			}
 		})
 	}
@@ -2241,8 +2296,8 @@ func TestSelectionRestoreRetiredModes(t *testing.T) {
 }
 
 // TestBothModePartialTextSubmit proves the renamed write/submit snapshot and
-// outcome=partial survive the both-mode gate, and that the exact observe(P)
-// ref resolves to this operation's own P from the same-call facts.
+// outcome=partial survive the both-mode gate, and that recovery round-trips
+// losslessly without rewriting references.
 func TestBothModePartialTextSubmit(t *testing.T) {
 	payload := map[string]any{
 		"operation_id": "P7391_7",
@@ -2251,12 +2306,20 @@ func TestBothModePartialTextSubmit(t *testing.T) {
 		"error": map[string]any{
 			"code": "text_submit_not_executed", "message": "写入已确认，提交未派发",
 		},
-		"recovery": map[string]any{"entry": "observe", "reference": "P", "input_state": "retired"},
+		"recovery": map[string]any{
+			"action": "check",
+			"call": map[string]any{
+				"tool":      "observe",
+				"arguments": map[string]any{"reference": "P7391_7"},
+			},
+			"message": "Verify the existing text before deciding whether to submit. Do not rewrite it.",
+		},
 	}
 	text := fakeResultText(payload, true)
 	for _, required := range []string{
 		"text_input write=executed submit=not_executed\n",
 		"result v4 err op=P7391_7 outcome=partial\n",
+		`recovery check observe({"reference":"P7391_7"}) "Verify the existing text before deciding whether to submit. Do not rewrite it."` + "\n",
 	} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("text projection lacks %q:\n%s", required, text)
@@ -2278,51 +2341,112 @@ func TestBothModePartialTextSubmit(t *testing.T) {
 		projected.view.TextInput.Submit != textInputNotExecuted {
 		t.Fatalf("text_input = %+v", projected.view.TextInput)
 	}
-	if got := resolveRecoveryReference(projected.view, ""); got != "P7391_7" {
-		t.Fatalf("recovery ref = %q, want the operation's own P", got)
+	if projected.view.Recovery == nil || projected.view.Recovery.Action != "check" ||
+		projected.view.Recovery.Call == nil || projected.view.Recovery.Call.Tool != "observe" ||
+		projected.view.Recovery.Call.Arguments.Reference != "P7391_7" {
+		t.Fatalf("recovery = %+v", projected.view.Recovery)
 	}
 }
 
-// TestBothModeRecoveryExactRef accepts a grounded exact ref and rejects one
-// that the same-call facts cannot prove.
-func TestBothModeRecoveryExactRef(t *testing.T) {
+// TestBothModeRecoveryEquality requires text and structured recovery objects to
+// match semantically across action, call, arguments, and message.
+func TestBothModeRecoveryEquality(t *testing.T) {
 	payload := map[string]any{
 		"operation_id":          "P7391_5",
 		"blocking_operation_id": "P7391_9",
 		"error": map[string]any{
 			"code": "device_busy", "message": "设备忙",
 		},
-		"recovery": map[string]any{"entry": "status", "reference": "P"},
+		"recovery": map[string]any{
+			"action": "check",
+			"call": map[string]any{
+				"tool":      "status",
+				"arguments": map[string]any{"reference": "P7391_9", "wait_ms": 5000},
+			},
+		},
 	}
-	goodText := fakeResultText(map[string]any{
-		"operation_id":          payload["operation_id"],
-		"blocking_operation_id": payload["blocking_operation_id"],
-		"error":                 payload["error"],
-		"recovery":              map[string]any{"entry": "status", "reference": "P7391_9"},
-	}, true)
+	goodText := fakeResultText(payload, true)
 	result := &sdk.CallToolResult{
 		Content:           []sdk.Content{&sdk.TextContent{Text: goodText}},
 		StructuredContent: payload,
 		IsError:           true,
 	}
 	if _, failure := project(result, resultModeBoth, ""); failure != nil {
-		t.Fatalf("grounded exact ref rejected: %s %v", failure.reason, failure.fields)
+		t.Fatalf("matching recovery rejected: %s %v", failure.reason, failure.fields)
 	}
 
-	badText := fakeResultText(map[string]any{
+	mismatched := []struct {
+		name     string
+		recovery map[string]any
+	}{
+		{
+			name: "different_ref",
+			recovery: map[string]any{
+				"action": "check",
+				"call": map[string]any{
+					"tool":      "status",
+					"arguments": map[string]any{"reference": "P7391_5", "wait_ms": 5000},
+				},
+			},
+		},
+		{
+			name: "different_wait_ms",
+			recovery: map[string]any{
+				"action": "check",
+				"call": map[string]any{
+					"tool":      "status",
+					"arguments": map[string]any{"reference": "P7391_9"},
+				},
+			},
+		},
+		{
+			name: "different_message",
+			recovery: map[string]any{
+				"action": "check",
+				"call": map[string]any{
+					"tool":      "status",
+					"arguments": map[string]any{"reference": "P7391_9", "wait_ms": 5000},
+				},
+				"message": "Check the blocker.",
+			},
+		},
+		{
+			name: "different_action",
+			recovery: map[string]any{
+				"action": "stop",
+			},
+		},
+	}
+	for _, tc := range mismatched {
+		t.Run(tc.name, func(t *testing.T) {
+			badText := fakeResultText(map[string]any{
+				"operation_id":          payload["operation_id"],
+				"blocking_operation_id": payload["blocking_operation_id"],
+				"error":                 payload["error"],
+				"recovery":              tc.recovery,
+			}, true)
+			badResult := &sdk.CallToolResult{
+				Content:           []sdk.Content{&sdk.TextContent{Text: badText}},
+				StructuredContent: payload,
+				IsError:           true,
+			}
+			if _, failure := project(badResult, resultModeBoth, ""); failure == nil ||
+				failure.reason != "both_mode_recovery_mismatch" {
+				t.Fatalf("%s = %v, want both_mode_recovery_mismatch", tc.name, failure)
+			}
+		})
+	}
+	noRecText := fakeResultText(map[string]any{
 		"operation_id":          payload["operation_id"],
 		"blocking_operation_id": payload["blocking_operation_id"],
 		"error":                 payload["error"],
-		"recovery":              map[string]any{"entry": "status", "reference": "P7391_5"},
 	}, true)
-	badResult := &sdk.CallToolResult{
-		Content:           []sdk.Content{&sdk.TextContent{Text: badText}},
+	if _, failure := project(&sdk.CallToolResult{
+		Content:           []sdk.Content{&sdk.TextContent{Text: noRecText}},
 		StructuredContent: payload,
 		IsError:           true,
-	}
-	if _, failure := project(badResult, resultModeBoth, ""); failure == nil ||
-		failure.reason != "both_mode_recovery_ref_mismatch" {
-		t.Fatalf("ungrounded exact ref = %v", failure)
+	}, resultModeBoth, ""); failure == nil || failure.reason != "both_mode_recovery_mismatch" {
+		t.Fatalf("missing text recovery = %v, want both_mode_recovery_mismatch", failure)
 	}
 }
 
@@ -2534,7 +2658,7 @@ func TestResultV4DerivedNotesDecoderRejectsTampering(t *testing.T) {
 		t.Fatalf("baseline two-note text rejected: %v %v\n%s", failure.reason, failure.fields, base2)
 	}
 	recoveryValid := "result v4 ok op=P1 state=running phase=queued\n" +
-		"recovery entry=status ref=P1\n" +
+		`recovery check status({"reference":"P1","wait_ms":5000})` + "\n" +
 		probeNoteLine("queued") + "\nend result\n"
 	if _, failure := decodeResultText(recoveryValid); failure != nil {
 		t.Fatalf("baseline recovery/note text rejected: %v %v\n%s", failure.reason, failure.fields, recoveryValid)
@@ -2552,7 +2676,7 @@ func TestResultV4DerivedNotesDecoderRejectsTampering(t *testing.T) {
 		{"duplicate kind", strings.Replace(base2, "end result\n", probeNoteLine("contact_sheet")+"\nend result\n", 1)},
 		{"unknown kind", strings.Replace(base2, "end result\n", "note future_note \"text\"\nend result\n", 1)},
 		{"note before recovery", "result v4 ok op=P1 state=running phase=queued\n" +
-			probeNoteLine("queued") + "\nrecovery entry=status ref=P1\nend result\n"},
+			probeNoteLine("queued") + "\n" + `recovery check status({"reference":"P1","wait_ms":5000})` + "\nend result\n"},
 		{"json v1 after note", strings.Replace(base, "end result\n", "json v1 path=\"/foo\" value=1\nend result\n", 1)},
 		{"body line after note", strings.Replace(base, "end result\n", "can_start=true\nend result\n", 1)},
 		{"block after note", strings.Replace(base, "end result\n", "tree v8 full\nend result\n", 1)},

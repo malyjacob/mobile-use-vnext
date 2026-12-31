@@ -60,6 +60,9 @@ func (s *argumentSurvey) fieldHint(form, key, path, fieldForm string) string {
 	case "duration_minutes":
 		return fmt.Sprintf("%s 请传 %d–%d 的整数分钟", path, MinKeepaliveDurationMinutes, MaxKeepaliveDurationMinutes)
 	case "wait_ms":
+		if form == "status" {
+			return fmt.Sprintf("%s 请传 0–%d 的整数毫秒", path, MaxStatusWaitMS)
+		}
 		return fmt.Sprintf("%s 请传 0–%d 的整数毫秒", path, MaxWaitMS)
 	case "timeout_s":
 		if form == "shell" {
@@ -190,7 +193,11 @@ func (s *argumentSurvey) value(form, key, path, kind string, v jsontext.Value, h
 				issue = Invalid(hint)
 			}
 		case "wait_ms":
-			if n < 0 || n > MaxWaitMS {
+			if form == "status" {
+				if n < 0 || n > MaxStatusWaitMS {
+					issue = Invalid(hint).WithDetail("limit_ms", MaxStatusWaitMS)
+				}
+			} else if n < 0 || n > MaxWaitMS {
 				issue = Invalid(hint).WithDetail("limit_ms", MaxWaitMS)
 			}
 		case "duration_ms":

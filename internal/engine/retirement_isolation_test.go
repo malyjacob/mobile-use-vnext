@@ -59,7 +59,7 @@ func TestRetiredCleanupFailureAllowsNewStartAndKeepsOriginalRoute(t *testing.T) 
 	result.Execution, result.Tasks, result.Recents, result.Display = protocol.CleanupConfirmed, protocol.CleanupConfirmed, protocol.CleanupConfirmed, protocol.CleanupConfirmed
 	h.engine.finishCleanup(targetOf(s), c, result)
 	live, _ := h.engine.Status("agent", current.Observation.ID)
-	if live.Session.State != SessionActive || live.InputState != protocol.RecoveryInputEffective {
+	if live.Session.State != SessionActive || live.InputState != protocol.InputStateEffective {
 		t.Fatal("old completion revoked new work")
 	}
 }
@@ -93,7 +93,7 @@ func TestRetiredHandoverBoundsWorkAndLateUIReceipt(t *testing.T) {
 	h.engine.recordUIReceipt(work, device.DispatchTerminated)
 	h.engine.releaseWork(work)
 	status, _ := h.engine.Status("agent", next.Observation.ID)
-	if status.Session.State != SessionActive || status.InputState != protocol.RecoveryInputEffective {
+	if status.Session.State != SessionActive || status.InputState != protocol.InputStateEffective {
 		t.Fatal("late old receipt changed current authorization")
 	}
 	old, _ := h.engine.Status("agent", op.ID)

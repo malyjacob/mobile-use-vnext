@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -313,40 +314,57 @@ func requireFrozenSubmitDetails(t *testing.T, public *protocol.Error, stage, rea
 	}
 }
 
-// TestPlanRecoveryPartialKeepsObserveBase proves the persisted semantic base of
-// a claimed partial text operation is one new observation, never nil, so both
-// the first response and every replay pass through the live overlay.
+// TestPlanRecoveryPartialKeepsObserveBase proves the planner produces the
+// exact partial text verification recovery, and STOP always overrides it.
 func TestPlanRecoveryPartialKeepsObserveBase(t *testing.T) {
-	for _, code := range []string{protocol.CodeTextSubmitNotExecuted, protocol.CodeStopped} {
-		t.Run(code, func(t *testing.T) {
-			recovery := planRecoveryFor(recoveryInput{
-				Tool: "act", Reference: protocol.RecoveryReferenceO, Code: code,
-				Phase: "partial", Outcome: OutcomePartial, Claimed: true, ActAction: "text",
-			})
-			if recovery == nil || recovery.Entry != protocol.RecoveryEntryObserve ||
-				recovery.Reference != protocol.RecoveryReferenceP ||
-				recovery.InputState != protocol.RecoveryInputRetired || recovery.Cause != "" {
-				t.Fatalf("partial recovery = %+v, want observe/P/retired without cause", recovery)
-			}
+	t.Run(protocol.CodeTextSubmitNotExecuted, func(t *testing.T) {
+		got := planRecoveryFor(recoveryFacts{
+			Tool:            "act",
+			ActAction:       "text",
+			ErrorCode:       protocol.CodeTextSubmitNotExecuted,
+			Phase:           "partial",
+			Outcome:         OutcomePartial,
+			Claimed:         true,
+			OrigSessionLive: true,
+			ObserveTargetP:  "Pstart",
 		})
-	}
+		want := protocol.RecoveryCheckCall(protocol.RecoveryCallObserve("Pstart"), msgActTextSubmitNotExec)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("partial recovery = %+v, want %+v", got, want)
+		}
+	})
+	t.Run(protocol.CodeStopped, func(t *testing.T) {
+		got := planRecoveryFor(recoveryFacts{
+			Tool:            "act",
+			ActAction:       "text",
+			ErrorCode:       protocol.CodeStopped,
+			Phase:           "partial",
+			Outcome:         OutcomePartial,
+			Claimed:         true,
+			OrigSessionStop: true,
+			ObserveTargetP:  "Pstart",
+		})
+		want := protocol.RecoveryStop("")
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("stopped partial recovery = %+v, want %+v", got, want)
+		}
+	})
 }
 
 // TestApplyLiveTextRecoveryPartialOmissionRules proves the result-level
-// projection omits recovery only for a real current ready observation, removes
-// an identity that lost authority in the same short lock, keeps a failed
-// read-only placeholder, and lets live blockers override the entry.
+// projection checks live observation authority, keeps a failed read-only
+// placeholder, computes recovery dynamically without mutating op, and lets
+// live blockers suppress observe calls.
 func TestApplyLiveTextRecoveryPartialOmissionRules(t *testing.T) {
 	h := newHarness(t)
-	h.startSession()
+	start := h.startSession()
 	e := h.engine
-	base := newRecovery(protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRetired, "")
 	newPartialOp := func(t *testing.T) (*operationState, *observationState) {
 		t.Helper()
 		op, _ := newClaimedTextOperation(t, h, "PlivePartial", true)
 		op.State = OperationFinished
 		op.Outcome = OutcomePartial
+		op.Error = protocol.NewError(409, protocol.CodeTextSubmitNotExecuted, "写入已证、提交未派发").Public()
 		op.TextStage.write = protocol.TextInputExecuted
 		op.TextStage.submit = protocol.TextInputNotExecuted
 		op.TextStage.dispatchWrite = textDispatchDispatched
@@ -357,76 +375,78 @@ func TestApplyLiveTextRecoveryPartialOmissionRules(t *testing.T) {
 		return op, current
 	}
 
-	t.Run("valid_current_ready_observation_omits_recovery", func(t *testing.T) {
+	t.Run("valid_current_ready_observation_checks_without_observe", func(t *testing.T) {
 		op, current := newPartialOp(t)
-		result := &protocol.Result{Recovery: base,
-			Observation: &protocol.Observation{ID: current.ID, Status: "complete"}}
+		result := &protocol.Result{Observation: &protocol.Observation{ID: current.ID, Status: "complete"}}
+		now := time.Now()
 		e.mu.Lock()
-		e.applyLiveTextRecoveryLocked(op, result, time.Now())
+		e.applyLiveTextRecoveryLocked(op, result, now)
+		result.Recovery = e.projectFirstResponseRecoveryLocked(op, result, now)
 		e.mu.Unlock()
-		if result.Recovery != nil {
-			t.Fatalf("recovery = %+v, want nil for a valid attached ready O", result.Recovery)
-		}
+		requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextSubmitNotExec)
 		if result.Observation == nil || result.Observation.ID != current.ID {
 			t.Fatalf("valid observation was dropped: %+v", result.Observation)
 		}
 	})
 
-	t.Run("replayed_view_keeps_observe_base", func(t *testing.T) {
+	t.Run("replayed_view_projects_observe_without_delivered_o", func(t *testing.T) {
 		op, _ := newPartialOp(t)
-		result := &protocol.Result{Recovery: base}
+		result := &protocol.Result{}
+		now := time.Now()
 		e.mu.Lock()
-		e.applyLiveTextRecoveryLocked(op, result, time.Now())
+		e.applyLiveTextRecoveryLocked(op, result, now)
+		result.Recovery = e.projectReplayRecoveryLocked(op, result, now, true, statusWaitMeta{})
 		e.mu.Unlock()
-		if result.Recovery == nil || *result.Recovery != *base {
-			t.Fatalf("replayed recovery = %+v, want persisted observe base", result.Recovery)
-		}
+		requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), msgActTextSubmitNotExec)
 	})
 
-	t.Run("failed_placeholder_is_kept_but_never_omits_recovery", func(t *testing.T) {
+	t.Run("failed_placeholder_is_kept_and_projects_observe", func(t *testing.T) {
 		op, _ := newPartialOp(t)
-		result := &protocol.Result{Recovery: base,
-			Observation: &protocol.Observation{Status: "failed", Missing: []string{"tree"}}}
+		result := &protocol.Result{
+			Observation: &protocol.Observation{Status: "failed", Missing: []string{"tree"}},
+		}
+		now := time.Now()
 		e.mu.Lock()
-		e.applyLiveTextRecoveryLocked(op, result, time.Now())
+		e.applyLiveTextRecoveryLocked(op, result, now)
+		result.Recovery = e.projectFirstResponseRecoveryLocked(op, result, now)
 		e.mu.Unlock()
 		if result.Observation == nil || result.Observation.Status != "failed" {
 			t.Fatalf("failed placeholder was dropped: %+v", result.Observation)
 		}
-		if result.Recovery == nil || *result.Recovery != *base {
-			t.Fatalf("failed placeholder recovery = %+v, want persisted observe base", result.Recovery)
-		}
+		requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), msgActTextSubmitNotExec)
 	})
 
 	t.Run("stale_identity_is_removed_in_the_same_lock", func(t *testing.T) {
 		op, _ := newPartialOp(t)
-		result := &protocol.Result{Recovery: base,
-			Observation: &protocol.Observation{ID: "O-stale", Status: "complete"}}
+		result := &protocol.Result{
+			Observation: &protocol.Observation{ID: "O-stale", Status: "complete"},
+		}
+		now := time.Now()
 		e.mu.Lock()
-		e.applyLiveTextRecoveryLocked(op, result, time.Now())
+		e.applyLiveTextRecoveryLocked(op, result, now)
+		result.Recovery = e.projectFirstResponseRecoveryLocked(op, result, now)
 		e.mu.Unlock()
 		if result.Observation != nil {
 			t.Fatalf("stale observation was kept: %+v", result.Observation)
 		}
-		if result.Recovery == nil || *result.Recovery != *base {
-			t.Fatalf("stale observation recovery = %+v, want persisted observe base", result.Recovery)
-		}
+		requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), msgActTextSubmitNotExec)
 	})
 
-	t.Run("ledger_blocker_overrides_entry", func(t *testing.T) {
+	t.Run("ledger_blocker_suppresses_observe_call", func(t *testing.T) {
 		op, current := newPartialOp(t)
-		result := &protocol.Result{Recovery: base,
-			Observation: &protocol.Observation{ID: current.ID, Status: "complete"}}
+		result := &protocol.Result{
+			Observation: &protocol.Observation{ID: current.ID, Status: "complete"},
+		}
+		now := time.Now()
 		e.mu.Lock()
 		e.ledgerUnsafe = true
-		e.applyLiveTextRecoveryLocked(op, result, time.Now())
+		e.applyLiveTextRecoveryLocked(op, result, now)
+		result.Recovery = e.projectFirstResponseRecoveryLocked(op, result, now)
 		e.mu.Unlock()
 		e.mu.Lock()
 		e.ledgerUnsafe = false
 		e.mu.Unlock()
-		if result.Recovery == nil || result.Recovery.Entry != protocol.RecoveryEntryStatus {
-			t.Fatalf("ledger-unsafe recovery = %+v, want status", result.Recovery)
-		}
+		requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextSubmitNotExec)
 		if result.BlockingCode != "ledger_unavailable" {
 			t.Fatalf("ledger-unsafe blocking_code = %q", result.BlockingCode)
 		}
@@ -502,7 +522,7 @@ func TestActTextPartialObservationFailureKeepsObserveRecovery(t *testing.T) {
 		result.TextInput.Submit != protocol.TextInputNotExecuted {
 		t.Fatalf("text_input = %+v, want write executed / submit not_executed", result.TextInput)
 	}
-	requireObserveRecovery(t, result.Recovery)
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(h.engine.session.Origin), msgActTextSubmitNotExec)
 }
 
 // TestActTextRejectsSubmitRefWithoutAutoSubmitTrue proves invalid submit values
@@ -654,5 +674,5 @@ func TestActTextPartialLiveDeadlineReportsSubmitNotExecuted(t *testing.T) {
 	if result.Observation != nil {
 		t.Fatalf("work-deadline partial published an observation: %+v", result.Observation)
 	}
-	requireObserveRecovery(t, result.Recovery)
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(h.engine.session.Origin), msgActTextSubmitNotExec)
 }

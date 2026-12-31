@@ -199,8 +199,7 @@ func TestAppClaimAmbiguousPackageKeepsObservation(t *testing.T) {
 	if !ok || len(ids) != 2 || ids[0] != 41 || ids[1] != 42 {
 		t.Fatalf("task_ids detail=%+v", result.Error.Details)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryCall(t, result, protocol.RecoveryCallAppList(first.OperationID, protocol.AppScopePrimary), msgAppClaimSourceTask)
 	h.engine.mu.Lock()
 	defer h.engine.mu.Unlock()
 	if h.engine.observations[first.Observation.ID].Status != ObservationReady {

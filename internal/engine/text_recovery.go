@@ -13,37 +13,33 @@ import (
 // session/durability/device/busy overrides to a result copy. No path writes a
 // temporary blocker back into op.Recovery.
 
-// applyLiveTextProjection is the result-level entry used by Act. It never
-// changes the operation record.
+// applyLiveTextProjection is the result-level entry used by Act. It validates
+// delivered observation authority, sets live blocking facts for text/uncertain
+// terminals, and computes the final first-response recovery against live state.
+// It never mutates the operation record.
 func (e *Engine) applyLiveTextProjection(op *operationState, result **protocol.Result) {
 	if op == nil || result == nil || *result == nil {
 		return
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.applyLiveTextRecoveryLocked(op, *result, time.Now())
+	now := time.Now()
+	e.applyLiveTextRecoveryLocked(op, *result, now)
+	(*result).Recovery = e.projectFirstResponseRecoveryLocked(op, *result, now)
 }
 
-// applyLiveTextRecoveryLocked applies the live-context table to one text
-// result. The caller holds e.mu.
+// applyLiveTextRecoveryLocked applies live observation-authority trimming and
+// live blocking_code / blocking_operation_id overlays to one claimed text or
+// uncertain act result copy. Recovery itself is computed by the unified planner
+// from live recoveryFacts. The caller holds e.mu.
 func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protocol.Result, now time.Time) {
 	if op == nil || result == nil || op.Kind != "act" || (op.ActAction != "text" && op.Outcome != OutcomeUncertain) ||
 		op.State != OperationFinished || !op.Claimed {
 		return
 	}
-	base := result.Recovery
-	if base == nil {
-		return
-	}
 
-	// A delivered partial frame is only real evidence while it is still the
-	// session's current ready observation. The publish committed before this
-	// result was built; STOP or a newer acquisition may have won in between. An
-	// observation identity that lost that authority is removed in this same short
-	// lock, so the live projection below can never omit recovery because of an O
-	// the caller would not be allowed to use. A failed or read-only placeholder
-	// carries no identity: it is the delivery-failure fact itself and stays on
-	// the result, it simply cannot suppress recovery.
+	// A delivered partial or uncertain frame is only real evidence while it is
+	// still the session's current ready observation.
 	if (op.Outcome == OutcomePartial || op.Outcome == OutcomeUncertain) &&
 		result.Observation != nil && result.Observation.ID != "" &&
 		!e.textDeliveryReadyLocked(op, result.Observation, now) {
@@ -53,22 +49,6 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 	origin := e.sessionByOriginLocked(op.SessionOrigin)
 	valid := origin != nil && e.session == origin && origin.State == SessionActive &&
 		now.Before(origin.ExpiresAt) && (op.ActAction != "text" || textBindingMatchesLocked(op, origin))
-	inputState := protocol.RecoveryInputRetired
-	if !valid {
-		inputState = protocol.RecoveryInputRevoked
-	}
-	cause := base.Cause
-	if result.Error != nil {
-		// An error result never carries a cause; the controlled code and
-		// details already explain the failure.
-		cause = ""
-	}
-
-	apply := func(entry, reference, state, cause, blocking, blockingID string) {
-		result.Recovery = newRecovery(entry, reference, state, cause)
-		result.BlockingCode = blocking
-		result.BlockingOperationID = blockingID
-	}
 
 	// Priority 1: recovery ledger and current receipt durability.
 	ledgerBlock := ""
@@ -81,20 +61,13 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 		ledgerBlock = "ledger_unavailable"
 	}
 	if ledgerBlock != "" {
-		apply(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, inputState, cause, ledgerBlock, "")
+		result.BlockingCode = ledgerBlock
+		result.BlockingOperationID = ""
 		return
 	}
 
 	// Priority 2: the original session is no longer a live input authority.
 	if !valid {
-		entry := protocol.RecoveryEntryEnd
-		cleanup := e.cleanupForOriginLocked(op.SessionOrigin)
-		if cleanup != nil && cleanup.State == protocol.CleanupPending {
-			entry = protocol.RecoveryEntryStatus
-			if cause == "" && result.Error == nil {
-				cause = protocol.RecoveryCauseCleanupPending
-			}
-		}
 		blocking := "control_revoked"
 		switch {
 		case origin == nil:
@@ -110,7 +83,8 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 		case !now.Before(origin.ExpiresAt):
 			blocking = "session_expired"
 		}
-		apply(entry, protocol.RecoveryReferenceP, inputState, cause, blocking, "")
+		result.BlockingCode = blocking
+		result.BlockingOperationID = ""
 		return
 	}
 
@@ -120,30 +94,27 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 		if blocking == "" {
 			blocking = "recovering"
 		}
-		apply(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, inputState, cause, blocking, "")
+		result.BlockingCode = blocking
+		result.BlockingOperationID = ""
 		return
 	}
 
 	// Priority 4: device preparation or control sync.
 	if !e.deviceReady {
-		apply(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, inputState, cause,
-			protocol.CodeDeviceUnavailable, "")
+		result.BlockingCode = protocol.CodeDeviceUnavailable
+		result.BlockingOperationID = ""
 		return
 	}
 	if !e.appFreshLocked(now) {
-		apply(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, inputState, cause,
-			protocol.CodeControlUnavailable, "")
+		result.BlockingCode = protocol.CodeControlUnavailable
+		result.BlockingOperationID = ""
 		return
 	}
 
 	// Priority 5: a known control/App condition needs a person.
 	if ready, why := e.appReadyLocked(now); !ready {
-		switch why {
-		case protocol.CodeControlUnavailable:
-			apply(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, inputState, cause, why, "")
-		default:
-			apply(protocol.RecoveryEntryUser, protocol.RecoveryReferenceNone, inputState, cause, why, "")
-		}
+		result.BlockingCode = why
+		result.BlockingOperationID = ""
 		return
 	}
 
@@ -153,28 +124,19 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 		if e.work.Agent == op.Agent {
 			blockingID = e.work.OperationID
 		}
-		apply(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, inputState, cause,
-			protocol.CodeDeviceBusy, blockingID)
+		result.BlockingCode = protocol.CodeDeviceBusy
+		result.BlockingOperationID = blockingID
 		return
 	}
 	if e.shellBarrierLocked(e.shell, now) {
-		apply(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, inputState, cause,
-			protocol.CodeDeviceBusy, "")
+		result.BlockingCode = protocol.CodeDeviceBusy
+		result.BlockingOperationID = ""
 		return
 	}
 
-	// Priority 7: the saved semantic projection.
-	result.Recovery = base
+	// Priority 7: clear stale blocking hints when live state is clear.
 	result.BlockingCode = ""
 	result.BlockingOperationID = ""
-	if (op.Outcome == OutcomePartial || op.Outcome == OutcomeUncertain) &&
-		deliveredReadyObservation(result.Observation) {
-		// The caller already holds the fresh ready observation of a partial or
-		// focus_unconfirmed completion: there is no next semantic step to
-		// project on this first response. Replays and status(P) carry no
-		// observation and therefore keep the persisted observe(P, retired) base.
-		result.Recovery = nil
-	}
 }
 
 // textDeliveryReadyLocked reports whether the delivered frame returned by this

@@ -36,7 +36,7 @@ type argumentObject map[string]jsontext.Value
 // determines the set of path segments that may leave the decoder.
 var argumentMembers = map[string]map[string]string{
 	"start":        {},
-	"status":       {"reference": "string"},
+	"status":       {"reference": "string", "wait_ms": "int"},
 	"diagnose":     {"reference": "string", "detail": "bool"},
 	"observe":      {"reference": "string", "wait_ms": "int", "full": "bool", "image": "bool"},
 	"end":          {"reference": "string", "allow_borrowed": "bool"},

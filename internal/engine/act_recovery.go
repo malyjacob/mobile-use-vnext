@@ -165,6 +165,10 @@ func (e *Engine) finishActRevalidation(work *workState, op *operationState, sess
 	}
 	if public != nil {
 		e.markDelivered(op)
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.HasPublishedObs = true
+			r.PublishedObsID = public.ID
+		})
 	} else if !e.actRevalidationAuthorized(work, op, obs) {
 		apiErr = stoppedActRevalidation()
 	}
@@ -173,5 +177,6 @@ func (e *Engine) finishActRevalidation(work *workState, op *operationState, sess
 	if unified && public != nil && published != nil {
 		e.attachActRejectionDiagnostics(work.Ctx, result.Error, obs, published, operation, tap, point, scroll, originalRef)
 	}
+	e.projectResultRecovery(op, result)
 	return result
 }

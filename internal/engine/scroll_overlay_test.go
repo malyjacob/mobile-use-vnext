@@ -357,7 +357,7 @@ func TestScrollGuidance(t *testing.T) {
 				}
 				result := h.actP(t, "", id, protocol.Operation{Type: "scroll", Target: target, Direction: "down", Amount: "page"})
 				proposalRequireStaticReason(t, result, code, reason)
-				requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO, protocol.RecoveryInputEffective, "")
+				requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActScrollUnsupported)
 				if result.Error.Message != base+tc.suffix || observationStatus(h, id) != ObservationReady {
 					t.Errorf("unexpected rejection: %s", result.Error.Message)
 				}

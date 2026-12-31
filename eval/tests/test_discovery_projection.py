@@ -140,7 +140,7 @@ def test_field_hints_survive_projection(discovery):
 def test_discovery_bundle_digest(discovery):
     """Lock the cross-attachment discovery bundle digest from the proposal."""
     _, catalog = discovery
-    assert catalog.digest == "009e7a094409f83aae1235745ee4d05041fd439cbe2bc057dd22a1a2c56752bb"
+    assert catalog.digest == "49783ef5d0e87eee83ab27fcb490d2c9b1cec911940eb4ba4cae242b0141d26e"
 
 
 @pytest.mark.parametrize("with_skill", [False, True])

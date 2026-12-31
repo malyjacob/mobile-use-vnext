@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 80| HTTP
+    ICLI -->|HTTP + Bearer + Contract 81| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -116,7 +116,8 @@ stateDiagram-v2
 ### P（操作）
 
 - 公开状态：`running → finished`；不存在返回 `409 operation_unknown`。客户端可通过 `X-Mobile-Use-Operation` 预分配（`P` + 字母/数字/`-`/`_`，总长 ≤64）；服务端缺省生成 `P<4位>_<seq>`（`O` 共用同一 4 位实例标签）。
-- 同一 `P` 重复到达仅返回原操作公开视图，绝不二次派发；`status(P)`、重复 `P` 与冻结结果不带 `observation`（原操作交付过观察时 `recovery` 退化为 `observe`/`P`）。
+- 同一 `P` 重复到达仅返回原操作公开视图，绝不二次派发；`status(P)`、重复 `P` 与冻结结果不带 `observation`。`recovery` 不缓存首响 `call`，而是由 `planRecovery` 在锁外根据 `e.mu` 内快照的有界事实动态投影为 `{action[, call][, message]}`。
+- `status` 支持可选 `wait_ms`（`0–5000`，仅无引用自身查询与 `P` 引用允许正值）。有限等待实现位于 [status_wait.go](../internal/engine/status_wait.go)：每次状态变化在锁内关闭并替换可广播的变化通道，等待期间不持有 `e.mu`、不占普通工作位/FIFO/交付队列，也不在循环内重复续租；租期到期、心跳失鲜或交接截止等纯时间边界通过最近截止定时器唤醒重验。
 - 5 种 `app` 变更的终态 `AppView` 在同一锁内定格（内存留存，服务重启不恢复；`find`/`list`/运行态/`work_deadline` 仅回 `app.kind`）。
 - 记录上限 `MaxOperations=256`，已封闭 `P` 集合上限 `512`（有正面未接纳证据返 `not_executed` + `request_closed=true`；记录已淘汰只剩封闭标记时 `end(P)` 返回 `409 operation_unknown` + `outcome=uncertain` + `request_closed=true`，不误关其他会话）。
 - `diagnose` 在引擎内按 Agent、会话代次与登记实例隔离。无引用优先本人当前会话，其次最近仍保留的已结束会话，最后回退到本人在册操作。登记时记录归属，首次权威终态合并计数、阶段时长与有界样本，查询时加入运行项。P 淘汰不扣减会话计数。统计只在内存中，退休记录压缩或删除时释放。
@@ -184,17 +185,17 @@ double_tap/pinch 保留显示前后双读数、输入代次与唯一最高前台
 
 窗口检查不能保证识别同窗切页；无 warning 不证明命中，executed 只表达派发执行事实。warning 在 engine 按原观察规划并随实际派发累计，运行期 `text_focus_conflict`、`text_readback_mismatch`、`text_readback_unavailable`、`text_enter_newline` 记录受控枚举与码点长度（`text_enter_newline` 不带长度与 `refs`）；running 查询不清内部事实，仅在已派发终态投影；`not_executed` 不输出 warning。首次响应、重复 P 与终态 status 使用同一终态快照。单次响应上限 6 条（含一条 `action_completion_unknown`）。完整格式与能力边界见[接口契约](interface.md#warnings-规划降级与运行期提示)。
 
-八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
+八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。首响已交付有效新 O（或重放确认活动原会话已有同代/更新的有效 O）时，`recovery` 返回 `action="check"` 与受控 `message`；无新 O 且会话仍活动、无实时阻塞时，返回 `action="check"`、`call=observe({"reference":"<P>"})` 与 `message`。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
 
 ### text 的复合输入阶段
 
 引擎在同一 P、同一工作位内用 `textStage` 记录各原语事实。重验后按实际授权的编辑器绑定，原生来源唯一可区分同名框。已聚焦且绑定成功的 ref 跳过点击，其他路径至多安全点击一次并只读复查至多 3 次（上限 1200ms）。坐标输入须先唯一绑定覆盖授权点的安全焦点框；仅当覆盖点击点的节点已持焦却仍绑定失败时早停，同屏残留焦点不打断轮询。已绑定来源失效时停止，不切换路径重写。写入阶段同屏其他聚焦编辑框不再一票否决，记录 `text_focus_conflict` warning。
 
-- 写入至多一次。`CandidateCount==1 && Issued && !Accepted`（控件拒写）跳过读回轮询，不判定匹配且永不进入提交，统一返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），在原会话有效且未超时时经 `ActTextWrite` 档判稳交付新 `ready O`（首次交付成功省略 `recovery`，失败/重放/`status(P)` 退回 `observe(P, retired)`，STOP 返回 `409 control_revoked` 且不附 `candidate_count`）。仅 `accepted=true` 进入写后验证：非空请求只接受全文精确吻合；清空还可在控件上报 `hintMatchesText=true` 时确认。写后刷新不要求保持焦点、启用或可见，提示态与空文本均读作空串。即时不符时按 `40ms`、`80ms`、`150ms` 退避，只读轮询至多 3 次，完整回执后总预算为 1000ms。来源零候选立即记 `node_stale`。仅遗留无来源路径保留一次写后重绑。
+- 写入至多一次。`CandidateCount==1 && Issued && !Accepted`（控件拒写）跳过读回轮询，不判定匹配且永不进入提交，统一返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），在原会话有效且未超时时经 `ActTextWrite` 档判稳交付新 `ready O`（首次交付有效新 O 时 `recovery` 为 `check` 提示消息；无新 O 且活动会话无阻塞时 `recovery` 附 `call=observe({"reference":"<P>"})` 与提示消息；STOP 返回 `409 control_revoked` 且不附 `candidate_count`）。仅 `accepted=true` 进入写后验证：非空请求只接受全文精确吻合；清空还可在控件上报 `hintMatchesText=true` 时确认。写后刷新不要求保持焦点、启用或可见，提示态与空文本均读作空串。即时不符时按 `40ms`、`80ms`、`150ms` 退避，只读轮询至多 3 次，完整回执后总预算为 1000ms。来源零候选立即记 `node_stale`。仅遗留无来源路径保留一次写后重绑。
 - 引擎对即时与轮询样本复用原始写回执。若获接受的非空写入读回值恰好等于写前提示态原文加请求全文，归类为 `suspected_decorated_prefix`。只有最终选中的不符样本决定警告。后续精确吻合仍可确认写入。前缀可能属于真实正文，因此该警告不改变原始展示值或吻合判据。
 - `accepted=true` 统一结算：读回不符/不可用一律记录运行期 warning 并继续提交 `write=executed`（废除 `stage=verify` 的 `409 text_submit_not_executed` 出口）；省略 `submit` 返回 `executed` 并附后观察，携带 `submit` 继续进入提交阶段（轮询期间若原工作撤权或预算耗尽仍按 `uncertain` 终止，绝不提交）。
 - 提交前安全门禁（至多派发一次，永不重放）：`submit="n..."` 依赖按钮自身新鲜帧重验（最多 2 帧 / `150ms`），不再二次读回输入框，按钮失败走 `partial`（`stage=submit`）+ 新 `ready O` + 已记录 warning。`submit="enter_key"` 去掉内容全等校验，保留同前台、输入框唯一存活且持焦、无未消退双焦点冲突门禁（遗留零候选重绑结果回写绑定状态供后续冲突复核与换行检测复用）；若验证阶段已吻合而此次读回不符/缺值则对称补记 `stage=verify` warning（不叠记第二种读回 warning）；安全门禁失败走 `partial`（`stage=submit`）+ 新 `ready O`。`enter_key` 确认 `executed` 且后观察成功时，零额外 RPC 检测同源非密码输入框是否新增单个换行符（`\n` 或 `\r\n`）；命中时保持 `outcome=executed` 并追加 `warning(code="text_enter_newline", stage="submit", reason="newline_inserted")`。确认只针对取证时刻。STOP 不等设备，已派发命令可能继续生效。
-- `focus_unconfirmed`（聚焦点击已派发、写入未尝试）在原会话有效且未超时时经 `Act` 档短暂判稳交付新 `ready O`，首次响应省略 `recovery`；失败、重放与 `status(P)` 退回 `observe(P, retired)`。STOP/撤权优先。
+- `focus_unconfirmed`（聚焦点击已派发、写入未尝试）在原会话有效且未超时时经 `Act` 档短暂判稳交付新 `ready O`，首次交付有效新 O 时 `recovery` 为 `check` 提示消息；无新 O 且活动会话无阻塞时 `recovery` 附 `call=observe({"reference":"<P>"})` 与提示消息。STOP/撤权优先。
 - 携带 `submit` 的已认领请求发布仅含 `write`/`submit` 的 `text_input`；纯写入（省略 `submit`）永远省略。控制同步投影仍由 `ShouldSubmit()` 派生 `work.auto_submit`。完整时限、证据与错误见 [接口契约 §6](interface.md#6-post-apiact)。
 
 ### 条件等待（wait_for）
@@ -425,7 +426,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.111.0` / 契约 `80` / versionCode `117`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.112.0` / 契约 `81` / versionCode `118`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

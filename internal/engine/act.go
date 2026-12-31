@@ -96,7 +96,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		e.applyTerminalWarnings(op, &finalResult)
 		e.logTextFinished(op, finalResult)
 	}()
-	e.setOperationReference(op, protocol.RecoveryReferenceO, req.Reference)
+	e.setOperationReference(op, opRefO, req.Reference)
 	// The convergence tier is fixed before the work position is taken, so the
 	// post observation of this act can never inherit another action's policy.
 	e.setOperationSettleAction(op, settleActionForOperation(&operation), req.WaitFor != nil)
@@ -113,6 +113,10 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		// static rejection, busy exit or frozen P still knows it was text.
 		e.recordActAction(op, "text")
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.ActAction = operation.Type
+		r.ImageRequested = req.Image
+	})
 
 	e.mu.Lock()
 	if operation.ShouldSubmit() {
@@ -180,6 +184,11 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		}
 	}
 	if staticErr != nil {
+		if submitFailed {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.ActStaticSubmitFailed = true
+			})
+		}
 		if planAttempted && staticErr.Code != protocol.CodeStopped {
 			e.emitStaticFailedHud(staticObs, &local, op.ID, &operation, point, scroll, tap, gesture, submitFailed, staticErr)
 		}
@@ -610,6 +619,9 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 
 	e.clearDispatchUnknown(work)
 	e.noteKnownOutcome(op, OutcomeExecuted)
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.Dispatched = true
+	})
 	if req.WaitFor == nil || work.SettleAnchor.IsZero() {
 		work.SettleAnchor = time.Now()
 	}
@@ -671,10 +683,28 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 				Status: "failed", Missing: []string{"tree"}, Error: postErr.Public(),
 			}
 		}
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.ObsErrorCode = postErr.Code
+			if result.Observation != nil && result.Observation.Image != nil && result.Observation.Image.Error != nil {
+				r.ImageErrorCode = result.Observation.Image.Error.Code
+			}
+		})
 		addScrollUnknownEffect(result, scroll)
 		e.diagnosisFailure(op, result.Observation)
 		return e.commitActWatchTerminal(work, op, result, "post_observation_failed", burst), nil
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.HasPublishedObs = true
+		if public != nil {
+			r.PublishedObsID = public.ID
+			if public.Image != nil && public.Image.Error != nil {
+				r.ImageErrorCode = public.Image.Error.Code
+			}
+		}
+		if wait != nil && wait.Condition == protocol.WaitConditionUnknown && postObs != nil {
+			r.WaitEmptyTree = !hasReadableCompactObject(postObs.Compact)
+		}
+	})
 	result.Outcome = OutcomeExecuted
 	result.Observation = public
 	if operation.Type == "text" && operation.IsSubmitEnter() && textOut.enterCheck != nil &&

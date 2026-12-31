@@ -323,23 +323,6 @@ func (e *Engine) encodeActWatchSheet(ctx context.Context, cells []*image.RGBA,
 	}
 }
 
-// actPostFrozenRecoveryLocked builds the terminal recovery of the combined
-// act freeze exactly like finishOperationLocked would, so the clock and the
-// handler project the same next step. The caller holds e.mu.
-func (e *Engine) actPostFrozenRecoveryLocked(op *operationState) *protocol.Recovery {
-	inputState := inputStateFor(op.Kind, op.AppKind, op.Reference, "", op.Claimed)
-	recovery := planRecovery(recoveryInput{
-		Tool: op.Kind, AppKind: op.AppKind, Reference: op.Reference,
-		Phase: op.Phase, Outcome: op.Outcome, Claimed: op.Claimed,
-		InputState: inputState, ActAction: op.ActAction,
-		Cleanup: cleanupValue(e.cleanupForOriginLocked(op.SessionOrigin)),
-	})
-	if op.Kind == "act" && op.ActAction == "text" {
-		return recovery
-	}
-	return e.durabilityRecoveryLocked(protocol.RecoveryReferenceP, inputState, recovery)
-}
-
 // actWatchFreezeLocked projects the bounded burst fact of a burst phase closed
 // by STOP, end or the original work deadline. deadline selects the still-live
 // session case. The caller holds e.mu.
@@ -449,7 +432,8 @@ func (e *Engine) commitActWatchTerminal(work *workState, op *operationState,
 	}
 	if !authorized {
 		e.actWatchFreezeLocked(op, false)
-		result.Recovery = e.finishOperationLocked(op, result.Outcome, phase, nil)
+		e.finishOperationLocked(op, result.Outcome, phase, nil)
+		result.Recovery = e.projectFirstResponseRecoveryLocked(op, result, now)
 		e.mu.Unlock()
 		return result
 	}
@@ -465,7 +449,8 @@ func (e *Engine) commitActWatchTerminal(work *workState, op *operationState,
 	if result.ActWatch == nil {
 		result.ActWatch = protocol.CloneActWatchResult(watch)
 	}
-	result.Recovery = e.finishOperationLocked(op, result.Outcome, phase, nil)
+	e.finishOperationLocked(op, result.Outcome, phase, nil)
+	result.Recovery = e.projectFirstResponseRecoveryLocked(op, result, now)
 	e.mu.Unlock()
 	e.logActWatch(op, watch, burst)
 	return result

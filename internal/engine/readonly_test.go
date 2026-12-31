@@ -197,10 +197,13 @@ func TestInspectReturnsTreeAndSubtree(t *testing.T) {
 		t.Fatalf("inspect subtree: %+v", subtree.Inspection)
 	}
 
-	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
+	if missing, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: start.Observation.ID, Ref: "n404",
-	}); apiErr == nil || apiErr.Code != protocol.CodeNodeNotFound || apiErr.HTTPStatus != 409 {
-		t.Fatalf("missing node must be a controlled 409: %+v", apiErr)
+	}); apiErr != nil || missing == nil || missing.Error == nil ||
+		missing.Error.Code != protocol.CodeNodeNotFound || missing.HTTPStatus != 409 {
+		t.Fatalf("missing node must be a controlled 409 result: res=%+v err=%+v", missing, apiErr)
+	} else {
+		requireRecoveryAction(t, missing, protocol.RecoveryActionRevise, msgInspectNodeNotFound)
 	}
 }
 
@@ -297,27 +300,32 @@ func TestInspectRejectsForeignMissingAndEvictedContent(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
 
-	if _, apiErr := h.engine.Inspect("other", &protocol.InspectRequest{
+	if res, apiErr := h.engine.Inspect("other", &protocol.InspectRequest{
 		Reference: start.Observation.ID,
-	}); apiErr == nil || apiErr.Code != protocol.CodeObservationGone {
-		t.Fatalf("foreign owner must be observation_not_found: %+v", apiErr)
+	}); apiErr != nil || res == nil || res.Error == nil ||
+		res.Error.Code != protocol.CodeObservationGone || res.HTTPStatus != 409 {
+		t.Fatalf("foreign owner must be observation_not_found/409: res=%+v err=%+v", res, apiErr)
+	} else {
+		requireRecoveryAction(t, res, protocol.RecoveryActionRevise, msgInspectObsNotFound)
 	}
-	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
+	if res, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: "O404",
-	}); apiErr == nil || apiErr.Code != protocol.CodeObservationGone {
-		t.Fatalf("missing observation must be observation_not_found: %+v", apiErr)
+	}); apiErr != nil || res == nil || res.Error == nil ||
+		res.Error.Code != protocol.CodeObservationGone || res.HTTPStatus != 409 {
+		t.Fatalf("missing observation must be observation_not_found/409: res=%+v err=%+v", res, apiErr)
+	} else {
+		requireRecoveryAction(t, res, protocol.RecoveryActionRevise, msgInspectObsNotFound)
 	}
 	attachObservation(t, h.engine, "O902", "agent", ObservationRetired, nil)
-	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
+	if res, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: "O902",
-	}); apiErr == nil || apiErr.Code != protocol.CodeContentUnavailable ||
-		apiErr.HTTPStatus != 409 {
-		// inspect returns no operation, so its errors are access-layer errors:
-		// they carry no recovery projection at all.
-		t.Fatalf("evicted content must be content_unavailable/409: %+v", apiErr)
+	}); apiErr != nil || res == nil || res.Error == nil ||
+		res.Error.Code != protocol.CodeContentUnavailable || res.HTTPStatus != 409 {
+		t.Fatalf("evicted content must be content_unavailable/409: res=%+v err=%+v", res, apiErr)
 	} else {
-		requireControlledMessage(t, apiErr.Message,
+		requireControlledMessage(t, res.Error.Message,
 			"原观察内容已不可用"+slimSuffixContentUnavailable, "O902", "PRIVACY_CANARY")
+		requireRecoveryAction(t, res, protocol.RecoveryActionCheck, msgInspectContentUnavailable)
 	}
 }
 
@@ -326,14 +334,16 @@ func TestInspectBudgetsRejectOversizedUnits(t *testing.T) {
 	start := h.startSession()
 
 	h.engine.cfg.MaxFullTreeBytes = 64
-	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
+	if res, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: start.Observation.ID,
-	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge ||
-		apiErr.Details["limit"] != 64 {
-		t.Fatalf("full tree over budget: %+v", apiErr)
+	}); apiErr != nil || res == nil || res.Error == nil ||
+		res.Error.Code != protocol.CodeInspectionTooLarge || res.HTTPStatus != 409 ||
+		res.Error.Details["limit"] != 64 {
+		t.Fatalf("full tree over budget: res=%+v err=%+v", res, apiErr)
 	} else {
-		requireControlledMessage(t, apiErr.Message, slimMsgInspectionTooLarge,
+		requireControlledMessage(t, res.Error.Message, slimMsgInspectionTooLarge,
 			"O903", "宽", "PRIVACY_CANARY")
+		requireRecoveryAction(t, res, protocol.RecoveryActionRevise, msgInspectTooLargeTree)
 	}
 
 	huge := readonlyNode("n1", protocol.RoleRoot)
@@ -341,22 +351,26 @@ func TestInspectBudgetsRejectOversizedUnits(t *testing.T) {
 	huge.Children = []*protocol.Node{child}
 	attachObservation(t, h.engine, "O903", "agent", ObservationRetired, readonlyTree(huge))
 
-	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
+	if res, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: "O903", Ref: "n2",
-	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge ||
-		apiErr.Details["limit"] != h.engine.cfg.MaxInspectionUnitBytes {
-		t.Fatalf("oversized subtree: %+v", apiErr)
+	}); apiErr != nil || res == nil || res.Error == nil ||
+		res.Error.Code != protocol.CodeInspectionTooLarge || res.HTTPStatus != 409 ||
+		res.Error.Details["limit"] != h.engine.cfg.MaxInspectionUnitBytes {
+		t.Fatalf("oversized subtree: res=%+v err=%+v", res, apiErr)
 	} else {
-		requireControlledMessage(t, apiErr.Message, slimMsgInspectionTooLarge,
+		requireControlledMessage(t, res.Error.Message, slimMsgInspectionTooLarge,
 			"O903", "n2", "宽")
+		requireRecoveryAction(t, res, protocol.RecoveryActionRevise, msgInspectTooLargeRef)
 	}
-	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
+	if res, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: "O903", Target: &protocol.QueryTarget{Text: "宽"},
-	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge {
-		t.Fatalf("oversized query hit: %+v", apiErr)
+	}); apiErr != nil || res == nil || res.Error == nil ||
+		res.Error.Code != protocol.CodeInspectionTooLarge || res.HTTPStatus != 409 {
+		t.Fatalf("oversized query hit: res=%+v err=%+v", res, apiErr)
 	} else {
-		requireControlledMessage(t, apiErr.Message, slimMsgInspectionTooLarge,
+		requireControlledMessage(t, res.Error.Message, slimMsgInspectionTooLarge,
 			"O903", "宽")
+		requireRecoveryAction(t, res, protocol.RecoveryActionRevise, msgInspectTooLargeTarget)
 	}
 }
 
@@ -385,11 +399,14 @@ func TestInspectDetailedTreeBudgetBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.engine.cfg.MaxFullTreeBytes = limit - 1
-	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
+	if res, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: "O905",
-	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge ||
-		apiErr.Details["limit"] != limit-1 {
-		t.Fatalf("detailed tree at N-1: %+v", apiErr)
+	}); apiErr != nil || res == nil || res.Error == nil ||
+		res.Error.Code != protocol.CodeInspectionTooLarge || res.HTTPStatus != 409 ||
+		res.Error.Details["limit"] != limit-1 {
+		t.Fatalf("detailed tree at N-1: res=%+v err=%+v", res, apiErr)
+	} else {
+		requireRecoveryAction(t, res, protocol.RecoveryActionRevise, msgInspectTooLargeTree)
 	}
 }
 
@@ -414,11 +431,14 @@ func TestInspectSubtreeBudgetBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.engine.cfg.MaxInspectionUnitBytes = limit - 1
-	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
+	if res, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: "O906", Ref: ref,
-	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge ||
-		apiErr.Details["limit"] != limit-1 {
-		t.Fatalf("detailed subtree at N-1: %+v", apiErr)
+	}); apiErr != nil || res == nil || res.Error == nil ||
+		res.Error.Code != protocol.CodeInspectionTooLarge || res.HTTPStatus != 409 ||
+		res.Error.Details["limit"] != limit-1 {
+		t.Fatalf("detailed subtree at N-1: res=%+v err=%+v", res, apiErr)
+	} else {
+		requireRecoveryAction(t, res, protocol.RecoveryActionRevise, msgInspectTooLargeRef)
 	}
 }
 
@@ -452,9 +472,12 @@ func TestInspectQueryBudgetAndPrefix(t *testing.T) {
 				want--
 			}
 			if want == 0 {
-				if e == nil || e.Code != protocol.CodeInspectionTooLarge || e.Details["limit"] != limit-1 {
-					t.Fatalf("first block overflow: %v", e)
+				if e != nil || reply == nil || reply.Error == nil ||
+					reply.Error.Code != protocol.CodeInspectionTooLarge || reply.HTTPStatus != 409 ||
+					reply.Error.Details["limit"] != limit-1 {
+					t.Fatalf("first block overflow: res=%+v err=%v", reply, e)
 				}
+				requireRecoveryAction(t, reply, protocol.RecoveryActionRevise, msgInspectTooLargeTarget)
 				continue
 			}
 			if e != nil || reply.Inspection.Matches != want || !reflect.DeepEqual(reply.Inspection.Blocks, prefix.Blocks[:want]) {
@@ -767,7 +790,7 @@ func TestKeepaliveRejectsForeignUnknownAndNoSession(t *testing.T) {
 		if res.Error == nil || res.Error.Code != protocol.CodeReferenceNoSession {
 			t.Fatalf("no-session keepalive %s: %+v", reference, res)
 		}
-		requireRecovery(t, res, protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, "", "")
+		requireRecoveryCall(t, res, protocol.RecoveryCallStatusSelf(), "")
 	}
 }
 
@@ -787,7 +810,7 @@ func TestKeepaliveRejectsEndedAndExpiredSession(t *testing.T) {
 		if result.Error == nil || result.Error.Code != protocol.CodeSessionEnded {
 			t.Fatalf("ended session keepalive: %+v", result)
 		}
-		requireRecovery(t, result, protocol.RecoveryEntryEnd, protocol.RecoveryReferenceP, "", "")
+		requireRecoveryCall(t, result, protocol.RecoveryCallStatusSelf(), "")
 		if result.Session == nil || result.Session.State != SessionEnded {
 			t.Fatalf("ended session view: %+v", result.Session)
 		}

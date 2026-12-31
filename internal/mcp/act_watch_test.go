@@ -33,8 +33,8 @@ func TestActWatchForwardsPlanAndProjectsBothHalves(t *testing.T) {
 				`"image":%s,`+
 				`"observation":{"status":"failed","missing":["tree"],`+
 				`"error":{"code":"hierarchy_unavailable","message":"层级不可用"}},`+
-				`"recovery":{"entry":"observe","reference":"P","input_state":"retired",`+
-				`"cause":"post_observation_failed"}}`,
+				`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"Pstart"}},`+
+				`"message":"Check the current screen without repeating the action."}}`,
 			testOperationHeader(request), actWatchSummaryJSON, actWatchImageJSON))
 	})
 	adapter := &adapter{client: newTestDeviceClient(t, fake)}

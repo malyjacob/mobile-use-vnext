@@ -74,15 +74,54 @@ func snapTestSetup(t *testing.T) (*harness, *snapCropEncoder, *protocol.Result, 
 func snapCheckResult(t *testing.T, h *harness, r *protocol.SnapRequest, want *protocol.Bounds, code string) *protocol.Result {
 	t.Helper()
 	out, err := h.engine.Snap(t.Context(), "agent", "", r)
-	if err != nil || out == nil || out.Outcome != "" || out.Observation != nil || out.Recovery != nil {
+	if err != nil || out == nil || out.Outcome != "" || out.Observation != nil {
 		t.Fatalf("shape %v %v", out, err)
 	}
 	if code != "" {
 		if out.Error == nil || out.Error.Code != code || out.Image != nil {
 			t.Fatalf("error %v image=%v want %s", out.Error, out.Image != nil, code)
 		}
-	} else if out.Error != nil || out.Image == nil || out.Image.Base64 == "" || out.Image.Crop == nil || *out.Image.Crop != *want {
-		t.Fatalf("snap err=%v image=%v want=%v", out.Error, out.Image, want)
+		h.engine.mu.Lock()
+		origin := ""
+		if h.engine.session != nil {
+			origin = h.engine.session.Origin
+		}
+		h.engine.mu.Unlock()
+		switch code {
+		case protocol.CodeInvalidCoordinates:
+			requireRecoveryAction(t, out, protocol.RecoveryActionRevise, msgSnapInvalidCoords)
+		case protocol.CodeNodeNotFound:
+			requireRecoveryAction(t, out, protocol.RecoveryActionRevise, msgSnapNodeNotFound)
+		case protocol.CodeInvalidTarget:
+			if r.Strict != nil && *r.Strict {
+				requireRecoveryAction(t, out, protocol.RecoveryActionRevise, msgSnapInvalidTargetDecorated)
+			} else {
+				requireRecoveryAction(t, out, protocol.RecoveryActionRevise, msgSnapInvalidTargetBounds)
+			}
+		case protocol.CodeTargetChanged:
+			requireRecoveryCall(t, out, protocol.RecoveryCallObserve(origin), msgSnapTargetChanged)
+		case protocol.CodeForegroundChanged, protocol.CodeForegroundUnknown:
+			requireRecoveryCall(t, out, protocol.RecoveryCallObserve(origin), msgSnapForegroundChanged)
+		case protocol.CodeHierarchyFailed:
+			requireRecoveryAction(t, out, protocol.RecoveryActionCheck, msgSnapStrictHierarchy)
+		case protocol.CodeContentUnavailable:
+			requireRecoveryCall(t, out, protocol.RecoveryCallObserve(origin), msgSnapContentUnavailable)
+		case protocol.CodeDisplayUnavailable:
+			requireRecoveryCall(t, out, protocol.RecoveryCallStatusSelf(), "")
+		case protocol.CodeImageStale, protocol.CodeImageCapture, protocol.CodeImageEncode:
+			requireNoRecovery(t, out)
+		case protocol.CodeStaleScreen:
+			// Display conflict -> S; geometry changed -> O(s) + msgSnapGeometryChanged.
+			if out.Recovery == nil || out.Recovery.Action != protocol.RecoveryActionCheck || out.Recovery.Call == nil ||
+				(out.Recovery.Call.Tool != "status" && out.Recovery.Call.Tool != "observe") {
+				t.Fatalf("stale_screen recovery = %+v, want S or O(s)", out.Recovery)
+			}
+		}
+	} else {
+		requireNoRecovery(t, out)
+		if out.Error != nil || out.Image == nil || out.Image.Base64 == "" || out.Image.Crop == nil || *out.Image.Crop != *want {
+			t.Fatalf("snap err=%v image=%v want=%v", out.Error, out.Image, want)
+		}
 	}
 	return out
 }
@@ -664,7 +703,7 @@ func TestSnapPlainReadNeedsNoDescendants(t *testing.T) {
 	proj.Tree = &tree
 	snapshot.Projection = &proj
 	snapshot.Compact = nil
-	b, treeTime, err := e.resolveSnapCrop(&workState{Ctx: t.Context(), Display: snapshot.Screen}, &snapSelection{
+	b, treeTime, err := e.resolveSnapCrop(&workState{Ctx: t.Context(), Display: snapshot.Screen}, nil, &snapSelection{
 		request: &protocol.SnapRequest{Reference: snapshot.ID, Node: &ref}, original: &snapshot,
 	})
 	if err != nil || !treeTime.IsZero() || b == nil || *b != proj.Crops[ref] {

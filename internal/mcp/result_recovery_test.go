@@ -2,303 +2,272 @@ package mcp
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// recoveryRequestCase drives one exact recovery ref through encodeResultText.
-type recoveryRequestCase struct {
-	name       string
-	raw        string
-	requestRef string
-	want       string
-}
-
-func TestRecoveryExactReferenceMatrix(t *testing.T) {
-	cases := []recoveryRequestCase{
+func TestRecoveryV4CanonicalShapesAndRoundTrip(t *testing.T) {
+	cases := []struct {
+		name string
+		rec  *protocol.Recovery
+		want string
+	}{
 		{
-			name: "retry O uses delivered observation",
-			raw:  `{"observation":{"status":"complete","id":"O4821_9"},"recovery":{"entry":"retry","reference":"O"}}`,
-			want: "recovery entry=retry ref=O4821_9",
+			name: "retry",
+			rec:  protocol.RecoveryRetry(),
+			want: "recovery retry",
 		},
 		{
-			name:       "retry O uses request ref",
-			raw:        `{"recovery":{"entry":"retry","reference":"O"}}`,
-			requestRef: "O123_4",
-			want:       "recovery entry=retry ref=O123_4",
+			name: "revise with message",
+			rec:  protocol.RecoveryRevise("Choose a node from the referenced observation."),
+			want: `recovery revise "Choose a node from the referenced observation."`,
 		},
 		{
-			name: "retry O falls back",
-			raw:  `{"recovery":{"entry":"retry","reference":"O"}}`,
-			want: "recovery entry=retry ref=O",
+			name: "check status self",
+			rec:  protocol.RecoveryCheckCall(protocol.RecoveryCallStatusSelf(), ""),
+			want: `recovery check status({})`,
 		},
 		{
-			name: "status O uses target reference",
-			raw:  `{"target_reference":"O123_5","recovery":{"entry":"status","reference":"O"}}`,
-			want: "recovery entry=status ref=O123_5",
+			name: "check status wait",
+			rec:  protocol.RecoveryCheckCall(protocol.RecoveryCallStatusWait(), ""),
+			want: `recovery check status({"wait_ms":3000})`,
 		},
 		{
-			name:       "status O uses request ref",
-			raw:        `{"recovery":{"entry":"status","reference":"O"}}`,
-			requestRef: "O77_1",
-			want:       "recovery entry=status ref=O77_1",
+			name: "check status op wait",
+			rec:  protocol.RecoveryCheckCall(protocol.RecoveryCallStatusOpWait("P123"), ""),
+			want: `recovery check status({"reference":"P123","wait_ms":5000})`,
 		},
 		{
-			name: "end O uses target reference",
-			raw:  `{"target_reference":"O88_2","recovery":{"entry":"end","reference":"O"}}`,
-			want: "recovery entry=end ref=O88_2",
+			name: "check observe with message",
+			rec:  protocol.RecoveryCheckCall(protocol.RecoveryCallObserve("P123"), "Check the current screen without repeating the action."),
+			want: `recovery check observe({"reference":"P123"}) "Check the current screen without repeating the action."`,
 		},
 		{
-			name: "end O falls back",
-			raw:  `{"recovery":{"entry":"end","reference":"O"}}`,
-			want: "recovery entry=end ref=O",
+			name: "check snap",
+			rec:  protocol.RecoveryCheckCall(protocol.RecoveryCallSnap("O123"), ""),
+			want: `recovery check snap({"reference":"O123"})`,
 		},
 		{
-			name: "status P device busy returns blocking operation",
-			raw:  `{"operation_id":"P1_1","blocking_operation_id":"P77_2","error":{"code":"device_busy","message":"忙"},"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P77_2",
+			name: "check app list canonical key order",
+			rec:  protocol.RecoveryCheckCall(protocol.RecoveryCallAppList("P123", protocol.AppScopeSession), ""),
+			want: `recovery check app({"kind":"list","reference":"P123","scope":"session"})`,
 		},
 		{
-			name: "red line 1 cross-agent device busy falls back",
-			raw: `{"operation_id":"P1_1","session":{"origin":"P9_1","state":"active","mode":"virtual"},` +
-				`"error":{"code":"device_busy","message":"忙"},"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P",
+			name: "check app find",
+			rec:  protocol.RecoveryCheckCall(protocol.RecoveryCallAppFind(), ""),
+			want: `recovery check app({"kind":"find"})`,
 		},
 		{
-			name: "status P reference has no session returns target",
-			raw:  `{"target_reference":"P9_1","error":{"code":"reference_has_no_session","message":"x"},"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P9_1",
+			name: "check message only",
+			rec:  protocol.RecoveryCheckMessage("Verify the previous effect before attempting it again."),
+			want: `recovery check "Verify the previous effect before attempting it again."`,
 		},
 		{
-			name:       "status P operation unknown uses request ref",
-			raw:        `{"error":{"code":"operation_unknown","message":"x"},"recovery":{"entry":"status","reference":"P"}}`,
-			requestRef: "P8_1",
-			want:       "recovery entry=status ref=P8_1",
+			name: "user with message",
+			rec:  protocol.RecoveryUser("Ask the user to unlock the device."),
+			want: `recovery user "Ask the user to unlock the device."`,
 		},
 		{
-			name: "status P closed without request_closed returns target",
-			raw:  `{"target_reference":"P5_1","error":{"code":"request_closed","message":"x"},"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P5_1",
+			name: "stop bare",
+			rec:  protocol.RecoveryStop(""),
+			want: `recovery stop`,
 		},
 		{
-			name: "status P uncertain operation outranks session origin",
-			raw: `{"operation_id":"P6_2","outcome":"uncertain",` +
-				`"session":{"origin":"P1_1","state":"ended","mode":"virtual"},` +
-				`"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P6_2",
+			name: "message with escaped quotes and parens and spaces",
+			rec:  protocol.RecoveryCheckCall(protocol.RecoveryCallObserve("P42"), `Verify "Save" (step 1) before retrying.`),
+			want: `recovery check observe({"reference":"P42"}) "Verify \"Save\" (step 1) before retrying."`,
 		},
 		{
-			name: "status P partial operation outranks session origin",
-			raw: `{"operation_id":"P6_9","outcome":"partial",` +
-				`"text_input":{"write":"executed","submit":"not_executed"},` +
-				`"session":{"origin":"P1_3","state":"active","mode":"virtual"},` +
-				`"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P6_9",
-		},
-		{
-			name: "status P partial keeps live blocker priority",
-			raw: `{"operation_id":"P6_10","outcome":"partial",` +
-				`"blocking_operation_id":"P77_2","error":{"code":"device_busy","message":"忙"},` +
-				`"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P77_2",
-		},
-		{
-			name: "status P executed_revoked operation outranks session origin",
-			raw: `{"operation_id":"P6_3","phase":"executed_revoked",` +
-				`"session":{"origin":"P1_2","state":"ended","mode":"virtual"},` +
-				`"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P6_3",
-		},
-		{
-			name: "status P running operation",
-			raw:  `{"operation_id":"P6_4","operation_state":"running","recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P6_4",
-		},
-		{
-			name: "status P closed request keeps its own operation",
-			raw:  `{"operation_id":"P6_5","request_closed":true,"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P6_5",
-		},
-		{
-			name: "status P cleanup pending keeps its own operation",
-			raw:  `{"operation_id":"P6_6","cleanup":{"state":"pending"},"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P6_6",
-		},
-		{
-			name: "status P call cancelled keeps its own operation",
-			raw:  `{"operation_id":"P6_7","error":{"code":"call_cancelled","message":"x"},"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P6_7",
-		},
-		{
-			name: "status P cleanup pending cause keeps its own operation",
-			raw:  `{"operation_id":"P6_8","recovery":{"entry":"status","reference":"P","cause":"cleanup_pending"}}`,
-			want: "recovery entry=status ref=P6_8",
-		},
-		{
-			name: "status P start operation",
-			raw:  `{"start_operation_id":"P4_1","recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P4_1",
-		},
-		{
-			name: "status P session origin",
-			raw:  `{"session":{"origin":"P3_1","state":"active","mode":"virtual"},"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P3_1",
-		},
-		{
-			name: "status P target reference",
-			raw:  `{"target_reference":"P2_1","recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P2_1",
-		},
-		{
-			name: "red line 4 rejected start falls back",
-			raw:  `{"operation_id":"P10_1","error":{"code":"recovering","message":"恢复中"},"recovery":{"entry":"status","reference":"P"}}`,
-			want: "recovery entry=status ref=P",
-		},
-		{
-			name: "observe P session origin",
-			raw:  `{"session":{"origin":"P2_2","state":"active","mode":"virtual"},"recovery":{"entry":"observe","reference":"P"}}`,
-			want: "recovery entry=observe ref=P2_2",
-		},
-		{
-			name:       "observe P request observation error keeps request ref",
-			raw:        `{"operation_id":"P20_1","observation":{"status":"failed","error":{"code":"hierarchy_unavailable","message":"x"}},"recovery":{"entry":"observe","reference":"P"}}`,
-			requestRef: "P20_1",
-			want:       "recovery entry=observe ref=P20_1",
-		},
-		{
-			name: "observe P observation error resolves operation",
-			raw:  `{"operation_id":"P20_2","observation":{"status":"failed","error":{"code":"hierarchy_unavailable","message":"x"}},"recovery":{"entry":"observe","reference":"P"}}`,
-			want: "recovery entry=observe ref=P20_2",
-		},
-		{
-			name: "wait_for observation error uses operation",
-			raw: `{"operation_id":"P21_3","observation":{"status":"failed","error":{"code":"hierarchy_unavailable","message":"x"}},` +
-				`"wait":{"trigger":"timeout","elapsed_ms":100},"recovery":{"entry":"observe","reference":"P"}}`,
-			want: "recovery entry=observe ref=P21_3",
-		},
-		{
-			name: "observe P post observation failure",
-			raw:  `{"operation_id":"P21_1","recovery":{"entry":"observe","reference":"P","cause":"post_observation_failed"}}`,
-			want: "recovery entry=observe ref=P21_1",
-		},
-		{
-			name: "observe P uncertain",
-			raw:  `{"operation_id":"P21_2","outcome":"uncertain","recovery":{"entry":"observe","reference":"P"}}`,
-			want: "recovery entry=observe ref=P21_2",
-		},
-		{
-			name: "observe P partial outranks session origin",
-			raw: `{"operation_id":"P21_4","outcome":"partial",` +
-				`"text_input":{"write":"executed","submit":"not_executed"},` +
-				`"session":{"origin":"P2_2","state":"active","mode":"virtual"},` +
-				`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`,
-			want: "recovery entry=observe ref=P21_4",
-		},
-		{
-			name: "observe P partial without ready observation",
-			raw: `{"operation_id":"P21_5","outcome":"partial",` +
-				`"error":{"code":"text_submit_not_executed","message":"写入已确认，提交未派发"},` +
-				`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`,
-			want: "recovery entry=observe ref=P21_5",
-		},
-		{
-			name: "observe P partial without operation id falls back",
-			raw:  `{"outcome":"partial","recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`,
-			want: "recovery entry=observe ref=P",
-		},
-		{
-			name: "red line 2 observation not found falls back",
-			raw:  `{"operation_id":"P22_1","error":{"code":"observation_not_found","message":"x"},"recovery":{"entry":"observe","reference":"P"}}`,
-			want: "recovery entry=observe ref=P",
-		},
-		{
-			name: "red line 2 no ready observation falls back",
-			raw:  `{"operation_id":"P22_2","error":{"code":"no_ready_observation","message":"x"},"recovery":{"entry":"observe","reference":"P"}}`,
-			want: "recovery entry=observe ref=P",
-		},
-		{
-			name: "red line 2 content unavailable falls back",
-			raw:  `{"operation_id":"P22_3","error":{"code":"content_unavailable","message":"x"},"recovery":{"entry":"observe","reference":"P"}}`,
-			want: "recovery entry=observe ref=P",
-		},
-		{
-			name: "end P start error details",
-			raw:  `{"error":{"code":"session_exists","message":"x","details":{"start_operation_id":"P30_1"}},"recovery":{"entry":"end","reference":"P"}}`,
-			want: "recovery entry=end ref=P30_1",
-		},
-		{
-			name: "end P session origin",
-			raw:  `{"session":{"origin":"P31_1","state":"ended","mode":"virtual"},"recovery":{"entry":"end","reference":"P"}}`,
-			want: "recovery entry=end ref=P31_1",
-		},
-		{
-			name: "end P start operation",
-			raw:  `{"start_operation_id":"P32_1","recovery":{"entry":"end","reference":"P"}}`,
-			want: "recovery entry=end ref=P32_1",
-		},
-		{
-			name:       "end P request ref",
-			raw:        `{"recovery":{"entry":"end","reference":"P"}}`,
-			requestRef: "P33_1",
-			want:       "recovery entry=end ref=P33_1",
-		},
-		{
-			name: "red line 3 session ended without session falls back",
-			raw:  `{"operation_id":"P34_1","error":{"code":"session_ended","message":"x"},"recovery":{"entry":"end","reference":"P"}}`,
-			want: "recovery entry=end ref=P",
-		},
-		{
-			name: "red line 3 control revoked falls back",
-			raw:  `{"operation_id":"P34_2","error":{"code":"control_revoked","message":"x"},"recovery":{"entry":"end","reference":"P"}}`,
-			want: "recovery entry=end ref=P",
-		},
-		{
-			name: "none reference is stable",
-			raw:  `{"operation_id":"P35_1","recovery":{"entry":"user","reference":"none"}}`,
-			want: "recovery entry=user ref=none",
+			name: "message with backslash",
+			rec:  protocol.RecoveryCheckMessage(`Check path C:\temp\a before continuing.`),
+			want: `recovery check "Check path C:\\temp\\a before continuing."`,
 		},
 	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			text, err := encodeResultText([]byte(testCase.raw), true, testCase.requestRef)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := jsonv2.Marshal(&protocol.Result{
+				OperationID: "P123",
+				Outcome:     "uncertain",
+				Recovery:    tc.rec,
+			})
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("marshal result: %v", err)
 			}
-			requireTestContains(t, text, testCase.want)
+			text := assertResultTextProjection(t, raw, true, "P999")
+			requireTestContains(t, text, "\n"+tc.want+"\n")
+			requireTestNotContains(t, text, "json v1")
+			for _, legacy := range []string{"entry=", "ref=", "input=", "cause="} {
+				requireTestNotContains(t, text, legacy)
+			}
 		})
 	}
 }
 
-// TestRecoveryReferenceNeverRewritesStructuredJSON proves the exact ref is a
-// text-only projection: the canonical structured result keeps O/P/none.
-func TestRecoveryReferenceNeverRewritesStructuredJSON(t *testing.T) {
+func TestRecoveryV4UnorderedInputRendersCanonicalOrder(t *testing.T) {
+	raw := []byte(`{"operation_id":"P123","recovery":{"message":"Check tasks.","call":{"arguments":{"scope":"primary","reference":"P123","kind":"list"},"tool":"app"},"action":"check"}}`)
+	text, err := encodeResultText(raw, false, "")
+	if err != nil {
+		t.Fatalf("encodeResultText: %v", err)
+	}
+	want := `recovery check app({"kind":"list","reference":"P123","scope":"primary"}) "Check tasks."`
+	requireTestContains(t, text, "\n"+want+"\n")
+	requireTestNotContains(t, text, "json v1")
+}
+
+func TestRecoveryV4RejectsInvalidAndLegacyJSON(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"legacy observe", `{"recovery":{"entry":"observe","reference":"P"}}`},
+		{"legacy retry", `{"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`},
+		{"legacy status with cause", `{"recovery":{"entry":"status","reference":"P","cause":"running"}}`},
+		{"explicit null", `{"recovery":null}`},
+		{"empty object", `{"recovery":{}}`},
+		{"unknown field", `{"recovery":{"action":"stop","extra":true}}`},
+		{"case variant field", `{"recovery":{"Action":"stop"}}`},
+		{"bare check", `{"recovery":{"action":"check"}}`},
+		{"retry with message", `{"recovery":{"action":"retry","message":"Retry now."}}`},
+		{"user with call", `{"recovery":{"action":"user","call":{"tool":"status","arguments":{}},"message":"Ask user."}}`},
+		{"disallowed tool act", `{"recovery":{"action":"check","call":{"tool":"act","arguments":{"reference":"O1"}}}}`},
+		{"bare P reference", `{"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"P"}}}}`},
+		{"wrong self wait_ms", `{"recovery":{"action":"check","call":{"tool":"status","arguments":{"wait_ms":5000}}}}`},
+		{"wrong op wait_ms", `{"recovery":{"action":"check","call":{"tool":"status","arguments":{"reference":"P1","wait_ms":3000}}}}`},
+		{"invalid scope", `{"recovery":{"action":"check","call":{"tool":"app","arguments":{"kind":"list","reference":"P1","scope":"all"}}}}`},
+		{"non-ASCII message", `{"recovery":{"action":"user","message":"请解锁设备"}}`},
+		{"overlong message", `{"recovery":{"action":"check","message":"` + strings.Repeat("a", protocol.MaxRecoveryMessageBytes+1) + `"}}`},
+		{"leading space message", `{"recovery":{"action":"check","message":" Leading space."}}`},
+		{"null call", `{"recovery":{"action":"check","call":null,"message":"Check."}}`},
+		{"null message", `{"recovery":{"action":"stop","message":null}}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text, err := encodeResultText([]byte(tc.raw), true, "P999")
+			if err != nil {
+				t.Fatalf("encodeResultText unexpected error: %v", err)
+			}
+			for _, line := range strings.Split(text, "\n") {
+				if strings.HasPrefix(line, "recovery ") {
+					t.Fatalf("invalid recovery rendered as trusted line %q\n%s", line, text)
+				}
+			}
+			requireTestContains(t, text, `json v1 path="/recovery"`)
+		})
+	}
+}
+
+func TestRenderRecoveryV4DirectRejectsDuplicateAndTrailing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"duplicate action", `{"action":"stop","action":"retry"}`},
+		{"duplicate argument key", `{"action":"check","call":{"tool":"observe","arguments":{"reference":"P1","reference":"P2"}}}`},
+		{"trailing JSON", `{"action":"stop"}{"action":"retry"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &resultV4Writer{}
+			if renderRecoveryV4(w, []byte(tc.raw)) {
+				t.Fatalf("renderRecoveryV4 accepted %s: %q", tc.name, w.String())
+			}
+		})
+	}
+}
+
+func TestRecoveryModeParity(t *testing.T) {
+	rec := protocol.RecoveryCheckCall(
+		protocol.RecoveryCallStatusOpWait("P7391_2"),
+		`Check "P7391_2" before repeating.`,
+	)
 	result := &protocol.Result{
 		OperationID: "P7391_2",
 		Outcome:     "uncertain",
-		Recovery: &protocol.Recovery{
-			Entry:     protocol.RecoveryEntryStatus,
-			Reference: protocol.RecoveryReferenceP,
-		},
+		Recovery:    rec,
 	}
 	execution := &execution{result: result, requestRef: "P7391_1"}
 	canonical, err := canonicalResult(execution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded map[string]any
-	if err := json.Unmarshal(canonical, &decoded); err != nil {
+
+	textMode := projectExecution(execution, "status", ResultModeText)
+	bothMode := projectExecution(execution, "status", ResultModeBoth)
+	structuredMode := projectExecution(execution, "status", ResultModeStructured)
+
+	wantLine := `recovery check status({"reference":"P7391_2","wait_ms":5000}) "Check \"P7391_2\" before repeating."`
+	textOnly := testTextContent(t, textMode)
+	bothText := testTextContent(t, bothMode)
+	if textOnly != bothText {
+		t.Fatalf("text and both mode texts differ:\ntext:\n%s\nboth:\n%s", textOnly, bothText)
+	}
+	requireTestContains(t, textOnly, "\n"+wantLine+"\n")
+	requireTestNotContains(t, textOnly, "json v1")
+	for _, legacy := range []string{"entry=", "ref=", "input=", "cause="} {
+		requireTestNotContains(t, textOnly, legacy)
+	}
+
+	decoded, _, err := decodeResultText(t, textOnly)
+	if err != nil {
+		t.Fatalf("decodeResultText: %v\n%s", err, textOnly)
+	}
+	var canonicalMap map[string]any
+	if err := json.Unmarshal(canonical, &canonicalMap); err != nil {
 		t.Fatal(err)
 	}
-	recovery, _ := decoded["recovery"].(map[string]any)
-	if recovery["reference"] != "P" {
-		t.Fatalf("structured recovery.reference changed: %#v", recovery)
+	if !sameJSONValue(canonicalMap["recovery"], decoded["recovery"]) {
+		t.Fatalf("text recovery != structured recovery:\ntext: %#v\njson: %#v", decoded["recovery"], canonicalMap["recovery"])
 	}
-	text := testTextContent(t, projectExecution(execution, "status", ResultModeBoth))
-	requireTestContains(t, text, "recovery entry=status ref=P7391_2")
-	if result.Recovery.Reference != protocol.RecoveryReferenceP {
-		t.Fatal("projection mutated the source result")
+
+	for name, sc := range map[string]any{
+		"both":       bothMode.StructuredContent,
+		"structured": structuredMode.StructuredContent,
+	} {
+		encoded, err := json.Marshal(sc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(encoded, &m); err != nil {
+			t.Fatal(err)
+		}
+		if !sameJSONValue(canonicalMap["recovery"], m["recovery"]) {
+			t.Fatalf("%s structured recovery mismatch: %#v vs %#v", name, m["recovery"], canonicalMap["recovery"])
+		}
+	}
+
+	// Ensure projection never mutates the source Result.
+	if result.Recovery.Action != protocol.RecoveryActionCheck ||
+		result.Recovery.Call == nil ||
+		result.Recovery.Call.Arguments.Reference != "P7391_2" {
+		t.Fatalf("projection mutated source recovery: %+v", result.Recovery)
+	}
+}
+
+func TestDecodeResultV4RecoveryLineRejectsMalformed(t *testing.T) {
+	cases := []string{
+		"recovery ",
+		"recovery retry ",
+		"recovery  retry",
+		`recovery entry=observe ref=P1`,
+		`recovery check status({"wait_ms":3000,"reference":"P1"})`,
+		`recovery check status( {"wait_ms":3000})`,
+		`recovery check status({"wait_ms":3000} )`,
+		`recovery check status({"wait_ms":3000})  "extra space"`,
+		`recovery check status({"wait_ms":3000}) "ok" extra`,
+		`recovery check`,
+		`recovery retry "nope"`,
+		`recovery user status({}) "nope"`,
+	}
+	for _, line := range cases {
+		err := decodeResultV4RecoveryLine(line, func(string, any) error { return nil })
+		if err == nil {
+			t.Errorf("decodeResultV4RecoveryLine accepted malformed line %q", line)
+		}
 	}
 }
 
@@ -345,18 +314,5 @@ func TestPrepareCallRequestRef(t *testing.T) {
 		if call.requestRef != "" {
 			t.Fatalf("%s requestRef = %q, want empty", tool, call.requestRef)
 		}
-	}
-}
-
-// TestRecoveryRefFallsBackForMalformedToken guards the resultToken rule: an
-// invalid exact ref must not be emitted as a bare token.
-func TestRecoveryRefFallsBackForMalformedToken(t *testing.T) {
-	raw := []byte(`{"recovery":{"entry":"retry","reference":"O"}}`)
-	text, err := encodeResultText(raw, true, "O bad")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text, "recovery entry=retry ref=O\n") {
-		t.Fatalf("invalid request ref leaked:\n%s", text)
 	}
 }

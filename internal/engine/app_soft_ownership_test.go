@@ -245,9 +245,10 @@ func TestAppOpenB2PrimaryForegroundRefusals(t *testing.T) {
 			t.Fatalf("app open: %v", apiErr)
 		}
 		if result.Error == nil || result.Error.Code != protocol.CodeOpenPrimaryForeground ||
-			result.Outcome != OutcomeNotExecuted || result.Recovery != nil {
+			result.Outcome != OutcomeNotExecuted {
 			t.Fatalf("primary foreground protection: %+v", result)
 		}
+		requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgAppOpenPrimaryForeground)
 		if ids, _ := result.Error.Details["task_ids"].([]int); len(ids) != 1 || ids[0] != 213 {
 			t.Fatalf("task ids=%+v", result.Error.Details)
 		}
@@ -279,11 +280,10 @@ func TestAppOpenB2PrimaryForegroundRefusals(t *testing.T) {
 			t.Fatalf("app open: %v", apiErr)
 		}
 		if result.Error == nil || result.Error.Code != protocol.CodeForegroundUnknown ||
-			result.Outcome != OutcomeNotExecuted || result.Recovery == nil ||
-			result.Recovery.Entry != protocol.RecoveryEntryRetry ||
-			result.Recovery.Reference != protocol.RecoveryReferenceO {
+			result.Outcome != OutcomeNotExecuted {
 			t.Fatalf("unknown foreground protection: %+v", result)
 		}
+		requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgAppOpenForegroundUnknown)
 		h.engine.mu.Lock()
 		ready := h.engine.observations[first.Observation.ID].Status == ObservationReady
 		h.engine.mu.Unlock()
@@ -449,11 +449,12 @@ func TestEndRefusesBorrowedUntilAllowed(t *testing.T) {
 		t.Fatalf("end: %v", apiErr)
 	}
 	if refused.Error == nil || refused.Error.Code != protocol.CodeEndBorrowed ||
-		refused.Outcome != OutcomeNotExecuted || refused.Cleanup != nil || refused.Recovery != nil ||
+		refused.Outcome != OutcomeNotExecuted || refused.Cleanup != nil ||
 		refused.Phase != "admission" ||
 		!refused.IncludeSession || refused.Session == nil || refused.Session.State != SessionActive {
 		t.Fatalf("borrowed refusal=%+v", refused)
 	}
+	requireRecoveryAction(t, refused, protocol.RecoveryActionUser, msgEndBorrowedUser)
 	if ids, _ := refused.Error.Details["task_ids"].([]int); len(ids) != 1 || ids[0] != 61 {
 		t.Fatalf("borrowed task ids=%+v", refused.Error.Details)
 	}

@@ -407,7 +407,7 @@ func TestActCoordinatePointKeepsObservationWhenProofFails(t *testing.T) {
 		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 	})
 	requireNotExecuted(t, first, protocol.CodeTargetChanged)
-	requireRecovery(t, first, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO, protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, first, protocol.RecoveryActionRevise, msgActLocateInNewObs)
 
 	second, apiErr := h.engine.Act(context.Background(), "agent", "", &protocol.ActRequest{
 		Reference: start.Observation.ID,
@@ -458,7 +458,7 @@ func TestActCoordinatePointRejectsChangedTextFocusPoint(t *testing.T) {
 		Type: "text", Target: &protocol.Target{X: 500, Y: 350}, Text: "hello",
 	})
 	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO, protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActLocateInNewObs)
 	if len(h.device.taps) != 0 {
 		t.Fatalf("focus tap was dispatched: %v", h.device.taps)
 	}

@@ -87,8 +87,7 @@ func TestActRevalidationDeliversFreshObservation(t *testing.T) {
 	if result.Observation.Tree.Delta.Base != start.Observation.ID {
 		t.Fatalf("delta base = %q, want %q", result.Observation.Tree.Delta.Base, start.Observation.ID)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActLocateInNewObs)
 	if status := observationStatus(h, start.Observation.ID); status != ObservationRetired {
 		t.Fatalf("failed observation status = %q, want retired", status)
 	}
@@ -146,8 +145,7 @@ func TestActRevalidationDeliveryUsesFullForDeltaReference(t *testing.T) {
 	if result.Observation.Tree.Full == nil {
 		t.Fatalf("delivered tree = %+v, want full for a delta reference", result.Observation.Tree)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActLocateInNewObs)
 }
 
 // TestActRevalidationDeliveryUsesOnlyClaimedFull proves a rejected act that
@@ -213,8 +211,7 @@ func TestActRevalidationSkipsDeliveryForUnreadableForeground(t *testing.T) {
 	if result.Observation != nil {
 		t.Fatalf("unreadable foreground still delivered an observation: %+v", result.Observation)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRetired, "")
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), "")
 }
 
 // TestActRevalidationDeliveryReverseControl is T16: with the delivery seam
@@ -251,8 +248,7 @@ func TestActRevalidationDeliveryReverseControl(t *testing.T) {
 			t.Fatalf("disabled delivery still produced %s: %v", key, result.Error.Details)
 		}
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRetired, "")
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), "")
 }
 
 // otherPackageCaptureStep keeps the page but reports another foreground package,
@@ -296,8 +292,7 @@ func TestActRevalidationDeliversOnForegroundChange(t *testing.T) {
 		result.Observation.Tree.Delta.Base != start.Observation.ID {
 		t.Fatalf("delivered tree = %+v, want a delta against the failed observation", result.Observation.Tree)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActLocateInNewObs)
 }
 
 // TestActRevalidationDeliveryRespectsRevocation is T18: the delivery shares the
@@ -345,8 +340,7 @@ func TestActDuplicateAfterDeliveryDoesNotPromiseTheObservation(t *testing.T) {
 	h.device.scriptCaptures(markerCapture("OK-changed"))
 	request := h.tapRefRequest(t, start.Observation.ID, button.Ref)
 	first := h.actWith(t, "Pdup", request)
-	requireRecovery(t, first, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, first, protocol.RecoveryActionRevise, msgActLocateInNewObs)
 
 	replay, apiErr := h.engine.Act(context.Background(), "agent", "Pdup", request)
 	if apiErr != nil {
@@ -355,8 +349,7 @@ func TestActDuplicateAfterDeliveryDoesNotPromiseTheObservation(t *testing.T) {
 	if replay.Observation != nil {
 		t.Fatalf("replayed view carried an observation: %+v", replay.Observation)
 	}
-	requireRecovery(t, replay, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRetired, "")
+	requireRecoveryAction(t, replay, protocol.RecoveryActionRevise, msgActLocateInLatestObs)
 	if len(h.device.taps) != 0 {
 		t.Fatalf("duplicate dispatch: %v", h.device.taps)
 	}
@@ -378,15 +371,13 @@ func TestActDuplicateKeepsStaticRetry(t *testing.T) {
 		t.Fatalf("act rejected at admission: %v", apiErr)
 	}
 	requireNotExecuted(t, first, protocol.CodeAmbiguousPoint)
-	requireRecovery(t, first, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, first, protocol.RecoveryActionRevise, msgActTapAmbiguousPoint)
 
 	replay, apiErr := h.engine.Act(context.Background(), "agent", "Pstatic", request)
 	if apiErr != nil {
 		t.Fatalf("duplicate act rejected: %v", apiErr)
 	}
-	requireRecovery(t, replay, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, replay, protocol.RecoveryActionRevise, msgActTapAmbiguousPoint)
 	if len(h.device.taps) != 0 {
 		t.Fatalf("duplicate dispatch: %v", h.device.taps)
 	}
@@ -410,8 +401,7 @@ func TestActRevalidationSkipsDeliveryWithoutFrame(t *testing.T) {
 		if result.Observation != nil {
 			t.Fatalf("unreadable hierarchy still delivered an observation: %+v", result.Observation)
 		}
-		requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-			protocol.RecoveryInputRetired, "")
+		requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), "")
 	})
 
 	t.Run("display", func(t *testing.T) {
@@ -428,7 +418,6 @@ func TestActRevalidationSkipsDeliveryWithoutFrame(t *testing.T) {
 		if result.Observation != nil {
 			t.Fatalf("missing display still delivered an observation: %+v", result.Observation)
 		}
-		requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-			protocol.RecoveryInputRetired, "")
+		requireRecoveryCall(t, result, protocol.RecoveryCallStatusSelf(), "")
 	})
 }

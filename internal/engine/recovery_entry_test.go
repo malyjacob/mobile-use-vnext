@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -10,23 +11,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// recovery test helpers shared by the tool tests. They pin the whole object,
-// not just the entry: an entry without its reference and input state is not a
-// usable next step.
+// Shared exact recovery assertion helpers for engine integration tests.
+// Every helper pins the complete Recovery object (action, call, message).
 
 func recoveryOf(result *protocol.Result) *protocol.Recovery {
 	if result == nil {
 		return nil
 	}
 	return result.Recovery
-}
-
-func recoveryIs(r *protocol.Recovery, entry, reference, inputState, cause string) bool {
-	return r != nil && r.Entry == entry && r.Reference == reference &&
-		r.InputState == inputState && r.Cause == cause
 }
 
 func requireNoRecovery(t *testing.T, result *protocol.Result) {
@@ -36,522 +32,208 @@ func requireNoRecovery(t *testing.T, result *protocol.Result) {
 	}
 }
 
-func requireRecovery(t *testing.T, result *protocol.Result, entry, reference, inputState, cause string) {
+func requireRecoveryEqual(t *testing.T, result *protocol.Result, want *protocol.Recovery) {
 	t.Helper()
-	r := recoveryOf(result)
-	if r == nil {
-		t.Fatalf("recovery = nil, want entry=%s reference=%s input_state=%q cause=%q",
-			entry, reference, inputState, cause)
-	}
-	if !recoveryIs(r, entry, reference, inputState, cause) {
-		t.Fatalf("recovery = %+v, want entry=%s reference=%s input_state=%q cause=%q",
-			r, entry, reference, inputState, cause)
+	got := recoveryOf(result)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("recovery = %+v, want %+v", got, want)
 	}
 }
 
-func wantRecovery(entry, reference, inputState, cause string) *protocol.Recovery {
-	return &protocol.Recovery{Entry: entry, Reference: reference, InputState: inputState, Cause: cause}
+func requireRecoveryAction(t *testing.T, result *protocol.Result, action, message string) {
+	t.Helper()
+	want := &protocol.Recovery{Action: action, Message: message}
+	requireRecoveryEqual(t, result, want)
 }
 
-// planCase is one fact combination that a former `next` write point could
-// produce, together with its complete expected projection.
-type planCase struct {
-	name string
-	in   recoveryInput
-	want *protocol.Recovery
+func requireRecoveryCall(t *testing.T, result *protocol.Result, call *protocol.RecoveryCall, message string) {
+	t.Helper()
+	want := &protocol.Recovery{
+		Action:  protocol.RecoveryActionCheck,
+		Call:    call,
+		Message: message,
+	}
+	requireRecoveryEqual(t, result, want)
 }
 
-// recoveryCases enumerates every tool path that used to write `next`, by fact
-// combination rather than by code constant: the same code on a different path
-// (pre-claim vs post-claim, O vs P reference) has a different next step.
-func recoveryCases() []planCase {
-	const (
-		o    = protocol.RecoveryReferenceO
-		p    = protocol.RecoveryReferenceP
-		none = protocol.RecoveryReferenceNone
-
-		eff     = protocol.RecoveryInputEffective
-		expired = protocol.RecoveryInputExpired
-		revoked = protocol.RecoveryInputRevoked
-		claimed = protocol.RecoveryInputClaimed
-		retired = protocol.RecoveryInputRetired
-
-		postObs     = protocol.RecoveryCausePostObservationFailed
-		execRevoked = protocol.RecoveryCauseExecutedRevoked
-		cleanup     = protocol.RecoveryCauseCleanupPending
-		running     = protocol.RecoveryCauseRunning
-	)
-	notExecuted := OutcomeNotExecuted
-	uncertain := OutcomeUncertain
-	executed := OutcomeExecuted
-
-	act := func(code, phase, outcome string, isClaimed bool, input string) recoveryInput {
-		return recoveryInput{Tool: "act", Reference: o, Code: code, Phase: phase,
-			Outcome: outcome, Claimed: isClaimed, InputState: input}
-	}
-	openApp := func(code, phase, outcome string, isClaimed bool, input string) recoveryInput {
-		return recoveryInput{Tool: "app", AppKind: protocol.AppKindOpen, Reference: o, Code: code, Phase: phase,
-			Outcome: outcome, Claimed: isClaimed, InputState: input}
-	}
-	appUncertain := func(kind, code, input string) recoveryInput {
-		return recoveryInput{Tool: "app", AppKind: kind, Reference: o, Code: code, Phase: "dispatch",
-			Outcome: uncertain, Claimed: true, InputState: input}
-	}
-	appBusy := func(kind, input string) recoveryInput {
-		return recoveryInput{Tool: "app", AppKind: kind, Reference: o,
-			Code: protocol.CodeTaskLifecycleBusy, Phase: "admission",
-			Outcome: notExecuted, Claimed: false, InputState: input}
-	}
-
-	return []planCase{
-		// act: session lifecycle.
-		{"act session ended", act(protocol.CodeSessionEnded, "admission", notExecuted, false, revoked),
-			wantRecovery(protocol.RecoveryEntryEnd, p, revoked, "")},
-		{"act session expired", act(protocol.CodeSessionExpired, "admission", notExecuted, false, revoked),
-			wantRecovery(protocol.RecoveryEntryEnd, p, revoked, "")},
-		{"act claim revoked", act(protocol.CodeStopped, "claim", notExecuted, false, revoked),
-			wantRecovery(protocol.RecoveryEntryEnd, p, revoked, "")},
-		// act: the observation this request referenced is unknown or dead.
-		{"act observation not found", act(protocol.CodeObservationGone, "admission", notExecuted, false, ""),
-			wantRecovery(protocol.RecoveryEntryObserve, p, "", "")},
-		{"act observation retired", act(protocol.CodeObservationRetired, "admission", notExecuted, false, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act observation claimed", act(protocol.CodeObservationClaimed, "admission", notExecuted, false, claimed),
-			wantRecovery(protocol.RecoveryEntryObserve, p, claimed, "")},
-		{"act observation expired", act(protocol.CodeObservationExpired, "admission", notExecuted, false, expired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, expired, "")},
-		{"act no ready observation", act(protocol.CodeNoReadyObservation, "admission", notExecuted, false, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		// act: static rejections. Nothing was claimed or dispatched.
-		{"act node not found static", act(protocol.CodeNodeNotFound, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"act node disabled", act(protocol.CodeNodeDisabled, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"act unsupported node action", act(protocol.CodeNodeUnsupported, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"act invalid coordinates", act(protocol.CodeInvalidCoordinates, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"act ambiguous point", act(protocol.CodeAmbiguousPoint, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"act unsupported key", act(protocol.CodeInvalidKey, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"act invalid request static", act(protocol.CodeInvalidRequest, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"act text target static", act(protocol.CodeTextTargetUnknown, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		// act: device busy before the claim still leaves the O usable.
-		{"act device busy", act(protocol.CodeDeviceBusy, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryStatus, p, eff, "")},
-		// act: post-claim capture and freshness failures.
-		{"act display unavailable", act(protocol.CodeDisplayUnavailable, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act hierarchy unavailable", act(protocol.CodeHierarchyFailed, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act stale screen", act(protocol.CodeStaleScreen, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act tree too large", act(protocol.CodeTreeTooLarge, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act control ui", act(protocol.CodeControlUI, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act target changed", act(protocol.CodeTargetChanged, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act target changed delivered", recoveryInput{Tool: "act", Reference: o,
-			Code: protocol.CodeTargetChanged, Phase: "revalidate", Outcome: notExecuted,
-			Claimed: true, Delivered: true, InputState: eff},
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"act delivered but uncertain", recoveryInput{Tool: "act", Reference: o,
-			Code: protocol.CodeTargetChanged, Phase: "dispatch", Outcome: uncertain,
-			Claimed: true, Delivered: true, InputState: retired},
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act foreground changed", act(protocol.CodeForegroundChanged, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act foreground unknown", act(protocol.CodeForegroundUnknown, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act node not found post claim", act(protocol.CodeNodeNotFound, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act unsupported operation post claim", act(protocol.CodeInvalidRequest, "dispatch", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		// act: dispatched but unconfirmed.
-		{"act action uncertain", act(protocol.CodeActionUnknown, "dispatch", uncertain, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act text target uncertain", act(protocol.CodeTextTargetUnknown, "dispatch", uncertain, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"act text result uncertain", act(protocol.CodeTextResultUnknown, "dispatch", uncertain, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		// act: degraded successes.
-		{"act post observation failed", act("", "post_observation_failed", executed, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, postObs)},
-		{"act executed revoked", act("", "executed_revoked", executed, true, retired),
-			wantRecovery(protocol.RecoveryEntryStatus, p, revoked, execRevoked)},
-		{"act success", act("", "finished", executed, true, ""), nil},
-
-		// open_app: pre-claim rejections.
-		{"open_app missing app", openApp(protocol.CodeInvalidRequest, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"open_app launcher unresolved", openApp(protocol.CodeDeviceUnavailable, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"open_app task list unreadable", openApp(protocol.CodeDeviceUnavailable, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"open_app app not found", openApp(protocol.CodeAppNotFound, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryUser, none, eff, "")},
-		{"open_app control ui static", openApp(protocol.CodeControlUI, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		{"open_app primary foreground protected", openApp(protocol.CodeOpenPrimaryForeground, "admission", notExecuted, false, eff), nil},
-		{"open_app primary foreground unknown", openApp(protocol.CodeForegroundUnknown, "admission", notExecuted, false, eff),
-			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
-		// open_app: post-claim stages.
-		{"open_app display unavailable", openApp(protocol.CodeDisplayUnavailable, "revalidate", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"open_app launch failed", openApp(protocol.CodeAppLaunchFailed, "dispatch", notExecuted, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"open_app task focus uncertain", openApp(protocol.CodeTaskFocus, "dispatch", uncertain, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"open_app launch uncertain", openApp(protocol.CodeAppLaunchUnknown, "dispatch", uncertain, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"open_app moved", openApp(protocol.CodeAppMoved, "dispatch", uncertain, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"open_app post observation failed", openApp("", "post_observation_failed", executed, true, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, postObs)},
-		{"open_app executed revoked", openApp("", "executed_revoked", executed, true, retired),
-			wantRecovery(protocol.RecoveryEntryStatus, p, revoked, execRevoked)},
-		{"open_app success", openApp("", "finished", executed, true, ""), nil},
-
-		// app mutations: every finished-but-unconfirmed kind converges on one
-		// new observation. A status step here would replay the same projection
-		// from status(P) forever, so the old observation's input authority is
-		// always reported as retired.
-		{"app claim uncertain", appUncertain(protocol.AppKindClaim, protocol.CodeTaskMoveUnconfirmed, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"app handoff uncertain", appUncertain(protocol.AppKindHandoff, protocol.CodeTaskMoveUnconfirmed, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"app close uncertain", appUncertain(protocol.AppKindClose, protocol.CodeAppTaskUnconfirmed, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"app kill uncertain", appUncertain(protocol.AppKindKill, protocol.CodeKillUnconfirmed, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"app open uncertain", appUncertain(protocol.AppKindOpen, protocol.CodeAppLaunchUnknown, retired),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"app uncertain without input state", appUncertain(protocol.AppKindOpen, protocol.CodeAppLaunchUnknown, ""),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"app uncertain with effective input", appUncertain(protocol.AppKindKill, protocol.CodeKillUnconfirmed, eff),
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		// Reverse control: a task still owned by an earlier transfer is a
-		// pre-dispatch refusal with a bounded status step, and it forwards the
-		// referenced observation's usability unchanged.
-		{"app task lifecycle busy", appBusy(protocol.AppKindClaim, eff),
-			wantRecovery(protocol.RecoveryEntryStatus, p, eff, "")},
-		{"app task lifecycle busy retired", appBusy(protocol.AppKindKill, retired),
-			wantRecovery(protocol.RecoveryEntryStatus, p, retired, "")},
-		{"app task lifecycle busy without input state", appBusy(protocol.AppKindClose, ""),
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-
-		// observe: the O is read, never claimed.
-		{"observe session ended", recoveryInput{Tool: "observe", Reference: o, Code: protocol.CodeSessionEnded,
-			InputState: revoked}, wantRecovery(protocol.RecoveryEntryEnd, p, revoked, "")},
-		{"observe session ended P", recoveryInput{Tool: "observe", Reference: p, Code: protocol.CodeSessionEnded},
-			wantRecovery(protocol.RecoveryEntryEnd, p, "", "")},
-		{"observe request closed", recoveryInput{Tool: "observe", Reference: p, Code: protocol.CodeRequestClosed},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"observe operation unknown", recoveryInput{Tool: "observe", Reference: p, Code: protocol.CodeOperationUnknown},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"observe reference no session", recoveryInput{Tool: "observe", Reference: p, Code: protocol.CodeReferenceNoSession},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"observe observation not found", recoveryInput{Tool: "observe", Reference: o, Code: protocol.CodeObservationGone},
-			wantRecovery(protocol.RecoveryEntryObserve, p, "", "")},
-		{"observe hierarchy unavailable", recoveryInput{Tool: "observe", Reference: o, Code: protocol.CodeHierarchyFailed},
-			wantRecovery(protocol.RecoveryEntryObserve, p, "", "")},
-		{"observe display unavailable", recoveryInput{Tool: "observe", Reference: o, Code: protocol.CodeDisplayUnavailable},
-			wantRecovery(protocol.RecoveryEntryObserve, p, "", "")},
-		{"observe stale screen", recoveryInput{Tool: "observe", Reference: o, Code: protocol.CodeStaleScreen},
-			wantRecovery(protocol.RecoveryEntryObserve, p, "", "")},
-		{"observe tree too large", recoveryInput{Tool: "observe", Reference: o, Code: protocol.CodeTreeTooLarge},
-			wantRecovery(protocol.RecoveryEntryObserve, p, "", "")},
-		{"observe content unavailable", recoveryInput{Tool: "observe", Reference: o, Code: protocol.CodeContentUnavailable,
-			InputState: retired}, wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"observe success", recoveryInput{Tool: "observe", Reference: o, Phase: "finished"}, nil},
-		{"inspect oversized", recoveryInput{Tool: "inspect", Reference: o, Code: protocol.CodeInspectionTooLarge}, nil},
-
-		// start: lifecycle and admission.
-		{"start session exists", recoveryInput{Tool: "start", Code: protocol.CodeSessionExists},
-			wantRecovery(protocol.RecoveryEntryEnd, p, "", "")},
-		{"start display create failed", recoveryInput{Tool: "start", Code: protocol.CodeDisplayCreate, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryUser, none, "", "")},
-		{"start mode not selected", recoveryInput{Tool: "start", Code: protocol.CodeModeNotSelected, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryUser, none, "", "")},
-		{"start control unavailable", recoveryInput{Tool: "start", Code: protocol.CodeControlUnavailable, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryUser, none, "", "")},
-		{"start device locked", recoveryInput{Tool: "start", Code: protocol.CodeDeviceLocked, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryUser, none, "", "")},
-		{"start device not interactive", recoveryInput{Tool: "start", Code: protocol.CodeDeviceNotAwake, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryUser, none, "", "")},
-		{"start display unavailable", recoveryInput{Tool: "start", Code: protocol.CodeDisplayUnavailable, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryUser, none, "", "")},
-		{"start device busy", recoveryInput{Tool: "start", Code: protocol.CodeDeviceBusy, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"start recovering", recoveryInput{Tool: "start", Code: protocol.CodeRecovering, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"start cleanup unconfirmed", recoveryInput{Tool: "start", Code: protocol.CodeCleanupUnconfirmed, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"start ledger unavailable", recoveryInput{Tool: "start", Code: "ledger_unavailable", Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"start first observation active", recoveryInput{Tool: "start", Phase: "first_observation_failed",
-			Outcome: executed, InputState: retired}, wantRecovery(protocol.RecoveryEntryObserve, p, retired, postObs)},
-		{"start first observation revoked", recoveryInput{Tool: "start", Phase: "first_observation_failed",
-			Outcome: executed, InputState: revoked}, wantRecovery(protocol.RecoveryEntryStatus, p, revoked, cleanup)},
-		{"start revoked cleanup pending", recoveryInput{Tool: "start", Code: protocol.CodeStopped, Outcome: notExecuted,
-			InputState: revoked, Cleanup: protocol.CleanupPending}, wantRecovery(protocol.RecoveryEntryStatus, p, revoked, "")},
-		{"start revoked cleanup complete", recoveryInput{Tool: "start", Code: protocol.CodeStopped, Outcome: notExecuted,
-			InputState: revoked, Cleanup: protocol.CleanupComplete}, wantRecovery(protocol.RecoveryEntryEnd, p, revoked, "")},
-		{"start success", recoveryInput{Tool: "start", Phase: "active", Outcome: executed}, nil},
-
-		// end: terminal tool; cleanup progress is the only next step.
-		{"end cleanup pending", recoveryInput{Tool: "end", Phase: "ended", Outcome: executed,
-			Cleanup: protocol.CleanupPending}, wantRecovery(protocol.RecoveryEntryStatus, p, revoked, cleanup)},
-		{"end cleanup unconfirmed", recoveryInput{Tool: "end", Phase: "ended", Outcome: executed,
-			Cleanup: protocol.CleanupUnconfirmed}, nil},
-		{"end cleanup complete", recoveryInput{Tool: "end", Phase: "ended", Outcome: executed,
-			Cleanup: protocol.CleanupComplete}, nil},
-		{"end closed before admission", recoveryInput{Tool: "end", Phase: "closed_before_admission",
-			Outcome: executed}, nil},
-		{"end session not found", recoveryInput{Tool: "end", Code: protocol.CodeSessionNotFound,
-			Outcome: notExecuted}, wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"end reference no session", recoveryInput{Tool: "end", Code: protocol.CodeReferenceNoSession,
-			Outcome: notExecuted}, wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"end observation not found", recoveryInput{Tool: "end", Code: protocol.CodeObservationGone,
-			Outcome: notExecuted}, nil},
-		{"end operation not found", recoveryInput{Tool: "end", Code: protocol.CodeOperationNotFound,
-			Outcome: notExecuted}, nil},
-		{"end invalid request", recoveryInput{Tool: "end", Code: protocol.CodeInvalidRequest,
-			Outcome: notExecuted}, nil},
-		{"end refused borrowed", recoveryInput{Tool: "end", Reference: o, Phase: "admission",
-			Code: protocol.CodeEndBorrowed, Outcome: notExecuted}, nil},
-
-		// status: three views.
-		{"status self with P", recoveryInput{Tool: "status", Reference: p, Phase: "self",
-			Code: protocol.CodeRecovering}, wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"status self without P", recoveryInput{Tool: "status", Reference: none, Phase: "self",
-			Code: protocol.CodeRecovering}, wantRecovery(protocol.RecoveryEntryStatus, none, "", "")},
-		{"status observation ended", recoveryInput{Tool: "status", Reference: o, Phase: "observation",
-			Code: protocol.CodeSessionEnded, InputState: revoked}, wantRecovery(protocol.RecoveryEntryEnd, o, revoked, "")},
-		{"status observation expired", recoveryInput{Tool: "status", Reference: o, Phase: "observation",
-			Code: protocol.CodeObservationExpired, InputState: expired},
-			wantRecovery(protocol.RecoveryEntryObserve, p, expired, "")},
-		{"status observation claimed", recoveryInput{Tool: "status", Reference: o, Phase: "observation",
-			Code: protocol.CodeObservationClaimed, InputState: claimed},
-			wantRecovery(protocol.RecoveryEntryObserve, p, claimed, "")},
-		{"status observation retired", recoveryInput{Tool: "status", Reference: o, Phase: "observation",
-			Code: protocol.CodeObservationRetired, InputState: retired},
-			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
-		{"status observation effective", recoveryInput{Tool: "status", Reference: o, Phase: "observation"},
-			nil},
-		{"status operation running", recoveryInput{Tool: "status", Reference: p, Phase: "running"},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", running)},
-		{"status operation cleanup pending", recoveryInput{Tool: "status", Reference: p, Phase: "operation",
-			Cleanup: protocol.CleanupPending}, wantRecovery(protocol.RecoveryEntryStatus, p, revoked, cleanup)},
-		{"status operation cleanup unconfirmed", recoveryInput{Tool: "status", Reference: p, Phase: "operation",
-			Cleanup: protocol.CleanupUnconfirmed}, nil},
-		{"status operation finished", recoveryInput{Tool: "status", Reference: p, Phase: "operation",
-			Cleanup: protocol.CleanupComplete}, nil},
-
-		// keepalive.
-		{"keepalive reference no session", recoveryInput{Tool: "keepalive", Reference: p,
-			Code: protocol.CodeReferenceNoSession, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"keepalive operation unknown", recoveryInput{Tool: "keepalive", Reference: p,
-			Code: protocol.CodeOperationUnknown, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"keepalive observation not found", recoveryInput{Tool: "keepalive", Reference: o,
-			Code: protocol.CodeObservationGone, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryObserve, p, "", "")},
-		{"keepalive session ended", recoveryInput{Tool: "keepalive", Reference: p,
-			Code: protocol.CodeSessionEnded, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryEnd, p, "", "")},
-		{"keepalive session ended O", recoveryInput{Tool: "keepalive", Reference: o,
-			Code: protocol.CodeSessionEnded, Outcome: notExecuted, InputState: revoked},
-			wantRecovery(protocol.RecoveryEntryEnd, p, revoked, "")},
-
-		// app queries / notify: no action outcome, no advancing recovery except a
-		// global readiness fact.
-		{"app find device busy", recoveryInput{Tool: "app", AppKind: protocol.AppKindFind,
-			Code: protocol.CodeDeviceBusy},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"app find device unavailable", recoveryInput{Tool: "app", AppKind: protocol.AppKindFind,
-			Code: protocol.CodeDeviceUnavailable}, nil},
-		{"app find list unavailable", recoveryInput{Tool: "app", AppKind: protocol.AppKindFind,
-			Code: protocol.CodeAppListUnavailable}, nil},
-		{"app list read unavailable", recoveryInput{Tool: "app", AppKind: protocol.AppKindList,
-			Code: protocol.CodeDeviceUnavailable}, nil},
-		{"app find control revoked", recoveryInput{Tool: "app", AppKind: protocol.AppKindFind,
-			Code: protocol.CodeStopped},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"app find invalid request", recoveryInput{Tool: "app", AppKind: protocol.AppKindFind,
-			Code: protocol.CodeInvalidRequest}, nil},
-		{"app find finished", recoveryInput{Tool: "app", AppKind: protocol.AppKindFind,
-			Phase: "finished"}, nil},
-		{"app find query cancelled", recoveryInput{Tool: "app", AppKind: protocol.AppKindFind,
-			Phase: "query_cancelled"}, nil},
-		{"app list query cancelled", recoveryInput{Tool: "app", AppKind: protocol.AppKindList,
-			Phase: "query_cancelled"}, nil},
-		{"notify operation unknown", recoveryInput{Tool: "notify", Code: protocol.CodeOperationUnknown},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"notify device unavailable", recoveryInput{Tool: "notify", Code: protocol.CodeDeviceUnavailable},
-			wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"notify invalid request", recoveryInput{Tool: "notify", Code: protocol.CodeInvalidRequest}, nil},
-		{"notify success", recoveryInput{Tool: "notify", Phase: "saved", Outcome: executed}, nil},
-
-		// shell: no retry by design.
-		{"shell root unavailable", recoveryInput{Tool: "shell", Reference: o, Code: protocol.CodeRootUnavailable,
-			Outcome: notExecuted}, wantRecovery(protocol.RecoveryEntryUser, none, "", "")},
-		{"shell control revoked O", recoveryInput{Tool: "shell", Reference: o, Code: protocol.CodeStopped,
-			Outcome: notExecuted, InputState: revoked}, wantRecovery(protocol.RecoveryEntryEnd, p, revoked, "")},
-		{"shell control revoked P", recoveryInput{Tool: "shell", Reference: p, Code: protocol.CodeStopped,
-			Outcome: notExecuted}, wantRecovery(protocol.RecoveryEntryEnd, p, "", "")},
-		{"shell observation not found", recoveryInput{Tool: "shell", Reference: o,
-			Code: protocol.CodeObservationGone, Outcome: notExecuted},
-			wantRecovery(protocol.RecoveryEntryObserve, p, "", "")},
-		{"shell start failed", recoveryInput{Tool: "shell", Reference: o, Code: protocol.CodeShellStartFailed,
-			Outcome: notExecuted}, wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"shell result unconfirmed", recoveryInput{Tool: "shell", Reference: o, Code: protocol.CodeShellUnknown,
-			Outcome: uncertain}, wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"shell device unavailable", recoveryInput{Tool: "shell", Reference: o, Code: protocol.CodeDeviceUnavailable,
-			Outcome: notExecuted}, wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"shell request closed", recoveryInput{Tool: "shell", Reference: p, Code: protocol.CodeRequestClosed,
-			Outcome: notExecuted}, wantRecovery(protocol.RecoveryEntryStatus, p, "", "")},
-		{"shell invalid request", recoveryInput{Tool: "shell", Reference: o, Code: protocol.CodeInvalidRequest,
-			Outcome: notExecuted}, nil},
-		{"shell success", recoveryInput{Tool: "shell", Reference: o, Phase: "finished", Outcome: executed}, nil},
-		{"shell revoked success", recoveryInput{Tool: "shell", Reference: o, Phase: "executed_revoked",
-			Outcome: executed}, wantRecovery(protocol.RecoveryEntryStatus, p, revoked, execRevoked)},
-
-		// diagnose and contract mismatch.
-		{"diagnose any", recoveryInput{Tool: "diagnose", Code: protocol.CodeHierarchyFailed}, nil},
-		{"contract mismatch", recoveryInput{Tool: "act", Reference: o, Code: protocol.CodeContractMismatch},
-			wantRecovery(protocol.RecoveryEntryUpdate, none, "", "")},
-	}
-}
-
-// TestRecoveryCoversEveryWritePoint is T1: every fact combination that used to
-// write `next`, including the same code on different paths, has exactly one
-// deterministic projection or an explicit omission.
-func TestRecoveryCoversEveryWritePoint(t *testing.T) {
-	for _, table := range []struct {
+// TestRecoveryInvariants verifies contract.md closed validity, no-retry,
+// STOP-priority, image-capability, status anti-loop, determinism, and closed
+// access-layer mapping invariants across all tools.
+func TestRecoveryInvariants(t *testing.T) {
+	cases := []struct {
 		name string
-		keys map[string]struct{}
+		in   recoveryFacts
+		want *protocol.Recovery
 	}{
-		{"observationDeadCodes", observationDeadCodes},
-		{"statusCodes", statusCodes},
-		{"captureFailureCodes", captureFailureCodes},
-		{"userCodes", userCodes},
-	} {
-		if len(table.keys) == 0 {
-			t.Fatalf("%s is empty", table.name)
-		}
-		for code := range table.keys {
-			if strings.TrimSpace(code) != code || code == "" {
-				t.Fatalf("%s contains an invalid code %q", table.name, code)
-			}
-		}
+		{
+			name: "stop_overrides_act_error",
+			in: recoveryFacts{
+				Tool: "act", ActAction: "tap", ErrorCode: protocol.CodeNodeNotFound,
+				Outcome: OutcomeNotExecuted, OrigSessionStop: true, ObserveTargetP: "Pstart",
+			},
+			want: protocol.RecoveryStop(""),
+		},
+		{
+			name: "stop_overrides_status_op",
+			in: recoveryFacts{
+				Tool: "status", StatusView: "operation", OpID: "Pop1",
+				OrigTool: "act", OrigSessionStop: true,
+			},
+			want: protocol.RecoveryStop(""),
+		},
+		{
+			name: "act_static_ambiguous_point",
+			in: recoveryFacts{
+				Tool: "act", ActAction: "tap", ErrorCode: protocol.CodeAmbiguousPoint,
+				Outcome: OutcomeNotExecuted, RequestOEffective: true,
+			},
+			want: protocol.RecoveryRevise(msgActTapAmbiguousPoint),
+		},
+		{
+			name: "act_post_claim_target_changed_delivered",
+			in: recoveryFacts{
+				Tool: "act", ActAction: "tap", ErrorCode: protocol.CodeTargetChanged,
+				Outcome: OutcomeNotExecuted, Claimed: true, DeliveredNewO: "Onew",
+				DeliveredNewOEffective: true, OrigSessionLive: true, ObserveTargetP: "Pstart",
+			},
+			want: protocol.RecoveryRevise(msgActLocateInNewObs),
+		},
+		{
+			name: "act_uncertain_delivered_first_response",
+			in: recoveryFacts{
+				Tool: "act", ActAction: "tap", ErrorCode: protocol.CodeActionUnknown,
+				Outcome: OutcomeUncertain, Claimed: true, DeliveredNewO: "Onew",
+				DeliveredNewOEffective: true, OrigSessionLive: true, ObserveTargetP: "Pstart",
+			},
+			want: protocol.RecoveryCheckMessage(msgActVerifyEffect),
+		},
+		{
+			name: "act_uncertain_no_delivery_live_session",
+			in: recoveryFacts{
+				Tool: "act", ActAction: "tap", ErrorCode: protocol.CodeActionUnknown,
+				Outcome: OutcomeUncertain, Claimed: true, OrigSessionLive: true,
+				ObserveTargetP: "Pstart",
+			},
+			want: protocol.RecoveryCheckCall(protocol.RecoveryCallObserve("Pstart"), msgActVerifyEffect),
+		},
+		{
+			name: "observe_tree_too_large_falls_back_to_snap",
+			in: recoveryFacts{
+				Tool: "observe", ErrorCode: protocol.CodeTreeTooLarge,
+				OrigSessionLive: true, SnapTargetRef: "Pstart",
+			},
+			want: protocol.RecoveryCheckCall(protocol.RecoveryCallSnap("Pstart"), msgTreeVisualInspect),
+		},
+		{
+			name: "observe_tree_too_large_with_image_cap_unavailable_omits_snap",
+			in: recoveryFacts{
+				Tool: "observe", ErrorCode: protocol.CodeTreeTooLarge,
+				OrigSessionLive: true, SnapTargetRef: "Pstart", ImageCapUnavailable: true,
+			},
+			want: nil,
+		},
+		{
+			name: "observe_tree_too_large_with_image_cap_and_device_unavailable_waits",
+			in: recoveryFacts{
+				Tool: "observe", ErrorCode: protocol.CodeTreeTooLarge,
+				OrigSessionLive: true, SnapTargetRef: "Pstart",
+				ImageCapUnavailable: true, LiveDeviceUnavailable: true,
+			},
+			want: protocol.RecoveryCheckCall(protocol.RecoveryCallStatusWait(), ""),
+		},
+		{
+			name: "snap_capture_failed_no_loop",
+			in: recoveryFacts{
+				Tool: WorkSnap, ErrorCode: protocol.CodeImageCapture,
+				OrigSessionLive: true, ObserveTargetP: "Pstart",
+			},
+			want: nil,
+		},
+		{
+			name: "status_self_no_self_loop_after_wait",
+			in: recoveryFacts{
+				Tool: "status", StatusView: "self", StatusWaited: true,
+				StatusWaitMS: 3000, BlockingCode: protocol.CodeDeviceBusy, LiveWorkBusy: true,
+			},
+			want: protocol.RecoveryCheckMessage(msgStatusWorkWaited),
+		},
+		{
+			name: "status_operation_no_self_loop_after_wait",
+			in: recoveryFacts{
+				Tool: "status", StatusView: "operation", OpID: "Pop1",
+				OpFound: true, OpState: OperationRunning, StatusWaited: true, StatusWaitMS: 3000,
+			},
+			want: protocol.RecoveryCheckMessage(msgStatusRunningWaited),
+		},
+		{
+			name: "diagnose_always_omitted",
+			in: recoveryFacts{
+				Tool: "diagnose", ErrorCode: protocol.CodeHierarchyFailed,
+				OrigSessionStop: true,
+			},
+			want: nil,
+		},
 	}
-	for _, test := range recoveryCases() {
-		test := test
-		t.Run(test.name, func(t *testing.T) {
-			got := planRecovery(test.in)
-			if !reflect.DeepEqual(got, test.want) {
-				t.Fatalf("planRecovery(%+v) = %+v, want %+v", test.in, got, test.want)
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			got := planRecovery(tc.in)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("planRecovery = %+v, want %+v", got, tc.want)
+			}
+			// Determinism.
+			if again := planRecovery(tc.in); !reflect.DeepEqual(got, again) {
+				t.Fatalf("non-deterministic: %+v != %+v", got, again)
+			}
+			if got == nil {
+				return
+			}
+			if !protocol.ValidRecovery(got) {
+				t.Fatalf("invalid recovery emitted: %+v", got)
+			}
+			if got.Action == protocol.RecoveryActionRetry {
+				t.Fatalf("production path emitted retry: %+v", got)
+			}
+			if got.Call != nil && got.Action != protocol.RecoveryActionCheck {
+				t.Fatalf("non-check recovery carried call: %+v", got)
+			}
+			if tc.in.ImageCapUnavailable && got.Call != nil && got.Call.Tool == "snap" {
+				t.Fatalf("emitted snap when ImageCapUnavailable: %+v", got)
 			}
 		})
 	}
-	// The access layer is a separate, closed mapping.
+
+	// Access layer is a separate closed mapping (transport.md).
 	for _, code := range []string{
 		protocol.CodeInvalidRequest, protocol.CodeUnauthorized, protocol.CodeForbidden,
-		protocol.CodeDeviceBusy, protocol.CodeSessionEnded,
+		protocol.CodeDeviceBusy, protocol.CodeSessionEnded, protocol.CodeStopped,
 	} {
 		if got := protocol.AccessRecovery(code); got != nil {
-			t.Fatalf("AccessRecovery(%s) = %+v, want omitted", code, got)
+			t.Fatalf("AccessRecovery(%s) = %+v, want nil", code, got)
 		}
 	}
-	if got := protocol.AccessRecovery(protocol.CodeContractMismatch); !recoveryIs(got,
-		protocol.RecoveryEntryUpdate, protocol.RecoveryReferenceNone, "", "") {
+	if got := protocol.AccessRecovery(protocol.CodeContractMismatch); !reflect.DeepEqual(got,
+		protocol.RecoveryUser(msgContractMismatch)) {
 		t.Fatalf("AccessRecovery(contract_mismatch) = %+v", got)
 	}
-}
-
-// TestRecoveryInvariants is T8: I1-I9 hold for every case above.
-func TestRecoveryInvariants(t *testing.T) {
-	entries := map[string]bool{
-		protocol.RecoveryEntryRetry: true, protocol.RecoveryEntryObserve: true,
-		protocol.RecoveryEntryStatus: true, protocol.RecoveryEntryEnd: true,
-		protocol.RecoveryEntryUser: true, protocol.RecoveryEntryUpdate: true,
-	}
-	references := map[string]bool{
-		protocol.RecoveryReferenceP: true, protocol.RecoveryReferenceO: true,
-		protocol.RecoveryReferenceNone: true,
-	}
-	for _, test := range recoveryCases() {
-		r := planRecovery(test.in)
-		if r == nil {
-			continue
-		}
-		name := test.name
-		// I1 and I2.
-		if !entries[r.Entry] {
-			t.Fatalf("%s: I1 entry %q", name, r.Entry)
-		}
-		if !references[r.Reference] {
-			t.Fatalf("%s: I2 reference %q", name, r.Reference)
-		}
-		switch r.Entry {
-		case protocol.RecoveryEntryRetry:
-			// I3: retry requires an unclaimed, still usable O.
-			if r.Reference != protocol.RecoveryReferenceO || r.InputState != protocol.RecoveryInputEffective {
-				t.Fatalf("%s: I3 %+v", name, r)
-			}
-		case protocol.RecoveryEntryObserve:
-			// I4: observe always names the next P and never claims the old O.
-			if r.Reference != protocol.RecoveryReferenceP {
-				t.Fatalf("%s: I4 reference %+v", name, r)
-			}
-			if r.InputState == protocol.RecoveryInputEffective {
-				t.Fatalf("%s: I4 effective input with observe %+v", name, r)
-			}
-		case protocol.RecoveryEntryEnd:
-			// I5: end names P, except the status(O) revocation branch.
-			if r.Reference != protocol.RecoveryReferenceP && r.Reference != protocol.RecoveryReferenceO {
-				t.Fatalf("%s: I5 reference %+v", name, r)
-			}
-			if r.Reference == protocol.RecoveryReferenceO &&
-				r.InputState != protocol.RecoveryInputRevoked {
-				t.Fatalf("%s: I5 O reference without revoked %+v", name, r)
-			}
-		case protocol.RecoveryEntryUser, protocol.RecoveryEntryUpdate:
-			// I6.
-			if r.Reference != protocol.RecoveryReferenceNone {
-				t.Fatalf("%s: I6 %+v", name, r)
-			}
-		}
-		// I7: a cause never coexists with an error.
-		if r.Cause != "" && test.in.Code != "" {
-			t.Fatalf("%s: I7 cause with code %q: %+v", name, test.in.Code, r)
-		}
-		// I8: the same input maps to the same output.
-		if again := planRecovery(test.in); !reflect.DeepEqual(r, again) {
-			t.Fatalf("%s: I8 %+v != %+v", name, r, again)
-		}
+	if got := protocol.AccessRecovery(protocol.CodeDeliveryUnavailable); !reflect.DeepEqual(got,
+		protocol.RecoveryCheckMessage(msgDeliveryUnavailable)) {
+		t.Fatalf("AccessRecovery(delivery_unavailable) = %+v", got)
 	}
 }
 
-// TestRecoveryRetryKeepsObservation is T2: a static rejection says retry with
-// the same O and a new P, and that retry actually succeeds.
-func TestRecoveryRetryKeepsObservation(t *testing.T) {
+// TestRecoveryReviseKeepsObservation verifies a static rejection returns revise,
+// keeps O ready, and allows a subsequent valid act on the same O.
+func TestRecoveryReviseKeepsObservation(t *testing.T) {
 	h := newHarness(t)
-	// The static refusal is now a real same-layer cross-window conflict.
 	h.device.scriptCaptures(coordinateOverlapStep(true, false, true))
 	start := h.startSession()
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 300, Y: 200},
 	})
 	requireNotExecuted(t, result, ambiguousPointCode)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActTapAmbiguousPoint)
 	if status := observationStatus(h, start.Observation.ID); status != ObservationReady {
 		t.Fatalf("observation status = %q, want ready", status)
 	}
@@ -570,9 +252,8 @@ func TestRecoveryRetryKeepsObservation(t *testing.T) {
 	requireNoRecovery(t, retry)
 }
 
-// TestRecoveryDeliveryAfterClaim is T3: a post-claim target change consumes the
-// O, publishes the frame the rejected revalidation already read, and points at
-// retry over that delivered observation instead of a new acquisition.
+// TestRecoveryDeliveryAfterClaim verifies a post-claim target_changed retires
+// the old O, delivers the newly read O, and returns revise over that new O.
 func TestRecoveryDeliveryAfterClaim(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
@@ -580,8 +261,6 @@ func TestRecoveryDeliveryAfterClaim(t *testing.T) {
 	if button == nil {
 		t.Fatal("button not found in tree")
 	}
-	// A same-band vertical move is now re-acquired by Tier 5, so this rejection
-	// case uses a target text change: it fails the structure match at every tier.
 	h.device.scriptCaptures(markerCapture("OK-changed"))
 	result, apiErr := h.engine.Act(context.Background(), "agent", "Ptarget", &protocol.ActRequest{
 		Reference: start.Observation.ID,
@@ -592,18 +271,22 @@ func TestRecoveryDeliveryAfterClaim(t *testing.T) {
 		t.Fatalf("act rejected: %v", apiErr)
 	}
 	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActLocateInNewObs)
 	if result.Observation == nil || result.Observation.ID == start.Observation.ID {
 		t.Fatalf("delivered observation = %+v, want a new ready observation", result.Observation)
 	}
 	if status := observationStatus(h, start.Observation.ID); status != ObservationRetired {
 		t.Fatalf("claimed observation status = %q, want retired", status)
 	}
+	replay, apiErr := h.engine.Status("agent", "Ptarget")
+	if apiErr != nil {
+		t.Fatalf("status(Ptarget) rejected: %v", apiErr)
+	}
+	requireRecoveryAction(t, replay, protocol.RecoveryActionRevise, msgActLocateInLatestObs)
 }
 
-// TestRecoveryPostObservationFailed is T4: the action stays executed and the
-// degraded success carries the machine-readable cause.
+// TestRecoveryPostObservationFailed verifies an executed action whose
+// post-observation fails stays executed and returns O(s) with no-repeat guidance.
 func TestRecoveryPostObservationFailed(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
@@ -616,43 +299,52 @@ func TestRecoveryPostObservationFailed(t *testing.T) {
 	if result.Outcome != OutcomeExecuted {
 		t.Fatalf("outcome = %q, want executed", result.Outcome)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRetired, protocol.RecoveryCausePostObservationFailed)
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), msgActCheckCurrentNoRepeat)
 }
 
-func TestRecoveryUncertainIsObserve(t *testing.T) {
-	for _, code := range []string{
-		protocol.CodeActionUnknown, protocol.CodeTextTargetUnknown, protocol.CodeTextResultUnknown,
-	} {
-		got := planRecovery(recoveryInput{Tool: "act", Reference: protocol.RecoveryReferenceO,
-			Code: code, Outcome: OutcomeUncertain, Claimed: true,
-			InputState: protocol.RecoveryInputRetired})
-		if !recoveryIs(got, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-			protocol.RecoveryInputRetired, "") {
-			t.Fatalf("%s: recovery = %+v", code, got)
-		}
-	}
-}
-
-// TestRecoveryAppUncertainIsObserve is T5b: the five app mutation kinds store
-// the same projection at the terminal write, and the replayed status(P) reports
-// it unchanged. A running operation still answers status first, so the
-// convergence happens exactly when the operation finishes.
-func TestRecoveryAppUncertainIsObserve(t *testing.T) {
+// TestRecoveryAppUncertainConvergence verifies all five mutating app kinds emit
+// B(P) while running, and their exact verification recovery on finish & status(P) replay.
+func TestRecoveryAppUncertainConvergence(t *testing.T) {
 	for _, test := range []struct {
 		kind string
 		code string
+		want func(sessionOrigin string) *protocol.Recovery
 	}{
-		{protocol.AppKindOpen, protocol.CodeAppLaunchUnknown},
-		{protocol.AppKindClaim, protocol.CodeTaskMoveUnconfirmed},
-		{protocol.AppKindHandoff, protocol.CodeTaskMoveUnconfirmed},
-		{protocol.AppKindClose, protocol.CodeAppTaskUnconfirmed},
-		{protocol.AppKindKill, protocol.CodeKillUnconfirmed},
+		{
+			kind: protocol.AppKindOpen, code: protocol.CodeAppLaunchUnknown,
+			want: func(s string) *protocol.Recovery {
+				return protocol.RecoveryCheckCall(protocol.RecoveryCallAppList(s, protocol.AppScopeSession), msgAppOpenVerifyLanding)
+			},
+		},
+		{
+			kind: protocol.AppKindClaim, code: protocol.CodeTaskMoveUnconfirmed,
+			want: func(s string) *protocol.Recovery {
+				return protocol.RecoveryCheckCall(protocol.RecoveryCallAppList(s, protocol.AppScopeSession), msgAppClaimMoveUnconfirmed)
+			},
+		},
+		{
+			kind: protocol.AppKindHandoff, code: protocol.CodeTaskMoveUnconfirmed,
+			want: func(s string) *protocol.Recovery {
+				return protocol.RecoveryCheckCall(protocol.RecoveryCallAppList(s, protocol.AppScopePrimary), msgAppHandoffMoveUnconfirmed)
+			},
+		},
+		{
+			kind: protocol.AppKindClose, code: protocol.CodeAppTaskUnconfirmed,
+			want: func(s string) *protocol.Recovery {
+				return protocol.RecoveryCheckCall(protocol.RecoveryCallAppList(s, protocol.AppScopeSession), msgAppCloseUnconfirmed)
+			},
+		},
+		{
+			kind: protocol.AppKindKill, code: protocol.CodeKillUnconfirmed,
+			want: func(s string) *protocol.Recovery {
+				return protocol.RecoveryCheckMessage(msgAppKillUnconfirmed)
+			},
+		},
 	} {
 		test := test
 		t.Run(test.kind, func(t *testing.T) {
 			h := newHarness(t)
-			h.startSession()
+			start := h.startSession()
 			operationID := "Puncertain" + test.kind
 			op, duplicate, apiErr := h.engine.registerOperation(operationID, "agent", appTool)
 			if apiErr != nil || duplicate != nil || op == nil {
@@ -660,23 +352,23 @@ func TestRecoveryAppUncertainIsObserve(t *testing.T) {
 					operationID, op, duplicate, apiErr)
 			}
 			h.engine.setOperationAppKind(op, test.kind)
-			h.engine.setOperationReference(op, protocol.RecoveryReferenceO)
+			h.engine.setOperationReference(op, opRefO)
 			h.engine.mu.Lock()
 			op.Claimed = true
+			op.rec.Dispatched = true
 			h.engine.mu.Unlock()
 
 			running, apiErr := h.engine.Status("agent", operationID)
 			if apiErr != nil {
 				t.Fatalf("running status(%s) rejected: %v", operationID, apiErr)
 			}
-			requireRecovery(t, running, protocol.RecoveryEntryStatus,
-				protocol.RecoveryReferenceP, "", protocol.RecoveryCauseRunning)
+			requireRecoveryCall(t, running, protocol.RecoveryCallStatusOpWait(operationID), "")
 
 			dispatchErr := protocol.NewError(protocol.Status(test.code), test.code, "已派发但未确认")
 			got := h.engine.finishOperation(op, OutcomeUncertain, "dispatch", dispatchErr)
-			if !recoveryIs(got, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-				protocol.RecoveryInputRetired, "") {
-				t.Fatalf("%s finishOperation recovery = %+v", test.kind, got)
+			want := test.want(start.OperationID)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s finishOperation recovery = %+v, want %+v", test.kind, got, want)
 			}
 
 			replay, apiErr := h.engine.Status("agent", operationID)
@@ -686,43 +378,41 @@ func TestRecoveryAppUncertainIsObserve(t *testing.T) {
 			if replay.Outcome != OutcomeUncertain {
 				t.Fatalf("%s replayed outcome = %q, want uncertain", test.kind, replay.Outcome)
 			}
-			requireRecovery(t, replay, protocol.RecoveryEntryObserve,
-				protocol.RecoveryReferenceP, protocol.RecoveryInputRetired, "")
+			requireRecoveryEqual(t, replay, want)
 		})
 	}
 }
 
-// TestRecoveryAppTaskLifecycleBusyIsStatus is the reverse control for T5b: an
-// earlier transfer still owns the task, so the bounded step stays status(P) and
-// the referenced observation keeps its usability fact untouched.
-func TestRecoveryAppTaskLifecycleBusyIsStatus(t *testing.T) {
+// TestRecoveryAppTaskLifecycleBusy verifies task_lifecycle_busy returns C when
+// no own blocking operation is known, and B(blockingOp) when one is live.
+func TestRecoveryAppTaskLifecycleBusy(t *testing.T) {
 	h := newHarness(t)
 	h.startSession()
 	operationID := "Pbusyclaim"
 	op, duplicate, apiErr := h.engine.registerOperation(operationID, "agent", appTool)
 	if apiErr != nil || duplicate != nil || op == nil {
-		t.Fatalf("register %s: op=%+v duplicate=%+v apiErr=%+v", operationID, op, duplicate, apiErr)
+		t.Fatalf("register %s: op=%+v duplicate=%+v apiErr=%+v",
+			operationID, op, duplicate, apiErr)
 	}
 	h.engine.setOperationAppKind(op, protocol.AppKindClaim)
-	h.engine.setOperationReference(op, protocol.RecoveryReferenceO)
+	h.engine.setOperationReference(op, opRefO)
 
 	busy := protocol.NewError(409, protocol.CodeTaskLifecycleBusy, "任务仍有搬移或删除责任在途")
 	got := h.engine.finishOperation(op, OutcomeNotExecuted, "admission", busy)
-	if !recoveryIs(got, protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputEffective, "") {
-		t.Fatalf("finishOperation recovery = %+v", got)
+	want := protocol.RecoveryCheckMessage(msgAppLifecycleBusy)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("finishOperation recovery = %+v, want %+v", got, want)
 	}
 	replay, apiErr := h.engine.Status("agent", operationID)
 	if apiErr != nil {
 		t.Fatalf("status(%s) rejected: %v", operationID, apiErr)
 	}
-	requireRecovery(t, replay, protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryEqual(t, replay, want)
 }
 
-// TestRecoverySessionEndIsEnd is T6: an ended session cannot be observed again;
-// the engine says end.
-func TestRecoverySessionEndIsEnd(t *testing.T) {
+// TestRecoverySessionEndIsStatusSelf verifies an ended session returns S rather
+// than observe or end.
+func TestRecoverySessionEndIsStatusSelf(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
 	if _, apiErr := h.engine.End("agent", "Pend", start.OperationID); apiErr != nil {
@@ -736,13 +426,11 @@ func TestRecoverySessionEndIsEnd(t *testing.T) {
 		t.Fatalf("act transport error: %v", apiErr)
 	}
 	requireNotExecuted(t, result, protocol.CodeSessionEnded)
-	requireRecovery(t, result, protocol.RecoveryEntryEnd, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRevoked, "")
+	requireRecoveryCall(t, result, protocol.RecoveryCallStatusSelf(), "")
 }
 
-// TestStatusExpiredObservationKeepsExpiredInputState pins the expired branch of
-// status(O): a ready O past its input deadline is reported as expired, not as
-// an already-retired observation.
+// TestStatusExpiredObservationKeepsExpiredInputState pins the independent
+// input_state fact on status(O) alongside the new O(s) recovery projection.
 func TestStatusExpiredObservationKeepsExpiredInputState(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
@@ -758,21 +446,17 @@ func TestStatusExpiredObservationKeepsExpiredInputState(t *testing.T) {
 	if result.ObservationState != ObservationExpired {
 		t.Fatalf("observation_state = %q, want expired", result.ObservationState)
 	}
-	if result.InputState != protocol.RecoveryInputExpired {
+	if result.InputState != protocol.InputStateExpired {
 		t.Fatalf("input_state = %q, want expired", result.InputState)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputExpired, "")
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), "")
 }
 
-// TestRecoveryOmittedOnSuccess is T7: ordinary successes carry no next-step
-// object.
+// TestRecoveryOmittedOnSuccess verifies ordinary successes omit recovery.
 func TestRecoveryOmittedOnSuccess(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
-	if start.Recovery != nil {
-		t.Fatalf("start success carried recovery %+v", start.Recovery)
-	}
+	requireNoRecovery(t, start)
 	act, apiErr := h.engine.Act(context.Background(), "agent", "", tapButtonRequest(t, h, start.Observation.ID))
 	if apiErr != nil {
 		t.Fatalf("act rejected: %v", apiErr)
@@ -786,12 +470,11 @@ func TestRecoveryOmittedOnSuccess(t *testing.T) {
 	requireNoRecovery(t, obs)
 }
 
-// TestRecoveryIsNotReadByEngine is T9, the reverse control: with the planner
-// disabled the same engine paths return no projection, so T2-T6's assertions
-// are what detect the missing mapping.
+// TestRecoveryIsNotReadByEngine is the reverse control: with planRecovery
+// disabled, engine paths return nil recovery.
 func TestRecoveryIsNotReadByEngine(t *testing.T) {
 	original := planRecovery
-	planRecovery = func(recoveryInput) *protocol.Recovery { return nil }
+	planRecovery = func(recoveryFacts) *protocol.Recovery { return nil }
 	t.Cleanup(func() { planRecovery = original })
 
 	h := newHarness(t)
@@ -805,15 +488,14 @@ func TestRecoveryIsNotReadByEngine(t *testing.T) {
 	}
 }
 
-// TestResultJSONHasNoNext is T10: the wire member is gone, and recovery is the
-// final member of the fixed order.
+// TestResultJSONHasNoNext verifies the legacy wire member is gone and the new
+// recovery schema is the final member of protocol.Result JSON.
 func TestResultJSONHasNoNext(t *testing.T) {
 	result := &protocol.Result{
 		OperationID: "P1",
 		Outcome:     OutcomeNotExecuted,
 		Error:       &protocol.Error{Code: protocol.CodeSessionEnded, Message: "原会话已结束"},
-		Recovery: wantRecovery(protocol.RecoveryEntryEnd, protocol.RecoveryReferenceP,
-			protocol.RecoveryInputRevoked, ""),
+		Recovery:    protocol.RecoveryCheckCall(protocol.RecoveryCallStatusSelf(), ""),
 	}
 	data, err := protocol.JSON(result)
 	if err != nil {
@@ -823,9 +505,9 @@ func TestResultJSONHasNoNext(t *testing.T) {
 	if strings.Contains(text, `"next"`) {
 		t.Fatalf("result still carries next: %s", text)
 	}
-	const tail = `"recovery":{"entry":"end","reference":"P","input_state":"revoked"}}`
+	const tail = `"recovery":{"action":"check","call":{"tool":"status","arguments":{}}}}`
 	if !strings.HasSuffix(text, tail) {
-		t.Fatalf("recovery is not the final member: %s", text)
+		t.Fatalf("recovery is not the final member or schema drifted: %s", text)
 	}
 	var decoded protocol.Result
 	if err := protocol.Decode(data, &decoded); err != nil {
@@ -836,8 +518,8 @@ func TestResultJSONHasNoNext(t *testing.T) {
 	}
 }
 
-// TestContractVersionMatchesGenerated is T11: the compiled contract version,
-// the single version source and the generated constant agree.
+// TestContractVersionMatchesGenerated checks that release/versions.json and the
+// generated protocol constants stay synchronized.
 func TestContractVersionMatchesGenerated(t *testing.T) {
 	data, err := os.ReadFile("../../release/versions.json")
 	if err != nil {
@@ -860,17 +542,220 @@ func TestContractVersionMatchesGenerated(t *testing.T) {
 	}
 }
 
-// TestRecoveryRejectedOnRequest is T12, the second reverse control: the service
-// only writes recovery; it never reads one from a request.
+// TestRecoveryRejectedOnRequest is the reverse control: requests never accept a
+// recovery field.
 func TestRecoveryRejectedOnRequest(t *testing.T) {
 	body := []byte(`{"reference":"O1","kind":"key","key":"BACK",` +
-		`"recovery":{"entry":"retry","reference":"O"}}`)
+		`"recovery":{"action":"revise","message":"nope"}}`)
 	if _, apiErr := protocol.DecodeAct(body); apiErr == nil ||
 		apiErr.Code != protocol.CodeInvalidRequest {
-		t.Fatalf("request with recovery was admitted: %+v", apiErr)
+		t.Fatalf("act request with recovery was admitted: %+v", apiErr)
 	}
-	if _, apiErr := protocol.DecodeStart([]byte(`{"recovery":{"entry":"status","reference":"P"}}`)); apiErr == nil ||
+	if _, apiErr := protocol.DecodeStart([]byte(`{"recovery":{"action":"stop"}}`)); apiErr == nil ||
 		apiErr.Code != protocol.CodeInvalidRequest {
 		t.Fatalf("start request with recovery was admitted: %+v", apiErr)
 	}
+	if _, apiErr := protocol.DecodeStatus([]byte(`{"recovery":{"action":"stop"}}`)); apiErr == nil ||
+		apiErr.Code != protocol.CodeInvalidRequest {
+		t.Fatalf("status request with recovery was admitted: %+v", apiErr)
+	}
+}
+
+// --- Cross-tool recovery chain integration tests (contract.md §验收) ---
+
+// TestRecoveryCrossToolChainStrictSnapToObserveToSnapNoLoop verifies:
+// strict snap target_changed -> O(s) -> observe tree failure -> F(s) -> full
+// snap source failure -> nil (no loop back to observe or watch).
+func TestRecoveryCrossToolChainStrictSnapToObserveToSnapNoLoop(t *testing.T) {
+	h, _, start, nodeRef := snapTestSetup(t)
+
+	// Step 1: strict snap detects target_changed -> O(s).
+	h.device.scriptCaptures(snapFixture(func(c *device.Capture) {
+		c.Nodes[2].Text = "Changed Label"
+	}))
+	strictTrue := true
+	snap1, apiErr := h.engine.Snap(context.Background(), "agent", "Psnap1", &protocol.SnapRequest{
+		Reference: start.Observation.ID,
+		Node:      &nodeRef,
+		Strict:    &strictTrue,
+	})
+	if apiErr != nil {
+		t.Fatalf("strict snap transport error: %v", apiErr)
+	}
+	if snap1.Error == nil || snap1.Error.Code != protocol.CodeTargetChanged {
+		t.Fatalf("strict snap error = %+v, want target_changed", snap1.Error)
+	}
+	requireRecoveryCall(t, snap1, protocol.RecoveryCallObserve(start.OperationID), msgSnapTargetChanged)
+
+	// Step 2: follow O(s) -> tree_too_large -> F(s).
+	h.engine.cfg.MaxFullTreeBytes = 16
+	obs, apiErr := h.engine.Observe(context.Background(), "agent", "Pobs1", &protocol.ObserveRequest{
+		Reference: snap1.Recovery.Call.Arguments.Reference,
+	})
+	if apiErr != nil {
+		t.Fatalf("observe transport error: %v", apiErr)
+	}
+	if obs.Observation == nil || obs.Observation.Status != "failed" ||
+		obs.Observation.Error == nil || obs.Observation.Error.Code != protocol.CodeTreeTooLarge {
+		t.Fatalf("observe observation = %+v, want failed tree_too_large", obs.Observation)
+	}
+	requireRecoveryCall(t, obs, protocol.RecoveryCallSnap(start.OperationID), msgTreeVisualInspect)
+
+	// Step 3: follow F(s) -> full snap image capture fails -> omitted (no loop back to observe/watch).
+	h.device.mu.Lock()
+	h.device.imageErr = errors.New("capture failed")
+	h.device.mu.Unlock()
+	snap2, apiErr := h.engine.Snap(context.Background(), "agent", "Psnap2", &protocol.SnapRequest{
+		Reference: obs.Recovery.Call.Arguments.Reference,
+	})
+	if apiErr != nil {
+		t.Fatalf("full snap transport error: %v", apiErr)
+	}
+	if snap2.Error == nil || snap2.Error.Code != protocol.CodeImageCapture {
+		t.Fatalf("full snap error = %+v, want image_capture_failed", snap2.Error)
+	}
+	requireNoRecovery(t, snap2)
+}
+
+// TestRecoveryCrossToolChainBusyStartToWaitToCheck verifies:
+// start device_busy -> W -> status(wait_ms>0) expires while still busy -> C (no repeat W).
+func TestRecoveryCrossToolChainBusyStartToWaitToCheck(t *testing.T) {
+	h := newHarnessWithClock(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.engine.mu.Lock()
+	h.engine.work = &workState{
+		OperationID: "Potherwork",
+		Agent:       "other-agent",
+		Kind:        WorkObserve,
+		Start:       time.Now(),
+		Deadline:    time.Now().Add(time.Minute),
+		Ctx:         ctx,
+		Cancel:      cancel,
+	}
+	h.engine.mu.Unlock()
+
+	startRes, apiErr := h.engine.Start(context.Background(), "agent", "Pstartbusy")
+	if apiErr != nil {
+		t.Fatalf("start transport error: %v", apiErr)
+	}
+	if startRes.Error == nil || startRes.Error.Code != protocol.CodeDeviceBusy {
+		t.Fatalf("start error = %+v, want device_busy", startRes.Error)
+	}
+	requireRecoveryCall(t, startRes, protocol.RecoveryCallStatusWait(), "")
+
+	// Follow with bounded wait_ms; still busy at timeout -> C, never another W.
+	waited, apiErr := h.engine.StatusWithRequest(context.Background(), "agent", &protocol.StatusRequest{
+		WaitMS:    30,
+		HasWaitMS: true,
+	})
+	if apiErr != nil {
+		t.Fatalf("status(wait_ms) error: %v", apiErr)
+	}
+	requireRecoveryAction(t, waited, protocol.RecoveryActionCheck, msgStatusWorkWaited)
+}
+
+// TestRecoveryCrossToolChainRunningOpToWaitToCheck verifies:
+// status(P) on running op -> B(P) -> status(P, wait_ms>0) expires while still running -> C (no repeat B(P)).
+func TestRecoveryCrossToolChainRunningOpToWaitToCheck(t *testing.T) {
+	h := newHarnessWithClock(t, false)
+	h.startSession()
+	op, _, apiErr := h.engine.registerOperation("Prunningchain", "agent", "observe")
+	if apiErr != nil {
+		t.Fatalf("registerOperation: %v", apiErr)
+	}
+
+	first, apiErr := h.engine.Status("agent", op.ID)
+	if apiErr != nil {
+		t.Fatalf("status(P) error: %v", apiErr)
+	}
+	requireRecoveryCall(t, first, protocol.RecoveryCallStatusOpWait(op.ID), "")
+
+	waited, apiErr := h.engine.StatusWithRequest(context.Background(), "agent", &protocol.StatusRequest{
+		Reference: op.ID,
+		HasRef:    true,
+		WaitMS:    30,
+		HasWaitMS: true,
+	})
+	if apiErr != nil {
+		t.Fatalf("status(P, wait_ms) error: %v", apiErr)
+	}
+	requireRecoveryAction(t, waited, protocol.RecoveryActionCheck, msgStatusRunningWaited)
+}
+
+// TestReviewRegressions pins fixes from the independent read-only implementation reviews.
+func TestReviewRegressions(t *testing.T) {
+	t.Run("unrelated_live_stop_does_not_override_closed_before_admission", func(t *testing.T) {
+		h := newHarnessWithClock(t, false)
+		h.engine.mu.Lock()
+		h.engine.closed["Pclosed_unadmitted"] = time.Now()
+		h.engine.closedKnown["Pclosed_unadmitted"] = true
+		h.engine.app.StopPending = &protocol.AppStopPending{Seq: 1, Reason: "user_stop"}
+		h.engine.mu.Unlock()
+
+		st, apiErr := h.engine.Status("agent", "Pclosed_unadmitted")
+		if apiErr != nil {
+			t.Fatalf("status closed P: %v", apiErr)
+		}
+		requireNoRecovery(t, st)
+
+		_, dup, apiErr := h.engine.registerOperation("Pclosed_unadmitted", "agent", "act")
+		if apiErr != nil || dup == nil {
+			t.Fatalf("duplicate closed P: dup=%+v err=%v", dup, apiErr)
+		}
+		requireNoRecovery(t, dup)
+	})
+
+	t.Run("app_control_package_target_refusals_return_revise", func(t *testing.T) {
+		h := newHarness(t)
+		start := h.startSession()
+		ctrlPkg := h.engine.cfg.ControlPackage
+		h.addTask(device.Task{TaskID: 91, RootID: 91, DisplayID: 0, Package: ctrlPkg})
+		h.addTask(device.Task{TaskID: 92, RootID: 92, DisplayID: h.engine.session.Display.ID, Package: ctrlPkg})
+
+		for _, tc := range []struct {
+			name string
+			req  *protocol.AppRequest
+		}{
+			{
+				name: "claim_control_pkg",
+				req: &protocol.AppRequest{
+					Kind: protocol.AppKindClaim, Reference: start.Observation.ID,
+					Target: &protocol.AppTarget{App: ctrlPkg},
+				},
+			},
+			{
+				name: "handoff_control_pkg",
+				req: &protocol.AppRequest{
+					Kind: protocol.AppKindHandoff, Reference: start.Observation.ID,
+					Target: &protocol.AppTarget{App: ctrlPkg},
+				},
+			},
+			{
+				name: "close_control_pkg",
+				req: &protocol.AppRequest{
+					Kind: protocol.AppKindClose, Reference: start.Observation.ID,
+					Target: &protocol.AppTarget{App: ctrlPkg},
+				},
+			},
+			{
+				name: "kill_control_pkg",
+				req: &protocol.AppRequest{
+					Kind: protocol.AppKindKill, Reference: start.Observation.ID,
+					Target: &protocol.AppTarget{App: ctrlPkg},
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res, apiErr := h.engine.App(context.Background(), "agent", "", tc.req)
+				if apiErr != nil {
+					t.Fatalf("%s transport err: %v", tc.name, apiErr)
+				}
+				if res.Error == nil || res.Error.Code != protocol.CodeControlUI {
+					t.Fatalf("%s error = %+v, want control_ui_on_virtual_display", tc.name, res.Error)
+				}
+				requireRecoveryAction(t, res, protocol.RecoveryActionRevise, msgAppTargetControlUI)
+			})
+		}
+	})
 }

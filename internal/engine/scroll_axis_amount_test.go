@@ -230,8 +230,7 @@ func scrollAxisRequireStaticRejection(t *testing.T, h *harness, observationID st
 	result := h.actP(t, "", observationID, operation)
 	details := proposalRequireStaticReason(t, result, protocol.CodeNodeUnsupported, wantReason)
 	requireNoEffect(t, result)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActScrollUnsupported)
 	if got := h.device.captureCount(); got != captures {
 		t.Fatalf("static rejection performed %d new capture(s)", got-captures)
 	}

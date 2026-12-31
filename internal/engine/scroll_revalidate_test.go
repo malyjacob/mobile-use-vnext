@@ -539,9 +539,10 @@ func TestScrollUncertainReceiptProjectsUnknown(t *testing.T) {
 		t.Fatalf("outcome = %s, want uncertain", result.Outcome)
 	}
 	requireEffect(t, result, protocol.EffectUnknown)
-	if !deliveredReadyObservation(result.Observation) || result.Recovery != nil {
+	if !deliveredReadyObservation(result.Observation) {
 		t.Fatal("missing scroll delivery")
 	}
+	requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActVerifyEffect)
 	status, apiErr := h.engine.Status("agent", "Punknown")
 	if apiErr != nil {
 		t.Fatalf("status(P): %v", apiErr)
@@ -570,9 +571,7 @@ func TestScrollPostObservationFailedProjectsUnknown(t *testing.T) {
 	if result.Outcome != OutcomeExecuted {
 		t.Fatalf("outcome = %s, want executed", result.Outcome)
 	}
-	if result.Recovery == nil || result.Recovery.Cause != protocol.RecoveryCausePostObservationFailed {
-		t.Fatalf("recovery = %+v, want post_observation_failed", result.Recovery)
-	}
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), msgActCheckCurrentNoRepeat)
 	requireEffect(t, result, protocol.EffectUnknown)
 	status, apiErr := h.engine.Status("agent", "Ppostfail")
 	if apiErr != nil {
@@ -638,10 +637,14 @@ func TestScrollClosedAndEvictedOperationFacts(t *testing.T) {
 	h.engine.closed["Punknown"] = now
 	h.engine.closedKnown["Punknown"] = false
 	h.engine.mu.Unlock()
-	if _, unknownErr := h.engine.Status("agent", "Punknown"); unknownErr == nil ||
-		unknownErr.Code != protocol.CodeOperationUnknown {
-		t.Fatalf("unknown closed status = %+v", unknownErr)
+	unknownStatus, unknownErr := h.engine.Status("agent", "Punknown")
+	if unknownErr != nil {
+		t.Fatalf("unknown closed status transport error = %+v, want nil", unknownErr)
 	}
+	if unknownStatus == nil || unknownStatus.Error == nil || unknownStatus.Error.Code != protocol.CodeOperationUnknown {
+		t.Fatalf("unknown closed status = %+v, want operation_unknown", unknownStatus)
+	}
+	requireRecoveryAction(t, unknownStatus, protocol.RecoveryActionCheck, msgStatusUnknownOp)
 
 	// A fully evicted P is admitted as a new operation: no old action or
 	// effect may be restored from it.
@@ -734,9 +737,7 @@ func TestScrollStopDuringSettleKeepsExecutedFacts(t *testing.T) {
 	if result.Outcome != OutcomeExecuted {
 		t.Fatalf("stop-during-settle outcome = %s, want executed", result.Outcome)
 	}
-	if result.Recovery == nil || result.Recovery.Cause != protocol.RecoveryCauseExecutedRevoked {
-		t.Fatalf("recovery = %+v, want executed_revoked", result.Recovery)
-	}
+	requireRecoveryEqual(t, result, protocol.RecoveryStop(""))
 	requireEffect(t, result, protocol.EffectUnknown)
 	if result.Observation != nil {
 		t.Fatal("a revoked settle published a late observation")

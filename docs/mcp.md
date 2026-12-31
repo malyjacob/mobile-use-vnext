@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 80| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 81| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -33,7 +33,7 @@ flowchart LR
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
 - 对已进入工具处理器并返回 `invalid_request` 的参数拒绝，`text` / `both` 在错误行显示中文修正提示，并在 `error.details` 显示主因与可确定的字段路径；`structured` / `both` 的结果 JSON 保留同一错误。MCP 本地预校验失败先于分配 P；已通过预校验的工作工具如在上游 HTTP 体积门禁被拒，返回结果可带本地 P，服务端尚未登记该次工作。[参数诊断字段和枚举](interface.md#工具参数诊断)
 - **请求引用统一为 `reference`**：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
-- **显式 `end` 的收尾等待**：仅当首次调用成功且 `outcome=executed`、`cleanup.state=pending` 时，MCP 用本次 `end` 的 `operation_id` 查询 `status(P)`。首次回执后最多等待 5 秒，含查询耗时。查询前从 100 毫秒开始逐次加倍等待，单次间隔上限 1 秒。仅更新原回执的 `cleanup` 和 `recovery`，收尾不再是 `pending` 即返回。查询失败、响应不匹配或预算耗尽时交付最后可信结果，仍为 `pending` 时可继续查询该 P。调用取消按取消规则处理。直接 HTTP `/api/end` 和取消时自动补发的 `end` 均不做上述轮询。
+- **显式 `end` 的收尾等待**：仅当首次调用成功且 `outcome=executed`、`cleanup.state=pending` 时，MCP 用本次 `end` 的 `operation_id` 查询 `status(P)`（不传 `wait_ms`）。首次回执后最多等待 5 秒，含查询耗时。查询前从 100 毫秒开始逐次加倍等待，单次间隔上限 1 秒。仅更新原回执的 `cleanup` 和 `recovery`（同步复制当次有效的 `recovery`，不遗留过期 `pending` 指引），收尾不再是 `pending` 即返回。查询失败、响应不匹配或预算耗尽时交付最后可信结果，仍为 `pending` 时可继续查询该 `P`。调用取消按取消规则处理。直接 HTTP `/api/end` 和取消时自动补发的 `end` 均不做上述轮询。
 - **只读注解**。`app.find` 缓存未命中、`app.list`、`snap` 与 `watch` 可在引擎工作位前按 FIFO 等待（共 6 项，各 45 秒）。MCP 不聚合结果。仅 `status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`。前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位。
 - **发现内容**。英文 Server Instructions 从当前证据、用户授权与窗口保护出发，说明会话与模式、O/P/ref 权利、紧凑树与 `tree v8 delta` 读法、证据选择、动作核验与恢复、用户协作与结束边界，并给出整屏 JPEG 可能按最长边缩小、JPEG 坐标须换算回 `O.screen` 且勿重复旋转的原则。调用方可直接复用充分的证据，无需固定调用顺序；Instructions 不含 `snap` JSON 示例与局部 `crop` 完整换算公式，局部 `crop` 精确换算公式由 `result v4` 尾段 `note crop_map` 在规范局部图交付时按需给出（见 [3.1](#31-result-v4-外壳投影顺序与省略清单)）。各工具的 Description 说明该工具的核心用法、正例与相邻工具分流。输入 Schema 给出字段、互斥与依赖，字段旁的提示保留宿主转换时可能丢失的限制；低频异常处置由运行时 `error.message` 与 `result v4` `note` 行承接。宿主可另外加载含首屏恢复表与高危跨工具反例的单文件 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。Schema、Server Instructions 与各工具 Description 按正文与结构校验，其字节统计只作诊断、不设篇幅上限；`SKILL.md` 按正文、恢复表、反例与可解码示例校验，并设 UTF-8 LF 体积 `≤ 6,000` 字节的回归上限（由 [skill_test.go](../internal/mcp/skill_test.go) 断言）。
 - **指引维护**。每条规则按调用方的决策确定主要说明位置、遗漏风险、宿主可能裁剪的部分及一个反例。长例只保留一处。涉及授权、不可逆后果、投影丢失和不同入口默认值的提示，可在调用点重复。
@@ -43,6 +43,7 @@ flowchart LR
 
 带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、`inspect` 读取失败或引用未定位到当前活动会话时不续租。取得工作位后的截图失败不回退续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
 
+- **`status`**：可选 `reference`（`O…`/`P…`，≤64 字节；省略时查询自身就绪状态 `can_start`）与可选整数 `wait_ms`（`0–5000`，默认 `0`；省略或 `0` 立即返回）。`O` 引用仅允许省略或 `0`，传正数 `wait_ms` 由严格解码器返回 `invalid_request`；自身状态建议 `3000`、`P` 建议 `5000`，适配器原样透传至服务端，不在客户端循环模拟。显式 `O`/`P` 定位到当前活动会话时仅在入口续租一次。详细等待与终态投影规则见 [接口契约 §4](interface.md#4-post-apistatus)。
 - **`act`** 的封闭根对象必填 `reference` 和 `kind`，动作参数与可选的 `image`、`watch`、`wait_for` 同级。按 [八种动作](interface.md#kind-八分支规范) 选择必填和可选参数。Schema 用一份属性表描述各动作，`direction` 和 `amount` 枚举各取并集，`amount` 无全局默认值。服务端在认领前拒绝缺参、跨动作字段和不适用的枚举，即使调用方通过 Schema 校验也可能收到 `invalid_request`。
   - `target` 为单层封闭对象，至少有一个成员，只声明 `ref`（1–64 字符）、`x` 和 `y`（非负整数）。服务端要求引用和完整坐标二选一。对于 `scroll`，`target` 指向要滚动的容器或其内部元素/坐标（而非待滚动查找的终点元素）。根 `not` 排除带完整坐标的 `target` 与 `bubble` 或 `assume_action` 并存。双击与缩放只接受坐标，服务端拒绝引用。`swipe` 的 `from` 和 `to` 在 Schema 中均要求完整坐标。
   - `scroll`：`target`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，在完整裁剪视口内按二维 ACTION_DOWN 起点规划，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
@@ -101,16 +102,16 @@ flowchart LR
 
 1. **`text` 复合流程与失败细节**：
    - 直接合法输入框需 `role=input`、含 `text`、未禁用、`protected=false` 与正面积几何（`protected != false` 报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）；包装壳/占位子/共位输入按三步硬停顺序定向绑定（不绕过密码/禁用/受保护框）。
-   - 原生来源唯一时可区分重复资源名，仅已聚焦且绑定成功的 ref 跳过点击。`CandidateCount==1 && Issued && !Accepted`（控件拒写）跳过读回轮询、永不进入提交，返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），原会话有效且未超时时经 `ActTextWrite` 档判稳交付新 `ready O`（首次交付成功省略 `recovery`，失败/重放/`status(P)` 退回 `observe(P, retired)`，STOP 返回 `409 control_revoked` 且不附 `candidate_count`）。写入获接受且即时读回吻合时立即确认；清空还可在获接受且控件上报 `hintMatchesText=true` 时确认；写后宽松刷新不要求保持焦点/启用/可见。确认仅针对取证时刻。写入阶段同屏其他聚焦编辑框不再一票否决，改记 `text_focus_conflict` warning。
+   - 原生来源唯一时可区分重复资源名，仅已聚焦且绑定成功的 ref 跳过点击。`CandidateCount==1 && Issued && !Accepted`（控件拒写）跳过读回轮询、永不进入提交，返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`、`candidate_count=1`、`outcome=uncertain`），原会话有效且未超时时经 `ActTextWrite` 档判稳交付新 `ready O`（首次交付成功给消息型 `check` 核验字段，无新 `O`/重放/`status(P)` 且无阻塞时推荐 `observe({"reference":"P…"})`，STOP 返回 `409 control_revoked` 且不附 `candidate_count`）。写入获接受且即时读回吻合时立即确认；清空还可在获接受且控件上报 `hintMatchesText=true` 时确认；写后宽松刷新不要求保持焦点/启用/可见。确认仅针对取证时刻。写入阶段同屏其他聚焦编辑框不再一票否决，改记 `text_focus_conflict` warning。
    - `accepted=true` 遇读回不符/不可用一律记录 `text_readback_mismatch`（带 `stage=verify`、`reason`、`expected_len`/`actual_len`）或 `text_readback_unavailable`（`reason=node_stale|readback_timeout|readback_failed`）warning 后继续：省略 `submit` 时返回 `outcome=executed` 并附后观察；携带 `submit` 时继续进入提交阶段（无 `stage=verify` 的 `409 text_submit_not_executed` 出口）。
-   - 已认领且携带 `submit` 时发布仅含 `write` 与 `submit` 两字段的 `text_input`。`submit="n..."` 依赖按钮自身新鲜重验（不再二次读回输入框），失败返回 `outcome=partial`（`409 text_submit_not_executed`、`stage=submit`）；`submit="enter_key"` 去掉内容全等校验，保留同前台、输入框存活持焦与无双焦点冲突门禁（遗留零候选重绑回写绑定状态，验证阶段已吻合而预提交读回不符/缺值时对称补记 `stage=verify` warning），门禁失败返回 `outcome=partial`（`stage=submit`）。`partial` 首次成功交付带新 ready `O` 且省略 `recovery`，重复 `P`/冻结/交付失败投影 `observe(P, retired)`。
+   - 已认领且携带 `submit` 时发布仅含 `write` 与 `submit` 两字段的 `text_input`。`submit="n..."` 依赖按钮自身新鲜重验（不再二次读回输入框），失败返回 `outcome=partial`（`409 text_submit_not_executed`、`stage=submit`）；`submit="enter_key"` 去掉内容全等校验，保留同前台、输入框存活持焦与无双焦点冲突门禁（遗留零候选重绑回写绑定状态，验证阶段已吻合而预提交读回不符/缺值时对称补记 `stage=verify` warning），门禁失败返回 `outcome=partial`（`stage=submit`）。`partial` 首次成功交付带新 ready `O` 且返回消息型 `check`，重复 `P`/冻结/交付失败且活动会话无阻塞时推荐 `observe({"reference":"P…"})`。
    - `submit="enter_key"` 在 `outcome=executed` 且后观察成功时，零额外 RPC 检测同源非密码输入框是否新增单个换行符（`\n` 或 `\r\n`）；命中时保持 `outcome=executed` 并追加 `warning(code="text_enter_newline", stage="submit", reason="newline_inserted")`（无长度、无 `refs`）。
-   - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到读回警告、`text_enter_newline` 或 `partial`，先读 `text_input`、警告与新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标、提交状态和授权后只补确定未派发的提交点击（不要重复按回车或重写文字）。提交不明时先核对首响新 O 和页面回执，无新 O 时遵循 `recovery`，传输漏收时用原 P 查 `status(P)`，有重复风险时停止。草稿保持未提交。
-   - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）：聚焦回执已终止但绑定失败返回 `409 text_target_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），在原会话有效且未超时时经短暂判稳交付新 `ready O`，首次响应附 `observation` 并省略 `recovery`；聚焦回执未知或报错返回 `504 action_result_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），按回执分档判稳并尝试交付。两类分支交付失败、重放或 `status(P)` 不附 `observation` 并返回 `observe(P, retired)`；STOP/撤权优先返回 `409 control_revoked`。
+   - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到读回警告、`text_enter_newline` 或 `partial`，先读 `text_input`、警告与新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标、提交状态和授权后只补确定未派发的提交点击（不要重复按回车或重写文字）。提交不明时先核对首响新 `O` 和页面回执，无新 `O` 时遵循 `recovery`，传输漏收时用原 `P` 查 `status(P)`，有重复风险时停止。草稿保持未提交。
+   - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）：聚焦回执已终止但绑定失败返回 `409 text_target_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），在原会话有效且未超时时经短暂判稳交付新 `ready O`，首次响应附 `observation` 并给消息型 `check`；聚焦回执未知或报错返回 `504 action_result_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），按回执分档判稳并尝试交付。两类分支交付失败、重放或 `status(P)` 不附 `observation`，活动会话无阻塞时推荐 `observe({"reference":"P…"})`（否则消息型 `check`）；STOP/撤权优先返回 `409 control_revoked`。
    - 阶段错误的 `error.details` 含 `stage`、`reason`、`dispatch`（固定 `focus`/`write`/`submit` 三键）及可选 `candidate_count`。文本模式写作 `error.details=<紧凑 JSON>`。详见 [接口契约 §6](interface.md#6-post-apiact)。
 2. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
 
-八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。请求 `image=true` 且首响成功交付带图的新 O 时，即使 `isError=true` 也附图片内容块。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
+八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 `O`。请求 `image=true` 且首响成功交付带图的新 `O` 时，即使 `isError=true` 也附图片内容块。先读首响中的观察，无新 `O` 时遵循 `recovery`（活动会话无阻塞时通常推荐 `observe({"reference":"P…"})`）。重复 `P` 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
 
 </details>
 
@@ -254,7 +255,7 @@ end result
   - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
   - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。`act` 完整执行并交付后观察树时（含 `act.wait_for` 选中的终帧），按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
   - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按当前契约识别观察列与等待行。节点行的 `hint` 仍表示控件提示文字。
-- `focus_unconfirmed` 首次响应可附新 `ready O` 且省略 `recovery`；重放与 `status(P)` 不附 `observation` 并投影 `recovery entry=observe ref=<P> input=retired`。
+- `focus_unconfirmed` 首次响应可附新 `ready O` 并给消息型 `check`；重放与 `status(P)` 不附 `observation`，活动会话无阻塞时输出 `recovery check observe({"reference":"<P>"}) "Check which field has focus before entering text."`。
 - **`text_input` 与 `partial` 示例**：
   ```text
   result v4 err op=P7391_14 outcome=partial
@@ -302,7 +303,7 @@ end result
   - `act_watch status=<complete|failed|not_started> [start_after=<ms>ms] [to_tree=<ms>ms] [fps=… frames=<captured>/<requested> dropped=<n> grid=<cols>x<rows> elapsed=<ms>ms offsets=<…>ms]` / `act_watch.error <code> "<message>"`
   - `cleanup <state> [exec=…] [tasks=…] [recents=…] [display=…]` / `cleanup.error …`
   - `error <code> "<message>"` / `error.details=<紧凑 JSON>`
-  - `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`
+  - `recovery <action>[ <tool>(<compact-json-args>)][ <json-quoted-message>]`
 - **`app` 行与列表块**：
   - 单行头：`app <kind> [pkg=…] [task=…] [user=…] [src_task=…] [target_tasks=…] [src_display=…] [display=…] [remaining_tasks=…] [ownership=…] [reused=…] [state_preserved=…] [fg_restore=…] [complete=…] [target_pids=…] [killed_pids=…] [remaining_pids=…] [restarted=…] [package_state=…] [total=…] [truncated=…] [fg=…] [at=…]`（`state_preserved` 仅在 `open`/`claim`/`handoff` 输出的可空布尔：新建为 `false`，证据不足或结果未确认为 `null`；`true` 仅表示同任务前后任务记录组件未变——同屏复用另核所在显示 ID、`claim`/`handoff` 另核包名——不保证任务内页面或顶层 Activity 未重置；`open`/`claim` 请以随附后观察核对实际界面，`handoff` 随附的为原虚拟屏后观察）
   - `app_items v1 kind=find|list count=<n> ... end app_items`
@@ -332,25 +333,21 @@ wait trigger=timeout observation=O4821_78 condition=unmet matches=[n7] total=1 t
 
 上例规范 `wait` 行满足 `trigger=timeout` 且 `condition=unmet`（`!= met`），完整 `result v4` 尾段因此在 `end result` 前附带表序 10 的 `note wait_timeout` 行；若同行 `condition=met` 则附带表序 9 的 `note wait_timeout_met` 行。
 
-<details>
-<summary>展开查看：recovery 行 ref= 确定性解析顺序与 4 条安全红线</summary>
+#### `recovery` 规范行
 
-`structured`/`both` 的 `recovery.reference` 仍保持 `"O"`/`"P"`/`"none"`；文本投影层在单次调用内按以下规则解析精确 `ref=`，无法证明安全时严格回退为抽象词 `O`/`P`/`none`：
+`recovery` 在 `result v4` 中与 `structuredContent.recovery` 保持 1:1 无损等价，文本投影层不做任何引用猜测、改写或回退。各段之间以单个 ASCII 空格分隔；`action` 必填，`call` 与 `message` 按需各自整段省略。`call` 写作 `<tool>(<单行紧凑 JSON 对象>)`，`arguments` 按固定键序 `kind`、`reference`、`scope`、`wait_ms` 输出（跳过缺席项）；`message` 为严格 JSON 双引号字符串（1–192 字节单行可打印 ASCII 受控常量）。非法、缺失、空对象、`null` 或未知结构的 `recovery` 整字段回退为 `json v1 path="/recovery" value=...`。完整动作与调用子集约束见 [接口契约 §2](interface.md#recovery-成员与语义)。
 
-1. `reference=none` → `none`；
-2. `entry=retry` & `reference=O` → 结果携带的合法 `O` → 请求引用合法 `O` → 抽象词 `O`；
-3. `entry=status|end` & `reference=O` → `target_reference` → 请求引用 → 抽象词 `O`；
-4. `entry=status` & `reference=P`：
-   - `device_busy` 取 `blocking_operation_id`（无则回退 `P`，**红线 1**）；
-   - `reference_has_no_session`/`operation_unknown`/`operation_not_found`/缺 bool 的 `request_closed` 取 `target_reference` → 请求引用 → `P`；
-   - 本次 `operation_id` 合法且满足 `outcome=uncertain|partial`、`operation_state=running`、`phase=executed_revoked`、`request_closed=true`、`cause` 属 `running|executed_revoked|cleanup_pending`、错误码属 `call_cancelled|transport_unavailable|invalid_response|task_lifecycle_busy|text_submit_not_executed` 或 `cleanup.state=pending|unconfirmed` 时取本次 `operation_id`；
-   - 依次取 `start_operation_id` → `session.origin` → `target_reference` → 回退 `P`（**红线 4**）。
-5. `entry=observe` & `reference=P`：`partial`/`text_submit_not_executed` 优先取本次 `operation_id`；否则取 `session.origin` → 合法请求引用 → 满足特定采集/观察/不确定条件的本次 `operation_id` → 回退 `P`（**红线 2**）；
-6. `entry=end` & `reference=P`：依序取 `error.details.start_operation_id` → `session.origin` → `start_operation_id` → 请求引用 → 回退 `P`（**红线 3**）。
-
-四条安全红线保证：跨 Agent 忙时无 `blocking_operation_id` 不填自身 `op`；`observation_not_found`/`no_ready_observation`/`content_unavailable` 不填自身 `op`；无 `session` 的 `session_ended`/`session_expired`/`control_revoked` 对 `end/P` 不填 `op`；准入被拒的 `start` 不填自身 `op`。
-
-</details>
+```text
+recovery retry
+recovery revise "Choose a node from the referenced observation."
+recovery check status({})
+recovery check status({"reference":"P123","wait_ms":5000})
+recovery check observe({"reference":"P123"}) "Check the current screen without repeating the action."
+recovery check app({"kind":"list","reference":"P123","scope":"session"})
+recovery check "Verify the previous effect before attempting it again."
+recovery user "Ask the user to unlock the device."
+recovery stop
+```
 
 ### 3.3 树块
 
@@ -522,9 +519,15 @@ end timeline
 
 - **独立操作编号与有会话旧版**：取消包装对工作工具发起的自动 `end` 使用独立操作编号 `P_end`（`P_end != P_work`），请求体引用原 `P_work` 并携带 `allow_borrowed=true`，不复用原工作编号。`2025-11-25` 与 `2025-06-18` 会话中的 `notifications/cancelled` 仅取消同一 `Mcp-Session-Id` 内对应 JSON-RPC 请求 ID 的在途 handler，不跨会话影响相同请求 ID 的其他会话；取消包装保留已知服务事实或返回 `operation_unknown`/`uncertain`/`call_cancelled`，只读工具不发 `end`。`2026-07-28` 的流断开取消语义保持不变。
 
+**取消与漏收 `recovery` 投影规则**：
+1. `app(find/list)` 取消总是省略 `recovery`；无 `P` 只读工具（`status`/`inspect`/`diagnose`）未取得可信服务结果时省略 `recovery`。
+2. 原服务响应或自动 `end` 回执给出明确用户 STOP 证据（如非已知非 STOP 原因的 `control_revoked` 或 `user_stop`/`mode_switch` 会话原因）时输出 `recovery stop`；适配器因取消自行补发 `end` 本身不推定为用户 STOP。
+3. 取消剥离了图片、`O`、`wait`、分镜或确认会话已撤权时，丢弃依赖原现场的 `recovery`：`snap`/`watch` 取得原服务结果仅损失图片时省略；`act` 已确认 `executed` 且无错误及后观察失败时省略；`not_executed` 仅在原建议不依赖现场且会话未撤权时保留；其余需要核验且请求已发出或可能发出、持有合法具体 `P` 时输出 `recovery check status({"reference":"<P>"}) "Check the operation before repeating it."`（仅指向原 `P`，不可指向补发 `end` 的 `P`）。
+4. 未受剥离影响的可信服务结果保留其业务 `recovery`；无可信结果且错误码属 `call_cancelled`、`transport_unavailable`、`invalid_response`、`response_too_large` 时，仅在请求已发出或可能发出（`MayHaveSent`）、持有合法具体 `P` 且非 `status`/`inspect`/`diagnose` 时输出 `recovery check status({"reference":"<P>"}) "Check the operation before repeating it."`；发送前本地拒绝、未分配 `P` 或无 `MayHaveSent` 证据时省略 `recovery`。
+
 **漏收恢复两段论**：
-1. 服务到 MCP 适配器结果丢失：带 `P` 工具返回含 `P` 的结构化 `transport_unavailable`，宿主随后用 `status(P)` 恢复事实；
-2. MCP 到宿主结果彻底丢失且宿主无 `P`：需通过已持有的 `O`/`P` 或 `status()` 恢复原会话（不得使用 MCP 请求 ID 作恢复编号）。
+1. 服务到 MCP 适配器结果丢失：带 `P` 工具在请求已发出或可能发出时返回含 `P` 的 `transport_unavailable`/`invalid_response`/`response_too_large` 及 `check status({"reference":"<P>"})`，宿主随后用 `status(P)` 恢复事实；
+2. MCP 到宿主结果彻底丢失且宿主无 `P`：需通过已持有的 `O`/`P` 或 `status({})` 恢复原会话（不得使用 MCP 请求 ID 作恢复编号）。
 
 ---
 

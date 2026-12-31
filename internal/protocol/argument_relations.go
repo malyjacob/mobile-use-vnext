@@ -10,6 +10,13 @@ import (
 func (s *argumentSurvey) relations(form, path string, obj argumentObject) {
 	child := func(key string) string { return joinArgument(path, key) }
 	switch form {
+	case "status":
+		ref := argumentString(obj["reference"])
+		if strings.HasPrefix(ref, "O") && obj["wait_ms"] != nil {
+			if n, err := parseExactDecimalInt(obj["wait_ms"]); err == nil && n > 0 && n <= MaxStatusWaitMS {
+				s.report(dependencyPriority, "conflicting_fields", "wait_ms", "O 引用不支持正数 wait_ms；请省略或设为 0")
+			}
+		}
 	case "act":
 		if obj["watch"] != nil && obj["wait_for"] != nil {
 			s.report(dependencyPriority, "conflicting_fields", "", "watch 与 wait_for 请按观察目的只保留一个")

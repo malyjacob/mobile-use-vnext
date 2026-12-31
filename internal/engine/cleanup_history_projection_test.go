@@ -129,9 +129,12 @@ func TestUnknownEndClosesReferenceWithoutEndingCurrentSession(t *testing.T) {
 	}
 	h.engine.mu.Unlock()
 
-	if _, statusErr := h.engine.Status("agent", "Punknown"); statusErr == nil ||
-		statusErr.Code != protocol.CodeOperationUnknown || statusErr.HTTPStatus != 409 {
-		t.Fatalf("status unknown P = %+v", statusErr)
+	if statusRes, statusErr := h.engine.Status("agent", "Punknown"); statusErr != nil ||
+		statusRes == nil || statusRes.Error == nil ||
+		statusRes.Error.Code != protocol.CodeOperationUnknown || statusRes.HTTPStatus != 409 {
+		t.Fatalf("status unknown P = %+v, err=%+v", statusRes, statusErr)
+	} else {
+		requireRecoveryAction(t, statusRes, protocol.RecoveryActionCheck, msgStatusUnknownOp)
 	}
 
 	repeat, apiErr := h.engine.End("agent", "Preq", "Punknown")
@@ -281,6 +284,7 @@ func TestStatusHistoricalObservationStopsRecoveryWhenCleanupStops(t *testing.T) 
 	h := newHarnessWithClock(t, false)
 	session := &sessionState{
 		Origin: "Pold", Agent: "agent", Mode: "virtual", State: SessionEnded,
+		Reason: "client_end",
 		StartedAt: time.Now().Add(-time.Minute), EndedAt: time.Now(), Epoch: 1,
 	}
 	cleanup := &cleanupState{
@@ -290,8 +294,12 @@ func TestStatusHistoricalObservationStopsRecoveryWhenCleanupStops(t *testing.T) 
 	}
 	h.engine.mu.Lock()
 	h.engine.retired = []*retiredState{{session: session, cleanup: cleanup}}
+	h.engine.operations["Pold"] = &operationState{
+		ID: "Pold", Agent: "agent", Kind: "start", State: OperationFinished,
+		Outcome: OutcomeExecuted, SessionOrigin: session.Origin,
+	}
 	h.engine.observations["Oold"] = &observationState{
-		ID: "Oold", Agent: "agent", SessionEpoch: session.Epoch,
+		ID: "Oold", Agent: "agent", SessionEpoch: session.Epoch, Origin: session.Origin,
 		Status: ObservationReady, ActionableUntil: time.Now().Add(time.Minute),
 	}
 	h.engine.mu.Unlock()
@@ -300,11 +308,10 @@ func TestStatusHistoricalObservationStopsRecoveryWhenCleanupStops(t *testing.T) 
 	if apiErr != nil {
 		t.Fatalf("status pending historical observation: %v", apiErr)
 	}
-	if pending.Cleanup == nil || pending.Cleanup.State != protocol.CleanupPending ||
-		pending.Recovery == nil || pending.Recovery.Entry != protocol.RecoveryEntryStatus ||
-		pending.Recovery.Cause != protocol.RecoveryCauseCleanupPending {
+	if pending.Cleanup == nil || pending.Cleanup.State != protocol.CleanupPending {
 		t.Fatalf("pending historical status = %+v", pending)
 	}
+	requireRecoveryCall(t, pending, protocol.RecoveryCallStatusOpWait("Pold"), "")
 
 	h.engine.mu.Lock()
 	cleanup.State = protocol.CleanupUnconfirmed

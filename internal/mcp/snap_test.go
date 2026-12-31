@@ -191,8 +191,12 @@ func TestSnapCancellationClearsImageAndSkipsEnd(t *testing.T) {
 		t.Fatalf("cancellation error = %#v", execution.result.Error)
 	}
 	if recovery := execution.result.Recovery; recovery == nil ||
-		recovery.Entry != protocol.RecoveryEntryStatus || recovery.Reference != protocol.RecoveryReferenceP {
-		t.Fatalf("cancelled snap recovery = %#v, want status/P", recovery)
+		recovery.Action != protocol.RecoveryActionCheck ||
+		recovery.Call == nil || recovery.Call.Tool != "status" ||
+		recovery.Call.Arguments.Reference != snapRequests[0].OperationID ||
+		recovery.Call.Arguments.WaitMS != nil ||
+		recovery.Message != msgCheckOperationBeforeRepeat {
+		t.Fatalf("cancelled snap recovery = %#v, want check status(%s)", recovery, snapRequests[0].OperationID)
 	}
 	if execution.result.Image != nil || execution.image != nil {
 		t.Fatal("cancelled snap retained image material")

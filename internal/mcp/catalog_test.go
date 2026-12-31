@@ -40,7 +40,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 		"FIFO (6 items, 45s)", "capture once admitted",
 		"error.message", "`note` lines",
 		"omit `submit`", "submit=\"n...\"", "submit=\"enter_key\"", "multiline editors usually insert a newline", "never submit again after automatic success",
-		"recovery entry=... ref=...",
+		"recovery <action> [tool(args)] [message]",
 		"app(handoff, restore_foreground=true)",
 		"Stop input after STOP, revocation, or expiry",
 		"return all `borrowed` tasks", "`owned` virtual window",
@@ -52,6 +52,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 	for _, retired := range []string{
 		"base=_", "~ updates fields", "keeps the baseline grade",
 		"hint=snap", "hint=wait_for", "visual=", " change=matched_base",
+		"recovery entry=",
 		"result v3",
 		"result v4 <ok|err>",
 		"floor(l+", "floor(t+",

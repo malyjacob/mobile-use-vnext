@@ -175,8 +175,12 @@ func TestUnreferencedQueriesNeverRenewTheLease(t *testing.T) {
 		t.Fatalf("unreferenced read moved the lease: %v -> %v", before, got)
 	}
 	// An unknown reference is a normal negative answer, never a renewal.
-	if _, apiErr := h.engine.Status("agent", "Odoes-not-exist"); apiErr == nil {
-		t.Fatal("unknown status reference was admitted")
+	if unknownObs, apiErr := h.engine.Status("agent", "Odoes-not-exist"); apiErr != nil ||
+		unknownObs == nil || unknownObs.Error == nil ||
+		unknownObs.Error.Code != protocol.CodeObservationGone || unknownObs.HTTPStatus != 409 {
+		t.Fatalf("unknown status reference = %+v err=%+v, want observation_not_found/409", unknownObs, apiErr)
+	} else {
+		requireRecoveryCall(t, unknownObs, protocol.RecoveryCallStatusSelf(), msgStatusObsNotFound)
 	}
 	if _, apiErr := h.engine.Diagnose("agent", &protocol.DiagnoseRequest{
 		Reference: "Pdoes-not-exist", HasRef: true,

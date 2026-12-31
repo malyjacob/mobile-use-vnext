@@ -58,7 +58,7 @@ Read ` + "`" + `fg=package#task` + "`" + ` and ` + "`" + `screen=WxH@display_id`
 - Explore with plain ` + "`" + `act` + "`" + `; attach ` + "`" + `wait_for` + "`" + ` at the top level only for a known signal (starts after confirmed execution, default 5s; first match may predate the action). ` + "`" + `inspect` + "`" + `, ` + "`" + `wait_for` + "`" + `, and ` + "`" + `act.wait_for` + "`" + ` share ` + "`" + `target` + "`" + `/` + "`" + `state` + "`" + ` on compact objects (` + "`" + `unknown` + "`" + ` != ` + "`" + `false` + "`" + `; ` + "`" + `unique` + "`" + ` counts targets before state; ` + "`" + `stable=true` + "`" + ` cannot prove readiness).
 - Default ` + "`" + `text` + "`" + ` is write-only (omit ` + "`" + `submit` + "`" + `). For one authorized submission, pass ` + "`" + `submit="n..."` + "`" + ` (visible button ref, no ENTER fallback) or ` + "`" + `submit="enter_key"` + "`" + ` (single-line Enter-submit fields only; multiline editors usually insert a newline); never submit again after automatic success.
 - Separate execution (` + "`" + `outcome` + "`" + `, omitted on ` + "`" + `ok` + "`" + `+` + "`" + `executed` + "`" + ` without ` + "`" + `state` + "`" + `), observation, ` + "`" + `wait` + "`" + `/` + "`" + `image` + "`" + `/` + "`" + `act_watch` + "`" + `, and the user's goal. ` + "`" + `tree_change` + "`" + ` (` + "`" + `unchanged` + "`" + `/` + "`" + `detail_only` + "`" + `/` + "`" + `matched_base` + "`" + `) and ` + "`" + `visual_change` + "`" + ` alone never justify repeating an action. Read ` + "`" + `error.message` + "`" + ` and ` + "`" + `note` + "`" + ` lines on warnings, crops, queues, or failures for exact handling.
-- Follow ` + "`" + `recovery entry=... ref=...` + "`" + ` (replace abstract ` + "`" + `O` + "`" + `/` + "`" + `P` + "`" + ` with the real full ID). Never repeat an ` + "`" + `executed` + "`" + ` action for a missing tree or image. On ` + "`" + `partial` + "`" + `/` + "`" + `uncertain` + "`" + ` act, inspect the returned O or follow recovery. With action_completion_unknown the input may still take effect even after a stable observation. Never blindly repeat it; an unknown ` + "`" + `P` + "`" + ` cannot rule out dispatch. Stop input after STOP, revocation, or expiry; dispatched commands may still take effect.
+- Follow ` + "`" + `recovery <action> [tool(args)] [message]` + "`" + ` (` + "`" + `retry` + "`" + `/` + "`" + `revise` + "`" + `/` + "`" + `check` + "`" + `/` + "`" + `user` + "`" + `/` + "`" + `stop` + "`" + `; any ` + "`" + `call` + "`" + ` already carries a concrete ID and is never auto-executed). Never repeat an ` + "`" + `executed` + "`" + ` action for a missing tree or image. On ` + "`" + `partial` + "`" + `/` + "`" + `uncertain` + "`" + ` act, inspect the returned O or follow recovery. With action_completion_unknown the input may still take effect even after a stable observation. Never blindly repeat it; an unknown ` + "`" + `P` + "`" + ` cannot rule out dispatch. Stop input after STOP, revocation, or expiry; dispatched commands may still take effect.
 
 # Involve the user and finish safely
 
@@ -94,9 +94,9 @@ var toolCatalog = []toolDefinition{
 		name: "status",
 		description: "Check readiness, input rights, or one operation without reading the screen (preserves O).\n" +
 			"- {}: can_start and blocking_code (no lease renewal; returned session may already have ended).\n" +
-			"- {\"reference\":\"O1\"}: observation_state and input_state.\n" +
+			"- {\"reference\":\"O1\"}: observation_state and input_state (positive wait_ms rejected).\n" +
 			"- {\"reference\":\"P1\"}: execution, phase, recovery, and cleanup (finished op can be uncertain; unknown P cannot rule out dispatch).\n" +
-			"Active-session O/P renews the lease. Use observe for a live tree or diagnose for recurring trouble.",
+			"Optional wait_ms (0-5000, omit or 0 for immediate return) waits for a readiness transition (recommended 3000) or a running/pending P change (recommended 5000). Active-session O/P renews the lease. Use observe for a live tree or diagnose for recurring trouble.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -106,6 +106,13 @@ var toolCatalog = []toolDefinition{
       "maxLength": 64,
       "pattern": "^[OP]",
       "description": "Full O or P; omit for can_start."
+    },
+    "wait_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5000,
+      "default": 0,
+      "description": "Wait budget in ms (0 or omitted returns immediately). Allowed only with self or P reference (positive wait_ms with O reference is rejected). Recommended: 3000 for self, 5000 for P."
     }
   },
   "required": [],

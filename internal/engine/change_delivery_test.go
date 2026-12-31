@@ -97,8 +97,7 @@ func TestActRejectionDeliveryKeepsRetry(t *testing.T) {
 			}
 			result := h.actWith(t, "PdeliveryVisual", h.tapRefRequest(t, before.ID, button.Ref))
 			requireNotExecuted(t, result, protocol.CodeTargetChanged)
-			requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-				protocol.RecoveryInputEffective, "")
+			requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActLocateInNewObs)
 			requireFullTree(t, result.Observation, 3)
 			if result.Observation.ID != h.currentObservationID() || observationStatus(h, result.Observation.ID) != ObservationReady {
 				t.Fatalf("delivered observation %q is not ready", result.Observation.ID)
@@ -126,9 +125,10 @@ func TestActTextPartialDeliveryOmitsChanges(t *testing.T) {
 	result := h.actWith(t, "PtextPartialVisual", textFlowRequest(reference, ref, "hello", &trueValue))
 	requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted, "submit", "submit_target_unconfirmed")
 	requireChanges(t, result.Observation, "", "")
-	if result.Observation.ID == "" || observationStatus(h, result.Observation.ID) != ObservationReady || result.Recovery != nil {
+	if result.Observation.ID == "" || observationStatus(h, result.Observation.ID) != ObservationReady {
 		t.Fatalf("partial text did not deliver a ready observation: %+v", result)
 	}
+	requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextSubmitNotExec)
 	requireQuality(t, result.Observation.Quality, protocol.QualityUnknown, 0, protocol.QualityStopNotSampled)
 }
 

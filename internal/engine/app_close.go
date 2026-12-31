@@ -37,6 +37,11 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 
 	targets, targetErr := e.freezeCloseTargets(work.Ctx, session, req)
 	if targetErr != nil {
+		if targetErr.Code == protocol.CodeControlUI {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.AppTargetControlUI = true
+			})
+		}
 		return e.finishAppError(op, "preflight",
 			appViewWithDisplay(req.Kind, session.Display.ID), targetErr)
 	}
@@ -47,6 +52,9 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 		}
 	})
 	if len(targets) > e.cfg.MaxCloseTasks {
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.AppCloseCapacityLimit = true
+		})
 		return e.finishAppError(op, "preflight",
 			appViewWithDisplay(req.Kind, session.Display.ID),
 			capacityError("本次关闭目标数量超过上限", e.cfg.MaxCloseTasks))
@@ -110,6 +118,7 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 		e.finishStage(work, stageDispatch, startedDispatch)
 		switch result.Receipt {
 		case device.DispatchTerminated:
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) { r.Dispatched = true })
 			if removeErr != nil {
 				item.Outcome = OutcomeUncertain
 				item.Error = statusError(protocol.CodeAppTaskUnconfirmed,
@@ -133,6 +142,7 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 				firstErr = statusError(protocol.CodeStopped, "任务关闭未派发")
 			}
 		default:
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) { r.Dispatched = true })
 			item.Outcome = OutcomeUncertain
 			item.Error = statusError(protocol.CodeAppTaskUnconfirmed,
 				"任务关闭结果未确认，请先核验现状").Public()

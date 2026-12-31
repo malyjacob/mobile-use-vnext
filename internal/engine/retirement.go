@@ -190,6 +190,7 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 		op.diag.partial = true
 		defer e.sealDiagnosisLocked(op)
 		defer finishWarningsLocked(op)
+		defer e.broadcastStatusLocked()
 		if op.Kind == "act" && op.Claimed {
 			defer func() {
 				if op.Outcome != OutcomeUncertain {
@@ -198,7 +199,6 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 				if work.completionUnknown || work.UI != nil && work.UI.record.State == uiStateMayDispatch {
 					markCompletionRisk(op)
 				}
-				op.Recovery = newRecovery(protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP, protocol.RecoveryInputRetired, "")
 			}()
 			if u := work.uncertain; u != nil && authorityHeld && (!work.Deadline.IsZero() && !now.Before(work.Deadline) || work.Ctx != nil && work.Ctx.Err() == context.DeadlineExceeded) {
 				op.Outcome, op.Phase, op.Error = OutcomeUncertain, "work_deadline", u.err.Public()
@@ -228,7 +228,6 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 				op.Error = nil
 			}
 			op.Outcome = ""
-			op.Recovery = nil
 			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 			return
 		}
@@ -256,7 +255,6 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 				} else {
 					e.actWatchFreezeLocked(op, true)
 				}
-				op.Recovery = e.actPostFrozenRecoveryLocked(op)
 				e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 				return
 			}
@@ -299,7 +297,6 @@ func freezeImageReadLocked(op *operationState, work *workState, authorityHeld bo
 	}
 	op.Outcome = ""
 	op.Phase = phase
-	op.Recovery = nil
 	if apiErr != nil {
 		op.Error = apiErr.Public()
 		if apiErr.HTTPStatus != 0 && apiErr.HTTPStatus != protocol.Status(apiErr.Code) {
@@ -365,16 +362,6 @@ func (e *Engine) freezeTextLocked(op *operationState, work *workState) {
 		details["candidate_count"] = stage.failureCount
 	}
 	op.Error = &protocol.Error{Code: code, Message: message, Details: details}
-	inputState := inputStateFor(op.Kind, op.AppKind, op.Reference, code, op.Claimed)
-	if inputState == "" {
-		inputState = protocol.RecoveryInputRetired
-	}
-	op.Recovery = planRecovery(recoveryInput{
-		Tool: op.Kind, AppKind: op.AppKind, Reference: op.Reference, Code: code,
-		Phase: op.Phase, Outcome: op.Outcome, Claimed: op.Claimed,
-		InputState: inputState, ActAction: op.ActAction,
-		Cleanup: cleanupValue(e.cleanupForOriginLocked(op.SessionOrigin)),
-	})
 }
 
 func ledgerSessionOf(s *sessionState) *LedgerSession {

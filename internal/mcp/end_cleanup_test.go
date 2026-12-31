@@ -64,7 +64,7 @@ func TestExplicitEndStopConditions(t *testing.T) {
 				next := endReceipt("pending")
 				next.OperationState = "finished"
 				next.Cleanup.Execution = "confirmed"
-				next.Recovery = &protocol.Recovery{Cause: "cleanup_pending"}
+				next.Recovery = protocol.RecoveryCheckCall(protocol.RecoveryCallStatusOpWait("P2"), "")
 				if calls == 2 {
 					switch mode {
 					case "error":
@@ -94,7 +94,7 @@ func TestExplicitEndStopConditions(t *testing.T) {
 func TestExplicitEndRefreshesCleanup(t *testing.T) {
 	fake := newTestDeviceService(t)
 	fake.setHandler("end", func(w http.ResponseWriter, r *http.Request, _ string) {
-		writeTestJSON(w, 200, fmt.Sprintf(`{"operation_id":%q,"outcome":"executed","target_reference":"P1","cleanup":{"state":"pending","execution":"confirmed","tasks":"pending","recents":"pending","display":"pending"},"recovery":{"entry":"status","reference":"P","input_state":"revoked","cause":"cleanup_pending"}}`, testOperationHeader(r)))
+		writeTestJSON(w, 200, fmt.Sprintf(`{"operation_id":%q,"outcome":"executed","target_reference":"P1","cleanup":{"state":"pending","execution":"confirmed","tasks":"pending","recents":"pending","display":"pending"},"recovery":{"action":"check","call":{"tool":"status","arguments":{"reference":%q,"wait_ms":5000}}}}`, testOperationHeader(r), testOperationHeader(r)))
 	})
 	fake.setHandler("status", func(w http.ResponseWriter, r *http.Request, body string) {
 		p := fake.requestsFor("end")[0].OperationID

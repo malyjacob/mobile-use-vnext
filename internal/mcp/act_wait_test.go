@@ -35,7 +35,7 @@ func TestActWaitForwardingAndProjection(t *testing.T) {
 				if tc.captureFailed {
 					status = http.StatusServiceUnavailable
 					post = `"observation":{"status":"failed","missing":["tree","image"],"error":{"code":"hierarchy_unavailable","message":"No tree"}}` +
-						`,"recovery":{"entry":"observe","reference":"P","input_state":"retired","cause":"post_observation_failed"}`
+						`,"recovery":{"action":"check","call":{"tool":"snap","arguments":{"reference":` + fmt.Sprintf("%q", testOperationHeader(r)) + `}},"message":"Inspect the screen visually. Input requires a ready observation."}`
 				}
 				writeTestJSON(w, status, fmt.Sprintf(`{"operation_id":%q,"outcome":"executed","wait":%s,%s}`, testOperationHeader(r), tc.wait, post))
 			})
@@ -64,7 +64,7 @@ func TestActWaitForwardingAndProjection(t *testing.T) {
 					text := testTextContent(t, out)
 					requireTestContains(t, text, "\nwait "+tc.line+"\n")
 					if tc.captureFailed {
-						requireTestContains(t, text, "recovery entry=observe")
+						requireTestContains(t, text, `recovery check snap(`)
 					}
 				}
 				if mode != ResultModeText {

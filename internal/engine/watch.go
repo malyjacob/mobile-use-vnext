@@ -84,7 +84,7 @@ func (e *Engine) runWatch(work *workState, op *operationState, fps float64, fram
 	if err != nil {
 		return fail(imageEncodeError(err))
 	}
-	cells, offsets, lastCapturedAt, captureErr := e.captureWatch(work, probe.SFID, frames, interval, geometry, grid)
+	cells, offsets, lastCapturedAt, captureErr := e.captureWatch(work, op, probe.SFID, frames, interval, geometry, grid)
 	if captureErr != nil {
 		return fail(captureErr)
 	}
@@ -97,6 +97,13 @@ func (e *Engine) runWatch(work *workState, op *operationState, fps float64, fram
 	sheet, grid, err := e.watchEncoder.EncodeContactSheet(cells, geometry)
 	e.finishStage(work, stageImage, startedImage)
 	if err != nil || len(sheet.Data) == 0 {
+		if errors.Is(err, imaging.ErrOutputTooLarge) && frames > 2 {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.ImageErrorCode = protocol.CodeImageTooLarge
+				r.ImageErrorSource = imgErrOutputBudget
+				r.WatchFailureReason = watchReasonOutputTooLargeShrinkable
+			})
+		}
 		return fail(imageEncodeError(err))
 	}
 	meta := &protocol.ImageMeta{
@@ -121,7 +128,7 @@ func (e *Engine) runWatch(work *workState, op *operationState, fps float64, fram
 	return result
 }
 
-func (e *Engine) captureWatch(work *workState, sfid uint64, frames int, interval time.Duration,
+func (e *Engine) captureWatch(work *workState, op *operationState, sfid uint64, frames int, interval time.Duration,
 	geometry imaging.Geometry, grid imaging.Grid) ([]*image.RGBA, []int64, time.Time, *protocol.APIError) {
 	defer e.finishStage(work, stageWatch, time.Now())
 	cells := make([]*image.RGBA, 0, frames)
@@ -141,6 +148,9 @@ func (e *Engine) captureWatch(work *workState, sfid uint64, frames int, interval
 			continue
 		}
 		if e.watchDisplayChanged(work) {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.WatchFailureReason = watchReasonGeometryChanged
+			})
 			return nil, nil, time.Time{}, staleImageDisplay()
 		}
 		frameCtx, cancel := context.WithTimeout(work.Ctx, watchFrameTimeout)
@@ -153,9 +163,15 @@ func (e *Engine) captureWatch(work *workState, sfid uint64, frames int, interval
 			break
 		}
 		if timedOut {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.WatchFailureReason = watchReasonSingleFrameTimeout
+			})
 			return nil, nil, time.Time{}, protocol.NewError(503, protocol.CodeImageCapture, "单帧截图读取已超时")
 		}
 		if e.watchDisplayChanged(work) {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.WatchFailureReason = watchReasonGeometryChanged
+			})
 			return nil, nil, time.Time{}, staleImageDisplay()
 		}
 		if err != nil || source.CapturedAt.IsZero() {
@@ -165,6 +181,9 @@ func (e *Engine) captureWatch(work *workState, sfid uint64, frames int, interval
 		cell, err := e.watchEncoder.DecodeCell(source.Data, geometry, grid)
 		e.finishStage(work, stageImage, startedImage)
 		if errors.Is(err, imaging.ErrGeometry) {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.WatchFailureReason = watchReasonGeometryChanged
+			})
 			return nil, nil, time.Time{}, staleImageDisplay()
 		}
 		if err != nil || cell == nil {
@@ -175,6 +194,11 @@ func (e *Engine) captureWatch(work *workState, sfid uint64, frames int, interval
 		offsets = append(offsets, max(0, lastCapturedAt.Sub(t0).Milliseconds()))
 	}
 	if work.Ctx.Err() != nil || len(cells) < 2 {
+		if work.Ctx.Err() == nil && len(cells) == 1 {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.WatchFailureReason = watchReasonSingleFrameTimeout
+			})
+		}
 		return nil, nil, time.Time{}, protocol.NewError(503, protocol.CodeImageCapture, "连续观察未取得足够画面")
 	}
 	return cells, offsets, lastCapturedAt, nil

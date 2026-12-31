@@ -344,7 +344,6 @@ func (e *Engine) freezeShellDeadlineLocked(work *workState, run *shellState) {
 	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
 		op.State, op.FinishedAt = OperationFinished, time.Now()
 		op.Phase = "work_deadline"
-		op.Recovery = nil
 		if run != nil && run.State == ShellConfirmed {
 			op.Outcome = OutcomeExecuted
 			op.Error = nil
@@ -361,6 +360,7 @@ func (e *Engine) freezeShellDeadlineLocked(work *workState, run *shellState) {
 		}
 		e.sealDiagnosisLocked(op)
 		e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
+		e.broadcastStatusLocked()
 	}
 	if run == nil || run.OperationID != work.OperationID || run.settled() {
 		return
@@ -391,7 +391,6 @@ func (e *Engine) freezeShellNotDispatchedLocked(work *workState) {
 	op.State, op.FinishedAt = OperationFinished, time.Now()
 	op.Phase = "work_deadline"
 	op.Outcome = OutcomeNotExecuted
-	op.Recovery = nil
 	apiErr := protocol.NewError(503, protocol.CodeDeviceUnavailable, "命令未派发：工作期限已到")
 	op.Error = apiErr.Public()
 	if apiErr.HTTPStatus != 0 && apiErr.HTTPStatus != protocol.Status(apiErr.Code) {
@@ -402,6 +401,7 @@ func (e *Engine) freezeShellNotDispatchedLocked(work *workState) {
 	op.Activity.ExitCode = nil
 	e.sealDiagnosisLocked(op)
 	e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
+	e.broadcastStatusLocked()
 }
 
 // detachShellWorkLocked handles the shell-specific part of an abandoned work
@@ -853,6 +853,7 @@ func (e *Engine) finishShellNotStarted(op *operationState, work *workState, run 
 		if e.session != nil && e.session.Epoch == run.Epoch {
 			e.confirmCleanupBarrierLocked()
 		}
+		e.broadcastStatusLocked()
 	}
 	e.mu.Unlock()
 	if !frozen {
@@ -945,6 +946,11 @@ func (e *Engine) finishShellConfirmed(op *operationState, work *workState, run *
 	if truncated != nil {
 		extra = append(extra, eventlog.Bool("truncated", *truncated))
 	}
+	if outputErr != nil && outputErr.Code == protocol.CodeShellOutput {
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.ObsErrorCode = protocol.CodeShellOutput
+		})
+	}
 	e.logShell("shell.finish", run, extra...)
 	return e.finishShellResult(op, work, result, OutcomeExecuted, nil)
 }
@@ -979,6 +985,7 @@ func (e *Engine) confirmShellBarrier(run *shellState, termination string, exitCo
 	if e.session != nil && e.session.Epoch == run.Epoch {
 		e.confirmCleanupBarrierLocked()
 	}
+	e.broadcastStatusLocked()
 	e.mu.Unlock()
 	e.launchExecutionCleanupRecheck()
 }
@@ -1247,10 +1254,12 @@ func (e *Engine) recordRecoveredShellOperation(run *shellState, termination stri
 	op.FinishedAt = time.Now()
 	if termination == terminationExited && exitCode != nil {
 		op.Outcome = OutcomeExecuted
+		e.broadcastStatusLocked()
 		return
 	}
 	op.Outcome = OutcomeUncertain
 	op.Error = &protocol.Error{Code: protocol.CodeShellUnknown, Message: "无法确认本次命令结束状态"}
+	e.broadcastStatusLocked()
 }
 
 func (e *Engine) logShell(name string, run *shellState, extra ...eventlog.Field) {

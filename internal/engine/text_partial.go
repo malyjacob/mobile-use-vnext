@@ -211,11 +211,12 @@ func (e *Engine) finishPartialTerminal(work *workState, op *operationState,
 			public.ID != "" && public.Status != "failed" &&
 			e.textDeliveryReadyLocked(op, public, now) {
 			op.Delivered = true
+			op.rec.HasPublishedObs = true
+			op.rec.PublishedObsID = public.ID
 		}
 		e.finishOperationLocked(op, OutcomePartial, phase, errToSave)
 	}
 	outcome := op.Outcome
-	recovery := op.Recovery
 	var savedErr *protocol.Error
 	if op.Error != nil {
 		cloned := *op.Error
@@ -232,7 +233,7 @@ func (e *Engine) finishPartialTerminal(work *workState, op *operationState,
 	if !revokedTerminal && public != nil {
 		result.Observation = public
 	}
-	result.Recovery = recovery
+	e.projectResultRecovery(op, result)
 	if revokedTerminal {
 		e.addSessionIfEnded(result)
 	}

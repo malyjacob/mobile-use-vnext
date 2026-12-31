@@ -144,12 +144,22 @@ func (e *Engine) registerOperationLockedCtx(ctx context.Context, p, agent, kind 
 				eventlog.Str("tool", kind),
 				eventlog.Str("state", "closed"))
 		}
+		now := time.Now()
+		f := recoveryFacts{
+			Tool:                     "status",
+			StatusView:               "operation",
+			Replay:                   true,
+			OpID:                     p,
+			OpState:                  OperationFinished,
+			Outcome:                  closedOutcome(e.closedKnown[p]),
+			RequestClosed:            true,
+			RequestClosedNotAdmitted: e.closedKnown[p],
+		}
+		e.fillLiveFactsLocked(&f, agent, now)
 		return nil, &protocol.Result{
 			OperationID: p, OperationState: OperationFinished, Outcome: closedOutcome(e.closedKnown[p]),
 			RequestClosed: &closed,
-			Recovery: planRecovery(recoveryInput{
-				Reference: protocol.RecoveryReferenceP, Code: protocol.CodeRequestClosed,
-			}),
+			Recovery:      planRecovery(f),
 		}, nil
 	}
 	if len(e.operations) >= e.cfg.MaxOperations {
@@ -166,6 +176,7 @@ func (e *Engine) registerOperationLockedCtx(ctx context.Context, p, agent, kind 
 	}
 	if bindSession && e.session != nil {
 		op.SessionOrigin = e.session.Origin
+		op.rec.OrigSessionEpoch = e.session.Epoch
 	}
 	op.diag.registration = e.nextRegistrationLocked()
 	if e.session != nil && e.session.State != SessionEnded {
@@ -200,6 +211,7 @@ func (e *Engine) evictOperationsLocked() {
 			s.diagnostics.inc(&s.diagnostics.evicted)
 		}
 		delete(e.operations, oldest.ID)
+		e.broadcastStatusLocked()
 	}
 }
 
@@ -301,7 +313,7 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 		return nil
 	}
 	if op.State == OperationFinished {
-		return op.Recovery
+		return e.projectFirstResponseRecoveryLocked(op, nil, time.Now())
 	}
 	op.State = OperationFinished
 	op.Outcome = outcome
@@ -315,6 +327,14 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 		if apiErr.HTTPStatus != 0 && apiErr.HTTPStatus != protocol.Status(apiErr.Code) {
 			op.HTTPStatus = apiErr.HTTPStatus
 		}
+		if apiErr.Details != nil {
+			if blocking, ok := apiErr.Details["blocking_operation_id"].(string); ok && blocking != "" {
+				op.rec.BlockingOpID = blocking
+			}
+			if reason, ok := apiErr.Details["reason"].(string); ok && reason == "queue_timeout" {
+				op.rec.FIFOTimedOut = true
+			}
+		}
 	}
 	// The terminal summary is written in the same critical section as the
 	// operation's own finish, so a later completed operation always has a
@@ -327,31 +347,8 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 		e.log.Event(eventlog.Info, "watch.finished", eventlog.Str("operation_id", op.ID),
 			eventlog.Str("tool", WorkWatch), eventlog.Str("phase", phase), eventlog.Str("code", code))
 	}
-	if isReadOnlyImageWork(op.Kind) {
-		// A read-only image terminal has no tool-level next step: the image is delivered
-		// once in the first response, and a duplicate P or status(P) replays the
-		// same bounded summary without guessing a retry.
-		op.Recovery = nil
-		return nil
-	}
-	inputState := op.InputState
-	if inputState == "" {
-		inputState = inputStateFor(op.Kind, op.AppKind, op.Reference, code, op.Claimed)
-	}
-	op.Recovery = planRecovery(recoveryInput{
-		Tool: op.Kind, AppKind: op.AppKind, Reference: op.Reference, Code: code, Phase: phase,
-		Outcome: outcome, Claimed: op.Claimed, Delivered: op.Delivered,
-		InputState: inputState, ActAction: op.ActAction,
-		Cleanup: cleanupValue(e.cleanupForOriginLocked(op.SessionOrigin)),
-	})
-	if op.Kind == "act" && (op.ActAction == "text" || outcome == OutcomeUncertain && op.Claimed) {
-		// Act recovery is projected read-only from the saved semantic plan plus
-		// live facts. Temporary durability blockers must not pollute the stored
-		// observe base.
-		return op.Recovery
-	}
-	op.Recovery = e.durabilityRecoveryLocked(protocol.RecoveryReferenceP, inputState, op.Recovery)
-	return op.Recovery
+	e.broadcastStatusLocked()
+	return e.projectFirstResponseRecoveryLocked(op, nil, op.FinishedAt)
 }
 
 // setOperationReference records the reference kind the request already used.
@@ -363,6 +360,7 @@ func (e *Engine) setOperationReference(op *operationState, reference string, ids
 	e.mu.Lock()
 	op.Reference = reference
 	if len(ids) > 0 {
+		op.rec.RequestRef = ids[0]
 		e.diagnosisInputLocked(op, ids[0])
 	}
 	e.mu.Unlock()
@@ -788,6 +786,7 @@ func (e *Engine) finishWithError(op *operationState, phase string, apiErr *proto
 			result.BlockingOperationID = blocking
 		}
 	}
+	e.projectResultRecovery(op, result)
 	return result
 }
 

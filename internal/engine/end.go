@@ -54,7 +54,7 @@ func (e *Engine) EndWithOptionsCtx(ctx context.Context, agent, p string, req *pr
 	// target reference is that same P, the target did not exist before this
 	// request and must not inherit the current session merely because the new
 	// end operation was admitted first.
-	if reference == op.ID && referenceKind(reference) == protocol.RecoveryReferenceP {
+	if reference == op.ID && referenceKind(reference) == opRefP {
 		resolution = endResolution{referenceUnknown: true}
 	} else {
 		resolution = e.resolveEndLocked(agent, reference, now)
@@ -100,6 +100,7 @@ func (e *Engine) EndWithOptionsCtx(ctx context.Context, agent, p string, req *pr
 			e.mu.Lock()
 			if e.operations[op.ID] == op {
 				delete(e.operations, op.ID)
+				e.broadcastStatusLocked()
 			}
 			e.mu.Unlock()
 		}
@@ -120,6 +121,7 @@ func (e *Engine) EndWithOptionsCtx(ctx context.Context, agent, p string, req *pr
 		if !refusedBorrowed {
 			result.Cleanup = notApplicableCleanup()
 		}
+		op.rec.RequestClosedProvenNotAdmitted = true
 		e.mu.Unlock()
 		e.finishOperation(op, OutcomeNotExecuted, "closed_before_admission", nil)
 		e.persistAsync()
@@ -163,7 +165,7 @@ func (e *Engine) EndWithOptionsCtx(ctx context.Context, agent, p string, req *pr
 				result.Session = e.sessionViewLocked(session)
 				result.Cleanup = nil
 				e.finishOperationLocked(op, OutcomeNotExecuted, "admission", apiErr)
-				result.Recovery = nil
+				result.Recovery = e.projectFirstResponseRecoveryLocked(op, result, now)
 				e.mu.Unlock()
 				return result, nil
 			}
@@ -235,8 +237,8 @@ func (e *Engine) normalizeEndDuplicateLocked(reference string, result *protocol.
 			// A refused end produced no closure fact. A later session end by a
 			// different P must never attach its cleanup snapshot to this record.
 			result.Cleanup = nil
-			result.Recovery = nil
 			result.TargetReference = reference
+			result.Recovery = e.projectReplayRecoveryLocked(op, result, time.Now(), false, statusWaitMeta{})
 			return
 		}
 		session := e.sessionByOriginLocked(op.SessionOrigin)
@@ -244,18 +246,13 @@ func (e *Engine) normalizeEndDuplicateLocked(reference string, result *protocol.
 		if op.Kind == "end" || (session != nil && session.State == SessionEnded) {
 			result.Cleanup = cleanupViewOf(cleanup)
 		}
-		if result.Recovery != nil &&
-			result.Recovery.Entry == protocol.RecoveryEntryStatus &&
-			result.Recovery.Cause == protocol.RecoveryCauseCleanupPending &&
-			(cleanup == nil || cleanup.State != protocol.CleanupPending) {
-			result.Recovery = nil
-		}
 		if op.Error != nil && op.Error.Code == protocol.CodeOperationUnknown &&
 			op.Phase == "reference_unknown" {
 			closedFlag := true
 			result.TargetReference = reference
 			result.RequestClosed = &closedFlag
 		}
+		result.Recovery = e.projectReplayRecoveryLocked(op, result, time.Now(), false, statusWaitMeta{})
 		return
 	}
 	if _, closed := e.closed[result.OperationID]; !closed {
@@ -275,7 +272,17 @@ func (e *Engine) normalizeEndDuplicateLocked(reference string, result *protocol.
 	result.Phase = "reference_unknown"
 	result.TargetReference = result.OperationID
 	result.Error = &protocol.Error{Code: protocol.CodeOperationUnknown, Message: "原操作不可用"}
-	result.Recovery = nil
+	result.Recovery = planRecovery(recoveryFacts{
+		Tool:                     "end",
+		Replay:                   true,
+		OpID:                     result.OperationID,
+		OpState:                  OperationFinished,
+		Outcome:                  OutcomeUncertain,
+		Phase:                    "reference_unknown",
+		ErrorCode:                protocol.CodeOperationUnknown,
+		RequestClosed:            true,
+		RequestClosedNotAdmitted: false,
+	})
 	result.RequestClosed = &closedFlag
 	result.IncludeSession = true
 	result.Session = nil

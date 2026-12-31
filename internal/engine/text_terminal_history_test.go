@@ -30,8 +30,11 @@ func TestTextTerminalHistory(t *testing.T) {
 			if want == OutcomePartial && (first.Error.Code != protocol.CodeTextSubmitNotExecuted || len(first.Warnings) != 1 || first.Warnings[0].Reason != prefixReason) {
 				t.Fatalf("partial %+v %+v", first.Error, first.Warnings)
 			}
-			if want == OutcomeUncertain && (first.Error.Code != protocol.CodeTextResultUnknown || first.Observation == nil || first.Recovery != nil) {
-				t.Fatalf("uncertain %+v obs=%+v rec=%+v", first.Error, first.Observation, first.Recovery)
+			if want == OutcomeUncertain {
+				if first.Error.Code != protocol.CodeTextResultUnknown || first.Observation == nil {
+					t.Fatalf("uncertain %+v obs=%+v rec=%+v", first.Error, first.Observation, first.Recovery)
+				}
+				requireRecoveryAction(t, first, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 			}
 			check := func(stage string) {
 				t.Helper()

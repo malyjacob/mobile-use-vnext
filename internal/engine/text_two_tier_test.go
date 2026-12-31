@@ -251,9 +251,10 @@ func TestTextTwoTierUnavailableMatrix(t *testing.T) {
 					requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitNotExecuted,
 						"new", opID, "agent")
 					requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
-					if result.Observation == nil || result.Recovery != nil {
+					if result.Observation == nil {
 						t.Fatalf("partial observation=%t recovery=%+v", result.Observation != nil, result.Recovery)
 					}
+					requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextSubmitNotExec)
 				} else {
 					if result.Outcome != OutcomeExecuted || result.Error != nil {
 						t.Fatalf("outcome=%q error=%+v, want executed", result.Outcome, result.Error)
@@ -309,10 +310,11 @@ func TestTextTwoTierAcceptedFalseStaysUncertain(t *testing.T) {
 			requireTextDetail(t, details, "candidate_count", 1)
 			requireControlledMessage(t, result.Error.Message, textWriteRejectedMessage,
 				"new", "other", opID, "agent")
-			if result.Observation == nil || result.Observation.Status != "complete" || result.Recovery != nil ||
+			if result.Observation == nil || result.Observation.Status != "complete" ||
 				len(result.Warnings) != 0 {
 				t.Fatalf("observation=%+v recovery=%+v warnings=%+v", result.Observation, result.Recovery, result.Warnings)
 			}
+			requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 			if autoSubmit {
 				requireTextInput(t, result, protocol.TextInputUncertain, protocol.TextInputNotExecuted)
 			} else if result.TextInput != nil {
@@ -385,10 +387,11 @@ func TestTextHintClearTrustRules(t *testing.T) {
 		result := h.actWith(t, "PhintRejected", textFlowRequest(obsRef, ref, "", &auto))
 		if result.Outcome != OutcomeUncertain || result.Error == nil ||
 			result.Error.Code != protocol.CodeTextResultUnknown || len(result.Warnings) != 0 ||
-			result.Observation == nil || result.Recovery != nil {
+			result.Observation == nil {
 			t.Fatalf("outcome=%q error=%+v warnings=%+v obs=%+v recovery=%+v",
 				result.Outcome, result.Error, result.Warnings, result.Observation, result.Recovery)
 		}
+		requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 		details := textDetailsOf(t, result)
 		requireTextDetail(t, details, "stage", "write")
 		requireTextDetail(t, details, "reason", "write_rejected")
@@ -482,9 +485,10 @@ func TestTextAutoSubmitEnterFocusConflictAndSourceGates(t *testing.T) {
 			len(result.Warnings[0].Refs) != 1 || result.Warnings[0].Refs[0] != ghost {
 			t.Fatalf("warnings = %+v", result.Warnings)
 		}
-		if result.Observation == nil || result.Observation.Status != "complete" || result.Recovery != nil {
+		if result.Observation == nil || result.Observation.Status != "complete" {
 			t.Fatalf("observation=%+v recovery=%+v", result.Observation, result.Recovery)
 		}
+		requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextSubmitNotExec)
 		tap, set, _, key := dev.counts()
 		if tap != 0 || set != 1 || key != 0 {
 			t.Fatalf("tap=%d set=%d key=%d, want 0/1/0", tap, set, key)
@@ -568,9 +572,7 @@ func TestTextFocusUnconfirmedDeliveryAndReplay(t *testing.T) {
 		result.Observation.ID == "" || result.Observation.ID == obsRef {
 		t.Fatalf("focus delivery observation = %+v", result.Observation)
 	}
-	if result.Recovery != nil {
-		t.Fatalf("focus delivery recovery = %+v, want omitted", result.Recovery)
-	}
+	requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextFocusUnconfirmed)
 	if result.TextInput != nil || len(result.Warnings) != 0 {
 		t.Fatalf("text_input=%+v warnings=%+v, want omitted", result.TextInput, result.Warnings)
 	}
@@ -586,7 +588,7 @@ func TestTextFocusUnconfirmedDeliveryAndReplay(t *testing.T) {
 	if status.Observation != nil {
 		t.Fatalf("status(P) observation = %+v, want omitted", status.Observation)
 	}
-	requireObserveRecovery(t, status.Recovery)
+	requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextFocusUnconfirmed)
 
 	duplicate, apiErr := h.engine.Act(context.Background(), "agent", result.OperationID, req)
 	if apiErr != nil || duplicate == nil {
@@ -595,7 +597,7 @@ func TestTextFocusUnconfirmedDeliveryAndReplay(t *testing.T) {
 	if duplicate.Observation != nil {
 		t.Fatalf("duplicate P observation = %+v, want omitted", duplicate.Observation)
 	}
-	requireObserveRecovery(t, duplicate.Recovery)
+	requireRecoveryAction(t, duplicate, protocol.RecoveryActionCheck, msgActTextFocusUnconfirmed)
 }
 
 func TestTextFocusUnconfirmedDeliveryFailureDropsPlaceholder(t *testing.T) {
@@ -618,7 +620,7 @@ func TestTextFocusUnconfirmedDeliveryFailureDropsPlaceholder(t *testing.T) {
 	if result.Observation != nil {
 		t.Fatalf("failed focus delivery returned observation = %+v", result.Observation)
 	}
-	requireObserveRecovery(t, result.Recovery)
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(h.engine.session.Origin), msgActTextFocusUnconfirmed)
 	tap, set, _, key := dev.counts()
 	if tap != 1 || set != 0 || key != 0 {
 		t.Fatalf("tap=%d set=%d key=%d, want 1/0/0", tap, set, key)
@@ -644,9 +646,10 @@ func TestTextFocusUnknownReceiptDelivers(t *testing.T) {
 	requireTextDetail(t, details, "stage", "focus")
 	requireTextDetail(t, details, "reason", "focus_unconfirmed")
 	requireTextDispatch(t, details, "unknown", "not_attempted", "not_attempted")
-	if !deliveredReadyObservation(result.Observation) || result.Recovery != nil || len(result.Warnings) == 0 || result.Warnings[len(result.Warnings)-1].Code != "action_completion_unknown" {
+	if !deliveredReadyObservation(result.Observation) || len(result.Warnings) == 0 || result.Warnings[len(result.Warnings)-1].Code != "action_completion_unknown" {
 		t.Fatalf("missing uncertain delivery: warnings=%v recovery=%v", result.Warnings, result.Recovery)
 	}
+	requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextFocusUnconfirmed)
 	if got := h.device.captureCount() - before; got < 4 {
 		t.Fatalf("captures=%d", got)
 	}
@@ -741,9 +744,7 @@ func TestTextVerifyReadbackTimeoutBothTiers(t *testing.T) {
 		if result.Observation == nil || result.Observation.ID == "" || result.Observation.ID == obsRef {
 			t.Fatalf("partial observation = %+v, want fresh ready O", result.Observation)
 		}
-		if result.Recovery != nil {
-			t.Fatalf("delivered partial observation must omit recovery, got %+v", result.Recovery)
-		}
+		requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextSubmitNotExec)
 		_, _, _, key := dev.counts()
 		if key != 0 {
 			t.Fatalf("key calls = %d, want 0 when submit liveness read times out", key)
@@ -874,7 +875,7 @@ func TestTextFocusPollDeadlineReportsDeadlineNotRevocation(t *testing.T) {
 	if result.Observation != nil {
 		t.Fatalf("deadline focus result returned observation: %+v", result.Observation)
 	}
-	requireObserveRecovery(t, result.Recovery)
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(h.engine.session.Origin), msgActTextResultUncertain)
 }
 
 func TestTextFocusUnconfirmedRefPathDeliversNewObservation(t *testing.T) {
@@ -896,9 +897,7 @@ func TestTextFocusUnconfirmedRefPathDeliversNewObservation(t *testing.T) {
 	if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == obsRef {
 		t.Fatalf("observation = %+v want delivered new O", result.Observation)
 	}
-	if result.Recovery != nil {
-		t.Fatalf("recovery = %+v, want omitted", result.Recovery)
-	}
+	requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextFocusUnconfirmed)
 	tap, set, _, key := dev.counts()
 	if tap != 1 || set != 0 || key != 0 {
 		t.Fatalf("tap=%d set=%d key=%d, want 1/0/0", tap, set, key)
@@ -923,7 +922,7 @@ func TestTextFocusUnconfirmedImageFailureDropsPlaceholder(t *testing.T) {
 	if result.Observation != nil {
 		t.Fatalf("failed image focus delivery returned observation = %+v", result.Observation)
 	}
-	requireObserveRecovery(t, result.Recovery)
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(h.engine.session.Origin), msgActTextFocusUnconfirmed)
 }
 
 func TestFreezeTextFocusUnconfirmedKeepsTargetError(t *testing.T) {
@@ -952,5 +951,9 @@ func TestFreezeTextFocusUnconfirmedKeepsTargetError(t *testing.T) {
 		dispatch["write"] != textDispatchNotAttempted || dispatch["submit"] != textDispatchNotAttempted {
 		t.Fatalf("frozen dispatch = %#v", details["dispatch"])
 	}
-	requireObserveRecovery(t, op.Recovery)
+	status, apiErr := h.engine.Status("agent", op.ID)
+	if apiErr != nil {
+		t.Fatalf("status(P): %+v", apiErr)
+	}
+	requireRecoveryCall(t, status, protocol.RecoveryCallObserve(session.Origin), msgActTextFocusUnconfirmed)
 }

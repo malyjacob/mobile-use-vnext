@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +69,13 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("error.", "code", v4Token)
 	add("error.", "message", v4String)
 	add("error.", "details", v4JSON)
-	add("recovery.", "entry reference input_state cause", v4Token)
+	add("recovery.", "action", v4Token)
+	add("recovery.", "call", v4Object)
+	add("recovery.", "message", v4String)
+	add("recovery.call.", "tool", v4Token)
+	add("recovery.call.", "arguments", v4Object)
+	add("recovery.call.arguments.", "kind reference scope", v4Token)
+	add("recovery.call.arguments.", "wait_ms", v4Literal)
 	add("observation.", "status id captured_at tree_change visual_change", v4Token)
 	add("observation.", "origin revision actionable_until", v4Omitted)
 	add("observation.", "foreground screen image error", v4Object)
@@ -438,10 +446,10 @@ func resultV4Time(value string) (string, bool) {
 	return "", false
 }
 
-// encodeResultText renders the result v4 compact envelope. requestRef is the
-// single-call request reference used only to resolve recovery refs to concrete
-// O/P IDs; it never mutates the structured result.
+// encodeResultText renders the result v4 compact envelope. requestRef is
+// retained for call-site compatibility and is not used to rewrite recovery.
 func encodeResultText(raw []byte, isError bool, requestRef string) (string, error) {
+	_ = requestRef
 	members, values, ok := resultMemberMap(raw, true)
 	if !ok {
 		return "", fmt.Errorf("result object required")
@@ -718,7 +726,7 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 	// 13. Recovery guidance.
 	if rawValue, present := values["recovery"]; present {
 		handled["recovery"] = true
-		if !renderRecoveryV4(w, rawValue, values, requestRef) {
+		if !renderRecoveryV4(w, rawValue) {
 			w.fallback("/recovery", rawValue)
 		}
 	}
@@ -2028,327 +2036,42 @@ func renderErrorV4(w *resultV4Writer, prefix string, raw []byte) bool {
 	return true
 }
 
-func renderRecoveryV4(w *resultV4Writer, raw []byte, top map[string]json.RawMessage, requestRef string) bool {
-	_, values, ok := resultMemberMap(raw)
-	if !ok {
+// renderRecoveryV4 renders one validated protocol.Recovery strictly in the
+// canonical single-line form:
+//
+//	recovery <action>[ <tool>(<compact-json-args>)][ <json-quoted-message>]
+//
+// Segments are separated by a single ASCII space. Invalid, legacy, null, or
+// malformed objects return false so the caller emits controlled fallback rather
+// than a trusted recovery line.
+func renderRecoveryV4(w *resultV4Writer, raw []byte) bool {
+	if rawIsNull(raw) {
 		return false
 	}
-	entry, entryOK := rawStringValue(values["entry"])
-	reference, referenceOK := rawStringValue(values["reference"])
-	if !entryOK || !referenceOK || !resultToken(entry) || !resultToken(reference) {
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	var rec protocol.Recovery
+	if err := rec.UnmarshalJSONFrom(dec); err != nil {
 		return false
 	}
-	resolved := resolveRecoveryReference(top, requestRef)
-	if !resultToken(resolved) {
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
 		return false
 	}
-	line := "recovery entry=" + entry + " ref=" + resolved
-	if rawValue, present := values["input_state"]; present {
-		value, valid := rawStringValue(rawValue)
-		if !valid || !resultToken(value) {
-			return false
-		}
-		line += " input=" + value
+	if !protocol.ValidRecovery(&rec) {
+		return false
 	}
-	if rawValue, present := values["cause"]; present {
-		value, valid := rawStringValue(rawValue)
-		if !valid || !resultToken(value) {
+	line := "recovery " + rec.Action
+	if rec.Call != nil {
+		argsJSON, err := protocol.MarshalRecoveryCallArgs(rec.Call.Arguments)
+		if err != nil {
 			return false
 		}
-		line += " cause=" + value
+		line += " " + rec.Call.Tool + "(" + string(argsJSON) + ")"
 	}
-	for name := range values {
-		switch name {
-		case "entry", "reference", "input_state", "cause":
-		default:
-			return false
-		}
+	if rec.Message != "" {
+		line += " " + quoteResult(rec.Message)
 	}
 	w.line(line)
 	return true
-}
-
-// isObsID reports the public observation identifier form used by exact
-// recovery resolution: a safe token beginning with O.
-func isObsID(value string) bool {
-	return len(value) >= 2 && value[0] == 'O' && resultToken(value)
-}
-
-// isOpID reports the public operation identifier form used by exact recovery
-// resolution: a safe token beginning with P.
-func isOpID(value string) bool {
-	return len(value) >= 2 && value[0] == 'P' && resultToken(value)
-}
-
-// resultErrCode prefers the top-level error code, then the observation error
-// code produced by capture-failure paths (observe/wait_for).
-func resultErrCode(top map[string]json.RawMessage) string {
-	if rawError, present := top["error"]; present {
-		if _, values, ok := resultMemberMap(rawError); ok {
-			if code, valid := rawStringValue(values["code"]); valid {
-				return code
-			}
-		}
-	}
-	if rawObservation, present := top["observation"]; present {
-		if _, observation, ok := resultMemberMap(rawObservation); ok {
-			if rawError, present := observation["error"]; present {
-				if _, values, ok := resultMemberMap(rawError); ok {
-					if code, valid := rawStringValue(values["code"]); valid {
-						return code
-					}
-				}
-			}
-		}
-	}
-	return ""
-}
-
-func resultTopString(top map[string]json.RawMessage, name string) string {
-	if raw, present := top[name]; present {
-		if value, ok := rawStringValue(raw); ok {
-			return value
-		}
-	}
-	return ""
-}
-
-func resultTopBoolPtr(top map[string]json.RawMessage, name string) *bool {
-	raw, present := top[name]
-	if !present || rawIsNull(raw) {
-		return nil
-	}
-	if value, ok := rawBoolValue(raw); ok {
-		return &value
-	}
-	return nil
-}
-
-func resultNestedString(top map[string]json.RawMessage, object, name string) string {
-	raw, present := top[object]
-	if !present {
-		return ""
-	}
-	_, values, ok := resultMemberMap(raw)
-	if !ok {
-		return ""
-	}
-	return resultTopString(values, name)
-}
-
-func resultRecoveryFields(top map[string]json.RawMessage) (entry, reference, cause string) {
-	raw, present := top["recovery"]
-	if !present {
-		return "", "", ""
-	}
-	_, values, ok := resultMemberMap(raw)
-	if !ok {
-		return "", "", ""
-	}
-	entry, _ = rawStringValue(values["entry"])
-	reference, _ = rawStringValue(values["reference"])
-	cause, _ = rawStringValue(values["cause"])
-	return entry, reference, cause
-}
-
-func resultCleanupState(top map[string]json.RawMessage) string {
-	raw, present := top["cleanup"]
-	if !present {
-		return ""
-	}
-	_, values, ok := resultMemberMap(raw)
-	if !ok {
-		return ""
-	}
-	state, _ := rawStringValue(values["state"])
-	return state
-}
-
-func resultErrorDetailsStartOperation(top map[string]json.RawMessage) string {
-	rawError, present := top["error"]
-	if !present {
-		return ""
-	}
-	_, values, ok := resultMemberMap(rawError)
-	if !ok {
-		return ""
-	}
-	rawDetails, present := values["details"]
-	if !present || rawIsNull(rawDetails) {
-		return ""
-	}
-	_, details, ok := resultMemberMap(rawDetails)
-	if !ok {
-		return ""
-	}
-	value, _ := rawStringValue(details["start_operation_id"])
-	return value
-}
-
-// resolveRecoveryReference implements proposal §4.3 route R1 exactly: it never
-// invents a reference and falls back to the abstract O/P words at every edge
-// where safety cannot be proven from this single call's facts.
-func resolveRecoveryReference(top map[string]json.RawMessage, requestRef string) string {
-	entry, reference, cause := resultRecoveryFields(top)
-	if reference == "none" {
-		return "none"
-	}
-	switch {
-	case entry == "retry" && reference == "O":
-		if observationID := resultNestedString(top, "observation", "id"); isObsID(observationID) {
-			return observationID
-		}
-		if isObsID(requestRef) {
-			return requestRef
-		}
-		return "O"
-	case (entry == "status" || entry == "end") && reference == "O":
-		if target := resultTopString(top, "target_reference"); isObsID(target) {
-			return target
-		}
-		if isObsID(requestRef) {
-			return requestRef
-		}
-		return "O"
-	case entry == "status" && reference == "P":
-		return resolveStatusRecoveryP(top, requestRef, cause)
-	case entry == "observe" && reference == "P":
-		return resolveObserveRecoveryP(top, requestRef, cause)
-	case entry == "end" && reference == "P":
-		return resolveEndRecoveryP(top, requestRef)
-	default:
-		return reference
-	}
-}
-
-func resolveStatusRecoveryP(top map[string]json.RawMessage, requestRef, cause string) string {
-	errCode := resultErrCode(top)
-	operationID := resultTopString(top, "operation_id")
-	blocking := resultTopString(top, "blocking_operation_id")
-	target := resultTopString(top, "target_reference")
-
-	// Red line 1: a cross-Agent device_busy without an explicit blocking
-	// operation must never point at this adapter's own empty operation.
-	if errCode == "device_busy" {
-		if isOpID(blocking) {
-			return blocking
-		}
-		return "P"
-	}
-	// Query/reference target anomalies: prefer the fact the caller asked about.
-	if errCode == "reference_has_no_session" || errCode == "operation_unknown" || errCode == "operation_not_found" ||
-		(errCode == "request_closed" && resultTopBoolPtr(top, "request_closed") == nil) {
-		if isOpID(target) {
-			return target
-		}
-		if isOpID(requestRef) {
-			return requestRef
-		}
-		return "P"
-	}
-	// The current unresolved/revoked/closed/pending operation outranks a
-	// possibly stale session.origin.
-	if isOpID(operationID) {
-		requestClosed := resultTopBoolPtr(top, "request_closed")
-		cleanupState := resultCleanupState(top)
-		if resultTopString(top, "outcome") == "uncertain" ||
-			resultTopString(top, "outcome") == "partial" ||
-			resultTopString(top, "operation_state") == "running" ||
-			resultTopString(top, "phase") == "executed_revoked" ||
-			(requestClosed != nil && *requestClosed) ||
-			recoveryCauseIs(cause, "running", "executed_revoked", "cleanup_pending") ||
-			errorCodeIs(errCode, "call_cancelled", "transport_unavailable", "invalid_response", "task_lifecycle_busy",
-				"text_submit_not_executed") ||
-			cleanupState == "pending" || cleanupState == "unconfirmed" {
-			return operationID
-		}
-	}
-	if start := resultTopString(top, "start_operation_id"); isOpID(start) {
-		return start
-	}
-	if origin := resultNestedString(top, "session", "origin"); isOpID(origin) {
-		return origin
-	}
-	if isOpID(target) {
-		return target
-	}
-	// Red line 4: an admission-rejected start (recovering, device_unavailable,
-	// ledger_unavailable, ...) must not return the rejected start's own op.
-	return "P"
-}
-
-func resolveObserveRecoveryP(top map[string]json.RawMessage, requestRef, cause string) string {
-	errCode := resultErrCode(top)
-	operationID := resultTopString(top, "operation_id")
-	// A confirmed partial text act owns the observe recovery even when a frozen
-	// copy still carries session.origin: the durable observe(P, retired) must
-	// resolve to this operation's own P both when the first response published
-	// a fresh ready O and when that observation failed or was never attached.
-	if (resultTopString(top, "outcome") == "partial" || errCode == "text_submit_not_executed") &&
-		isOpID(operationID) {
-		return operationID
-	}
-	if origin := resultNestedString(top, "session", "origin"); isOpID(origin) {
-		return origin
-	}
-	if isOpID(requestRef) &&
-		errCode != "operation_unknown" && errCode != "operation_not_found" &&
-		errCode != "request_closed" && errCode != "reference_has_no_session" {
-		return requestRef
-	}
-	if isOpID(operationID) {
-		if cause == "post_observation_failed" ||
-			resultTopString(top, "phase") == "post_observation_failed" ||
-			resultTopString(top, "outcome") == "uncertain" ||
-			resultTopString(top, "outcome") == "partial" ||
-			errorCodeIs(errCode,
-				"observation_expired", "observation_claimed", "observation_retired",
-				"hierarchy_unavailable", "stale_screen", "tree_too_large",
-				"control_ui_on_virtual_display", "display_unavailable",
-				"text_submit_not_executed") {
-			return operationID
-		}
-	}
-	// Red line 2: observation_not_found / no_ready_observation /
-	// content_unavailable must never point at the failed operation itself.
-	return "P"
-}
-
-func resolveEndRecoveryP(top map[string]json.RawMessage, requestRef string) string {
-	if start := resultErrorDetailsStartOperation(top); isOpID(start) {
-		return start
-	}
-	if origin := resultNestedString(top, "session", "origin"); isOpID(origin) {
-		return origin
-	}
-	if start := resultTopString(top, "start_operation_id"); isOpID(start) {
-		return start
-	}
-	if isOpID(requestRef) {
-		return requestRef
-	}
-	// Red line 3: a session_ended/session_expired/control_revoked end without a
-	// session must never return this call's own op; that could bind to a new
-	// active session at admission.
-	return "P"
-}
-
-func recoveryCauseIs(cause string, values ...string) bool {
-	for _, value := range values {
-		if cause == value {
-			return true
-		}
-	}
-	return false
-}
-
-func errorCodeIs(code string, values ...string) bool {
-	for _, value := range values {
-		if code == value {
-			return true
-		}
-	}
-	return false
 }
 
 // The helpers below back the typed block renderers shared by result v4 and the
@@ -2654,7 +2377,13 @@ var resultFields = func() map[string]resultFieldKind {
 	add("error.", "code", fieldToken)
 	add("error.", "message", fieldString)
 	add("error.", "details", fieldJSON)
-	add("recovery.", "entry reference input_state cause", fieldToken)
+	add("recovery.", "action", fieldToken)
+	add("recovery.", "call", fieldObject)
+	add("recovery.", "message", fieldString)
+	add("recovery.call.", "tool", fieldToken)
+	add("recovery.call.", "arguments", fieldObject)
+	add("recovery.call.arguments.", "kind reference scope", fieldToken)
+	add("recovery.call.arguments.", "wait_ms", fieldLiteral)
 	add("observation.", "status id origin revision captured_at actionable_until tree_change visual_change", fieldToken)
 	add("observation.", "quality", fieldObject)
 	add("observation.quality.", "state stop_reason", fieldToken)

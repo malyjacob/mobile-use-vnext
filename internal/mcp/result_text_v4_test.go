@@ -117,9 +117,10 @@ func TestResultV4TextInputSubmitLine(t *testing.T) {
 	text := assertResultTextProjection(t, []byte(`{"operation_id":"P6","outcome":"partial",`+
 		`"text_input":{"write":"executed","submit":"not_executed"},`+
 		`"error":{"code":"text_submit_not_executed","message":"写入已确认，提交未派发"},`+
-		`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`), true, "O1")
+		`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"P6"}},`+
+		`"message":"Check the current screen without repeating the action."}}`), true, "O1")
 	requireTestContains(t, text, "text_input write=executed submit=not_executed\n")
-	requireTestContains(t, text, "recovery entry=observe ref=P6 input=retired\n")
+	requireTestContains(t, text, `recovery check observe({"reference":"P6"}) "Check the current screen without repeating the action."`+"\n")
 	requireTestNotContains(t, text, "enter=")
 }
 
@@ -909,7 +910,7 @@ func TestResultV4DerivedNotesDecoderRejectsTampering(t *testing.T) {
 		t.Fatalf("baseline two-note text rejected: %v\n%s", err, base2)
 	}
 	recoveryValid := "result v4 ok op=P1 state=running phase=queued\n" +
-		"recovery entry=status ref=P1\n" +
+		`recovery check status({"reference":"P1","wait_ms":5000})` + "\n" +
 		expectedResultV4NoteLine("queued") + "\nend result\n"
 	if _, _, err := decodeResultTextV4(t, recoveryValid); err != nil {
 		t.Fatalf("baseline recovery/note text rejected: %v\n%s", err, recoveryValid)
@@ -927,7 +928,7 @@ func TestResultV4DerivedNotesDecoderRejectsTampering(t *testing.T) {
 		{"duplicate kind", strings.Replace(base2, "end result\n", expectedResultV4NoteLine("contact_sheet")+"\nend result\n", 1)},
 		{"unknown kind", strings.Replace(base2, "end result\n", "note future_note \"text\"\nend result\n", 1)},
 		{"note before recovery", "result v4 ok op=P1 state=running phase=queued\n" +
-			expectedResultV4NoteLine("queued") + "\nrecovery entry=status ref=P1\nend result\n"},
+			expectedResultV4NoteLine("queued") + "\n" + `recovery check status({"reference":"P1","wait_ms":5000})` + "\nend result\n"},
 		{"json v1 after note", strings.Replace(valid, "end result\n", "json v1 path=\"/foo\" value=1\nend result\n", 1)},
 		{"body line after note", strings.Replace(valid, "end result\n", "can_start=true\nend result\n", 1)},
 		{"block after note", strings.Replace(valid, "end result\n", "tree v8 full\nend result\n", 1)},

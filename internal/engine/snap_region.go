@@ -24,13 +24,20 @@ func snapRect(b protocol.Bounds) device.Rect {
 	return device.Rect{Left: b.Left, Top: b.Top, Right: b.Right, Bottom: b.Bottom}
 }
 
-func (e *Engine) resolveSnapCrop(work *workState, s *snapSelection) (*protocol.Bounds, time.Time, *protocol.APIError) {
+func (e *Engine) resolveSnapCrop(work *workState, op *operationState, s *snapSelection) (*protocol.Bounds, time.Time, *protocol.APIError) {
 	d, obs := work.Display, s.original
 	var zero time.Time
 	if work.Ctx.Err() != nil {
 		return nil, zero, readStopped()
 	}
 	if obs != nil && (obs.DisplayID != d.ID || obs.DisplayGeneration != d.Generation || !sameScreenGeometry(obs.Screen, d)) {
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			if obs.DisplayID != d.ID || obs.DisplayGeneration != d.Generation {
+				r.SnapFailureReason = snapReasonDisplayConflict
+			} else {
+				r.SnapFailureReason = snapReasonGeometryChanged
+			}
+		})
 		return nil, zero, staleImageDisplay()
 	}
 	if r := s.request.Region; r != nil {
@@ -65,10 +72,16 @@ func (e *Engine) resolveSnapCrop(work *workState, s *snapSelection) (*protocol.B
 		return nil, zero, protocol.NewError(409, protocol.CodeNodeNotFound, "原观察中没有该节点")
 	}
 	if !b.InScreen(d.Width, d.Height) {
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.SnapFailureReason = snapReasonMissingBounds
+		})
 		return nil, zero, protocol.NewError(422, protocol.CodeInvalidTarget, "原节点没有有效屏内矩形")
 	}
 	if projection.DecorationSource[ref] != nil {
 		if s.request.Strict != nil && *s.request.Strict {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.SnapFailureReason = snapReasonDecoratedStrict
+			})
 			return nil, zero, protocol.NewError(422, protocol.CodeInvalidTarget, "摘要节点没有可严格核对的单一来源")
 		}
 		return &b, zero, nil
@@ -79,7 +92,7 @@ func (e *Engine) resolveSnapCrop(work *workState, s *snapSelection) (*protocol.B
 	if s.request.Strict == nil || !*s.request.Strict {
 		return &b, zero, nil
 	}
-	at, err := e.verifySnapNode(work, obs, ref, raw, b)
+	at, err := e.verifySnapNode(work, op, obs, ref, raw, b)
 	if err != nil {
 		return nil, zero, err
 	}

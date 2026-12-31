@@ -52,6 +52,11 @@ func (e *Engine) appKill(_ context.Context, op *operationState, req *protocol.Ap
 	view.Package = req.Target.App
 	plan, targetErr := e.freezeKillTarget(work, epoch, display, req.Target, view)
 	if targetErr != nil {
+		if targetErr.Code == protocol.CodeControlUI {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.AppTargetControlUI = true
+			})
+		}
 		return e.finishAppError(op, "preflight", view, e.killEvidenceError(work, targetErr))
 	}
 	plan, guardErr := e.killGuard(work, epoch, display, req, plan)
@@ -105,8 +110,10 @@ func (e *Engine) appKill(_ context.Context, op *operationState, req *protocol.Ap
 	e.finishStage(work, stageDispatch, startedDispatch)
 	confirmed := e.recordKillReceipt(work, op, epoch, display, final, result)
 	if result.Receipt == device.DispatchNotDispatched {
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) { r.Dispatched = false })
 		return e.finishAppError(op, "dispatch", view, e.killNotDispatchedError(work))
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) { r.Dispatched = true })
 
 	sample := e.sampleKillResult(work, final)
 	sample.apply(view, final.Processes)

@@ -484,9 +484,10 @@ func TestStopAfterUnknownReceiptKeepsOutcomeAndClosesWindow(t *testing.T) {
 			if !released {
 				t.Fatal("uncertain act did not release the ordinary work slot")
 			}
-			if next != 2 || !deliveredReadyObservation(result.Observation) || result.Recovery != nil {
+			if next != 2 || !deliveredReadyObservation(result.Observation) {
 				t.Fatalf("missing uncertain delivery: %d", next)
 			}
+			requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActVerifyEffect)
 
 			if terminal == "stop" {
 				stopNow(t, h)

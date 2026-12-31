@@ -41,6 +41,7 @@ func (e *Engine) installAckLocked(req *protocol.AppSyncRequest, eligible bool) *
 		if in.Action == "release" {
 			current.held = false
 			ack.State = "released"
+			e.broadcastStatusLocked()
 		} else if req.AppInstanceID == e.app.InstanceID && req.StopPending == nil {
 			ack.State = "held"
 		}
@@ -57,6 +58,7 @@ func (e *Engine) installAckLocked(req *protocol.AppSyncRequest, eligible bool) *
 		*current = installAttempt{app: req.AppInstanceID, seq: in.Seq, held: eligible}
 		if eligible {
 			ack.State = "held"
+			e.broadcastStatusLocked()
 		}
 	}
 	return ack

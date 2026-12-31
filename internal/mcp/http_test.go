@@ -1465,7 +1465,7 @@ func TestHTTPLegacyCancellationFacts(t *testing.T) {
 		fake.setHandler("end", func(writer http.ResponseWriter, request *http.Request, body string) {
 			writeTestJSON(writer, http.StatusOK,
 				`{"error":{"code":"operation_unknown","message":"unknown"},`+
-					`"recovery":{"entry":"status","reference":"P"}}`)
+					`"recovery":{"action":"check","message":"Verify the original operation's effect before assuming it did not run."}}`)
 		})
 		server := newTestMCPServer(t, fake)
 		httpServer := httptest.NewServer(NewHTTPHandler(server, HTTPConfig{Token: "secret-token"}))
@@ -1513,6 +1513,16 @@ func TestHTTPLegacyCancellationFacts(t *testing.T) {
 		}
 		if !structuredCancellationDetail(t, decoded) {
 			t.Fatal("structured cancellation detail missing")
+		}
+		opID, _ := decoded.Result.StructuredContent["operation_id"].(string)
+		rec, _ := decoded.Result.StructuredContent["recovery"].(map[string]any)
+		call, _ := rec["call"].(map[string]any)
+		args, _ := call["arguments"].(map[string]any)
+		if opID == "" || rec == nil || rec["action"] != "check" ||
+			call == nil || call["tool"] != "status" ||
+			args == nil || args["reference"] != opID ||
+			rec["message"] != msgCheckOperationBeforeRepeat {
+			t.Fatalf("cancelled operation_unknown recovery = %#v, want P(%s) + %q", rec, opID, msgCheckOperationBeforeRepeat)
 		}
 	})
 

@@ -95,10 +95,10 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 		e.setOperationReference(op, referenceKind(req.Reference), req.Reference)
 		return e.appQuery(ctx, op, req)
 	case protocol.AppKindOpen:
-		e.setOperationReference(op, protocol.RecoveryReferenceO, req.Reference)
+		e.setOperationReference(op, opRefO, req.Reference)
 		return e.appOpen(ctx, op, req)
 	}
-	e.setOperationReference(op, protocol.RecoveryReferenceO, req.Reference)
+	e.setOperationReference(op, opRefO, req.Reference)
 	switch req.Kind {
 	case protocol.AppKindClaim:
 		return e.appClaim(ctx, op, req)
@@ -271,7 +271,7 @@ func (e *Engine) finishAppOperation(op *operationState, outcome, phase string,
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if op.State == OperationFinished {
-		return op.Recovery
+		return e.projectFirstResponseRecoveryLocked(op, nil, time.Now())
 	}
 	op.App = cloneAppSummary(view)
 	recovery := e.finishOperationLocked(op, outcome, phase, apiErr)
@@ -372,10 +372,19 @@ func (e *Engine) appPostObservation(work *workState, op *operationState, allowSp
 	public, _, postErr := e.captureAndPublishWithOptions(work.Ctx, work, session, true, false,
 		appTool+"."+op.AppKind, nil, nil, nil, allowSparse)
 	if postErr != nil {
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.ObsErrorCode = postErr.Code
+		})
 		return &protocol.Observation{
 			Status: "failed", Missing: []string{"tree"}, Error: postErr.Public(),
 		}, "post_observation_failed"
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.HasPublishedObs = true
+		if public != nil {
+			r.PublishedObsID = public.ID
+		}
+	})
 	return public, "dispatch"
 }
 
@@ -497,10 +506,10 @@ func (e *Engine) appQueryClosed(op *operationState, work *workState) *protocol.R
 			op.FinishedAt = time.Now()
 			op.Outcome = ""
 			op.Error = apiErr.Public()
-			op.Recovery = nil
 			e.sealDiagnosisLocked(op)
 			e.recordSessionLastWorkLocked(op, apiErr.Code, op.FinishedAt)
 			e.logOpFinishedLocked(op, apiErr)
+			e.broadcastStatusLocked()
 		}
 		e.mu.Unlock()
 		result := newResult(op)
@@ -509,6 +518,7 @@ func (e *Engine) appQueryClosed(op *operationState, work *workState) *protocol.R
 		result.App = appKindOnly(op.AppKind)
 		result.Error = apiErr.Public()
 		e.addSessionIfEnded(result)
+		e.projectResultRecovery(op, result)
 		return result
 	}
 	return e.appQueryCancelled(op, "query_cancelled")
@@ -524,10 +534,10 @@ func (e *Engine) appQueryCancelled(op *operationState, phase string) *protocol.R
 		op.FinishedAt = time.Now()
 		op.Outcome = ""
 		op.Error = nil
-		op.Recovery = nil
 		e.sealDiagnosisLocked(op)
 		e.recordSessionLastWorkLocked(op, "", op.FinishedAt)
 		e.logOpFinishedLocked(op, nil)
+		e.broadcastStatusLocked()
 	}
 	e.mu.Unlock()
 	result := newResult(op)

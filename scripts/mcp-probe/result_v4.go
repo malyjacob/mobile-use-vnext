@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"github.com/malyjacob/mobile-use-vnext/internal/diagnosistext"
 	"regexp"
@@ -2072,55 +2074,151 @@ func (p *v4Parser) decodeCleanup(line string) *checkError {
 	return nil
 }
 
+// decodeRecovery strictly parses the canonical result v4 recovery line:
+//
+//	recovery <action>[ <tool>(<compact-json-args>)][ <json-quoted-message>]
+//
+// Segments are separated by a single ASCII space. Call arguments and messages
+// are parsed using JSON decoding boundaries (never naive space/paren
+// splitting). Arguments must match canonical key order (kind, reference, scope,
+// wait_ms) with zero extra whitespace. Legacy entry=... lines and invalid
+// combinations are rejected without fallback.
 func (p *v4Parser) decodeRecovery(line string) *checkError {
-	tokens, failure := v4Tokens(line, "recovery ")
-	if failure != nil {
-		return failure
-	}
-	order := map[string]int{"entry": 0, "ref": 1, "input": 2, "cause": 3}
-	last := -1
-	values := make(map[string]string, 4)
-	for _, token := range tokens {
-		key, value, found := strings.Cut(token, "=")
-		rank, known := order[key]
-		if !found || !known || rank <= last || value == "" {
-			return failf("text_result_recovery_invalid")
-		}
-		last = rank
-		values[key] = value
-	}
-	entry := values["entry"]
-	ref := values["ref"]
-	if !resultToken(entry) || ref == "" {
+	rest, ok := strings.CutPrefix(line, "recovery ")
+	if !ok || rest == "" {
 		return failf("text_result_recovery_invalid")
 	}
-	if ref != "none" && ref != "O" && ref != "P" &&
-		!validReference(ref, 'O') && !validReference(ref, 'P') {
-		return failf("text_result_recovery_invalid", field("ref", ref))
+	if rest[0] == ' ' || rest[len(rest)-1] == ' ' || strings.ContainsAny(rest, "\t\r\n") {
+		return failf("text_result_recovery_invalid")
 	}
-	if failure := p.set([]string{"recovery", "entry"}, entry); failure != nil {
-		return failure
+	pos := 0
+	for pos < len(rest) && rest[pos] >= 'a' && rest[pos] <= 'z' {
+		pos++
 	}
-	if failure := p.set([]string{"recovery", "reference"}, ref); failure != nil {
-		return failure
+	if pos == 0 {
+		return failf("text_result_recovery_invalid")
 	}
-	if value := values["input"]; value != "" {
-		if !resultToken(value) {
+	action := rest[:pos]
+	var call *protocol.RecoveryCall
+	var message string
+	if pos < len(rest) {
+		if rest[pos] != ' ' {
 			return failf("text_result_recovery_invalid")
 		}
-		if failure := p.set([]string{"recovery", "input_state"}, value); failure != nil {
-			return failure
-		}
-	}
-	if value := values["cause"]; value != "" {
-		if !resultToken(value) {
+		pos++
+		if pos >= len(rest) || rest[pos] == ' ' {
 			return failf("text_result_recovery_invalid")
 		}
-		if failure := p.set([]string{"recovery", "cause"}, value); failure != nil {
-			return failure
+		if rest[pos] == '"' {
+			msg, consumed, valid := decodeExactRecoveryString(rest[pos:])
+			if !valid || pos+consumed != len(rest) {
+				return failf("text_result_recovery_invalid")
+			}
+			message = msg
+			pos += consumed
+		} else {
+			toolStart := pos
+			for pos < len(rest) && rest[pos] >= 'a' && rest[pos] <= 'z' {
+				pos++
+			}
+			if pos == toolStart || pos >= len(rest) || rest[pos] != '(' {
+				return failf("text_result_recovery_invalid")
+			}
+			tool := rest[toolStart:pos]
+			pos++ // skip '('
+			if pos >= len(rest) || rest[pos] != '{' {
+				return failf("text_result_recovery_invalid")
+			}
+			dec := jsontext.NewDecoder(strings.NewReader(rest[pos:]))
+			if _, err := dec.ReadValue(); err != nil {
+				return failf("text_result_recovery_invalid")
+			}
+			argsLen := int(dec.InputOffset())
+			if argsLen <= 0 || pos+argsLen > len(rest) || rest[pos+argsLen-1] != '}' {
+				return failf("text_result_recovery_invalid")
+			}
+			argsBytes := []byte(rest[pos : pos+argsLen])
+			args, err := protocol.DecodeRecoveryCallArgs(argsBytes)
+			if err != nil {
+				return failf("text_result_recovery_invalid")
+			}
+			canonical, err := protocol.MarshalRecoveryCallArgs(args)
+			if err != nil || !bytes.Equal(argsBytes, canonical) {
+				return failf("text_result_recovery_invalid")
+			}
+			call = &protocol.RecoveryCall{Tool: tool, Arguments: args}
+			pos += argsLen
+			if pos >= len(rest) || rest[pos] != ')' {
+				return failf("text_result_recovery_invalid")
+			}
+			pos++ // skip ')'
+			if pos < len(rest) {
+				if rest[pos] != ' ' {
+					return failf("text_result_recovery_invalid")
+				}
+				pos++
+				if pos >= len(rest) || rest[pos] != '"' {
+					return failf("text_result_recovery_invalid")
+				}
+				msg, consumed, valid := decodeExactRecoveryString(rest[pos:])
+				if !valid || pos+consumed != len(rest) {
+					return failf("text_result_recovery_invalid")
+				}
+				message = msg
+				pos += consumed
+			}
 		}
 	}
-	return nil
+	if pos != len(rest) {
+		return failf("text_result_recovery_invalid")
+	}
+	rec := protocol.Recovery{Action: action, Call: call, Message: message}
+	if !protocol.ValidRecovery(&rec) {
+		return failf("text_result_recovery_invalid")
+	}
+	recoveryObj := map[string]any{"action": rec.Action}
+	if rec.Call != nil {
+		argsObj := map[string]any{}
+		if rec.Call.Arguments.Kind != "" {
+			argsObj["kind"] = rec.Call.Arguments.Kind
+		}
+		if rec.Call.Arguments.Reference != "" {
+			argsObj["reference"] = rec.Call.Arguments.Reference
+		}
+		if rec.Call.Arguments.Scope != "" {
+			argsObj["scope"] = rec.Call.Arguments.Scope
+		}
+		if rec.Call.Arguments.WaitMS != nil {
+			argsObj["wait_ms"] = *rec.Call.Arguments.WaitMS
+		}
+		recoveryObj["call"] = map[string]any{
+			"tool":      rec.Call.Tool,
+			"arguments": argsObj,
+		}
+	}
+	if rec.Message != "" {
+		recoveryObj["message"] = rec.Message
+	}
+	return p.set([]string{"recovery"}, recoveryObj)
+}
+
+// decodeExactRecoveryString reads one JSON double-quoted string from the start
+// of s using jsontext boundaries and returns the decoded string plus bytes
+// consumed.
+func decodeExactRecoveryString(s string) (string, int, bool) {
+	if len(s) < 2 || s[0] != '"' {
+		return "", 0, false
+	}
+	dec := jsontext.NewDecoder(strings.NewReader(s))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '"' {
+		return "", 0, false
+	}
+	consumed := int(dec.InputOffset())
+	if consumed < 2 || consumed > len(s) || s[consumed-1] != '"' {
+		return "", 0, false
+	}
+	return tok.String(), consumed, true
 }
 
 // finish applies the explicit-omission rules that need the complete body.

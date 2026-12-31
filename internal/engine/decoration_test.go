@@ -73,12 +73,12 @@ func TestDecorationEngine(t *testing.T) {
 	}
 	work := &workState{Ctx: context.Background(), Display: p.Capture.Display}
 	sel := &snapSelection{original: obs, request: &protocol.SnapRequest{Node: &ref}}
-	crop, _, err := h.engine.resolveSnapCrop(work, sel)
+	crop, _, err := h.engine.resolveSnapCrop(work, nil, sel)
 	if err != nil || *crop != (protocol.Bounds{Left: 110, Top: 110, Right: 435, Bottom: 125}) {
 		t.Fatal("crop")
 	}
 	sel.request.Strict = new(true)
-	_, _, err = h.engine.resolveSnapCrop(work, sel)
+	_, _, err = h.engine.resolveSnapCrop(work, nil, sel)
 	if err == nil || err.Code != protocol.CodeInvalidTarget {
 		t.Fatal("strict")
 	}
@@ -98,7 +98,7 @@ func TestDecorationEngine(t *testing.T) {
 	}
 
 	parent.Children[0].Bounds = nil
-	if _, _, err = h.engine.resolveSnapCrop(work, sel); err == nil || err.Code != protocol.CodeInvalidTarget {
+	if _, _, err = h.engine.resolveSnapCrop(work, nil, sel); err == nil || err.Code != protocol.CodeInvalidTarget {
 		t.Fatal("unknown crop")
 	}
 	v, _ = collectTapPublicView(obs)

@@ -96,6 +96,7 @@ func TestActWaitProbeDelivery(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			fake := &fakeRecoveryService{token: "test-agent-token", revision: 2, sessionOrigin: "P1", image: testDisplayJPEG()}
 			ids := make(chan string, 1)
+			failedIDs := make(chan string, 1)
 			wait := &protocol.WaitResult{Trigger: "timeout", ElapsedMS: 5097, ObservationID: "O2", Condition: "met", Matches: []string{"n2"}, Total: new(1)}
 			fake.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
@@ -109,11 +110,15 @@ func TestActWaitProbeDelivery(t *testing.T) {
 					}
 					id := r.Header.Get("X-Mobile-Use-Operation")
 					if act.WaitFor.Full {
+						select {
+						case failedIDs <- id:
+						default:
+						}
 						w.Header().Set("Content-Type", "application/json")
 						w.WriteHeader(http.StatusServiceUnavailable)
 						fmt.Fprintf(w, `{"operation_id":%q,"outcome":"executed","wait":{"trigger":"timeout","elapsed_ms":5101},`+
 							`"observation":{"status":"failed","missing":["tree"],"error":{"code":"hierarchy_unavailable","message":"No tree"}},`+
-							`"recovery":{"entry":"observe","reference":"P","input_state":"retired","cause":"post_observation_failed"}}`, id)
+							`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":%q}},"message":"Check the current screen without repeating the action."}}`, id, id)
 						return
 					}
 					select {
@@ -176,8 +181,16 @@ func TestActWaitProbeDelivery(t *testing.T) {
 			if failure != nil {
 				t.Fatal(failure)
 			}
+			var failedID string
+			select {
+			case failedID = <-failedIDs:
+			default:
+				t.Fatal("missing HTTP 503 action")
+			}
 			if failed.result.IsError || resultOutcome(failed) != outcomeExecuted || failed.view.Wait == nil ||
-				failed.view.Wait.Condition != "" || failed.view.Recovery == nil || failed.view.Recovery.Entry != "observe" {
+				failed.view.Wait.Condition != "" || failed.view.Recovery == nil ||
+				failed.view.Recovery.Action != "check" || failed.view.Recovery.Call == nil ||
+				failed.view.Recovery.Call.Tool != "observe" || failed.view.Recovery.Call.Arguments.Reference != failedID {
 				t.Fatal("HTTP 503 lost execution or recovery, or invented a condition without a final page")
 			}
 		})

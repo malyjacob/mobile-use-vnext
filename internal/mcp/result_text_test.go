@@ -3,6 +3,8 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"github.com/malyjacob/mobile-use-vnext/internal/diagnosistext"
 	"io"
@@ -1957,19 +1959,111 @@ func decodeResultV4CleanupLine(line string, put func(string, any) error) error {
 	return put("/cleanup", cleanup)
 }
 
+// decodeResultV4RecoveryLine strictly decodes one canonical recovery line:
+//
+//	recovery <action>[ <tool>(<compact-json-args>)][ <json-quoted-message>]
+//
+// Segments are split using JSON decoding boundaries (never naive whitespace or
+// parenthesis splitting). It verifies canonical key order, compact single-line
+// JSON arguments, single ASCII space delimiters, and protocol.ValidRecovery.
 func decodeResultV4RecoveryLine(line string, put func(string, any) error) error {
-	fields, err := decodeResultV4SimpleFields(strings.TrimPrefix(line, "recovery "))
+	rest, ok := strings.CutPrefix(line, "recovery ")
+	if !ok || rest == "" {
+		return fmt.Errorf("invalid recovery line")
+	}
+	var action string
+	if sp := strings.IndexByte(rest, ' '); sp >= 0 {
+		action = rest[:sp]
+		rest = rest[sp+1:]
+		if rest == "" {
+			return fmt.Errorf("trailing space in recovery line")
+		}
+	} else {
+		action = rest
+		rest = ""
+	}
+	rec := protocol.Recovery{Action: action}
+
+	decodeMessage := func(s string) (string, error) {
+		if len(s) == 0 || s[0] != '"' {
+			return "", fmt.Errorf("recovery message must be a JSON string")
+		}
+		dec := jsontext.NewDecoder(strings.NewReader(s))
+		tok, err := dec.ReadToken()
+		if err != nil || tok.Kind() != '"' {
+			return "", fmt.Errorf("invalid recovery message JSON string: %w", err)
+		}
+		msg := tok.String()
+		if _, err := dec.ReadToken(); err != io.EOF {
+			return "", fmt.Errorf("trailing data after recovery message")
+		}
+		return msg, nil
+	}
+
+	if rest != "" {
+		if rest[0] == '"' {
+			msg, err := decodeMessage(rest)
+			if err != nil {
+				return err
+			}
+			rec.Message = msg
+		} else {
+			openIdx := strings.IndexByte(rest, '(')
+			if openIdx <= 0 {
+				return fmt.Errorf("invalid recovery call segment")
+			}
+			tool := rest[:openIdx]
+			if !resultToken(tool) {
+				return fmt.Errorf("invalid recovery call tool %q", tool)
+			}
+			afterOpen := rest[openIdx+1:]
+			if len(afterOpen) == 0 || afterOpen[0] != '{' {
+				return fmt.Errorf("recovery call arguments must start with '{'")
+			}
+			dec := jsontext.NewDecoder(strings.NewReader(afterOpen))
+			rawArgs, err := dec.ReadValue()
+			if err != nil {
+				return fmt.Errorf("invalid recovery call arguments JSON: %w", err)
+			}
+			offset := int(dec.InputOffset())
+			if offset <= 0 || offset >= len(afterOpen) || afterOpen[offset] != ')' {
+				return fmt.Errorf("recovery call arguments must close with ')'")
+			}
+			args, err := protocol.DecodeRecoveryCallArgs(rawArgs)
+			if err != nil {
+				return fmt.Errorf("invalid recovery call arguments: %w", err)
+			}
+			canonicalArgs, err := protocol.MarshalRecoveryCallArgs(args)
+			if err != nil || !bytes.Equal(rawArgs, canonicalArgs) {
+				return fmt.Errorf("recovery call arguments are not canonical compact JSON: %s", rawArgs)
+			}
+			rec.Call = &protocol.RecoveryCall{Tool: tool, Arguments: args}
+			tail := afterOpen[offset+1:]
+			if tail != "" {
+				if tail[0] != ' ' {
+					return fmt.Errorf("expected single space before recovery message")
+				}
+				msg, err := decodeMessage(tail[1:])
+				if err != nil {
+					return err
+				}
+				rec.Message = msg
+			}
+		}
+	}
+
+	if !protocol.ValidRecovery(&rec) {
+		return fmt.Errorf("invalid recovery object: %+v", rec)
+	}
+	encoded, err := jsonv2.Marshal(&rec)
 	if err != nil {
 		return err
 	}
-	recovery := map[string]any{"entry": fields["entry"], "reference": fields["ref"]}
-	if value, ok := fields["input"]; ok {
-		recovery["input_state"] = value
+	decoded, err := decodeResultJSON(encoded)
+	if err != nil {
+		return err
 	}
-	if value, ok := fields["cause"]; ok {
-		recovery["cause"] = value
-	}
-	return put("/recovery", recovery)
+	return put("/recovery", decoded)
 }
 
 // ---------------------------------------------------------------- expected projection
@@ -2055,22 +2149,6 @@ func expectedResultV4(t *testing.T, raw []byte, isError bool, requestRef ...stri
 	if diagnosis, ok := root["diagnosis"].(map[string]any); ok {
 		if timeline, present := diagnosis["timeline"].([]any); present && len(timeline) == 0 {
 			delete(diagnosis, "timeline")
-		}
-	}
-	if _, present := root["recovery"]; present {
-		ref := ""
-		if len(requestRef) > 0 {
-			ref = requestRef[0]
-		}
-		rawMap := map[string]json.RawMessage{}
-		for name, value := range root {
-			encoded, err := json.Marshal(value)
-			if err == nil {
-				rawMap[name] = encoded
-			}
-		}
-		if recovery, ok := root["recovery"].(map[string]any); ok {
-			recovery["reference"] = resolveRecoveryReference(rawMap, ref)
 		}
 	}
 	return root

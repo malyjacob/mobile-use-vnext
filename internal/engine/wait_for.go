@@ -101,6 +101,9 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	}
 	defer func() { e.applyFrozenResult(op, &finalResult) }()
 	e.setOperationReference(op, referenceKind(req.Reference), req.Reference)
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.ImageRequested = req.Image
+	})
 	if apiErr := req.ValidateOptions(); apiErr != nil {
 		return e.finishObserveError(op, "admission", apiErr), nil
 	}
@@ -129,9 +132,15 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	if session == nil {
 		return e.finishObserveError(op, "wait", stoppedWaitError()), nil
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.OrigSessionEpoch = session.Epoch
+	})
 	run := &waitRun{stopReason: protocol.QualityStopNotSampled}
 	trigger, candidate, pollErr := e.pollWaitConditions(work, session, req, matcher, run,
 		started.Add(timeout))
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.WaitHadValidSample = run.samples > 0
+	})
 	if pollErr != nil {
 		return e.finishObserveError(op, "wait", pollErr), nil
 	}
@@ -175,20 +184,41 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 		result.Wait = wait
 		e.setOperationWait(op, wait)
 		e.diagnosisFailure(op, result.Observation)
-		result.Recovery = e.finishOperation(op, "", "failed", captureErr)
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.ObsErrorCode = captureErr.Code
+			if result.Observation != nil && result.Observation.Image != nil && result.Observation.Image.Error != nil {
+				r.ImageErrorCode = result.Observation.Image.Error.Code
+			}
+		})
+		e.finishOperation(op, "", "failed", captureErr)
+		e.projectResultRecovery(op, result)
 		return result, nil
 	}
 	result.Observation = publication.public
+	waitEmpty := false
 	if matcher != nil {
 		// The winning historical baseline may have renumbered the preview.
 		// Only the compact snapshot actually bound to this O can supply refs.
 		wait.ObservationID = publication.public.ID
-		setWaitCondition(wait, req, matcher.Evaluate(publication.obs.Compact))
+		q := matcher.Evaluate(publication.obs.Compact)
+		setWaitCondition(wait, req, q)
+		waitEmpty = wait.Condition == protocol.WaitConditionUnknown && !hasReadableCompactObject(publication.obs.Compact)
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.HasPublishedObs = true
+		r.WaitEmptyTree = waitEmpty
+		if publication.public != nil {
+			r.PublishedObsID = publication.public.ID
+			if publication.public.Image != nil && publication.public.Image.Error != nil {
+				r.ImageErrorCode = publication.public.Image.Error.Code
+			}
+		}
+	})
 	result.Wait = wait
 	e.setOperationWait(op, wait)
 	e.logWaitDone(op.ID, trigger, run, started)
 	e.finishOperation(op, "", "finished", nil)
+	e.projectResultRecovery(op, result)
 	return result, nil
 }
 
@@ -204,6 +234,31 @@ func setWaitCondition(wait *protocol.WaitResult, req *protocol.WaitForRequest, q
 		}
 		wait.Truncated = q.Total > len(q.Matches) || q.UnknownTotal > len(q.Unknown)
 	}
+}
+
+// hasReadableCompactObject reports whether compact carries at least one
+// non-root, non-context object (computed outside e.mu on the already-published
+// immutable snapshot).
+func hasReadableCompactObject(compact *protocol.ReadTree) bool {
+	if compact == nil || compact.Root == nil {
+		return false
+	}
+	var walk func(n *protocol.ReadNode) bool
+	walk = func(n *protocol.ReadNode) bool {
+		if n == nil {
+			return false
+		}
+		if n != compact.Root && !n.Context {
+			return true
+		}
+		for _, child := range n.Children {
+			if walk(child) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(compact.Root)
 }
 
 func (e *Engine) logWaitDone(id, trigger string, run *waitRun, started time.Time) {

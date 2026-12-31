@@ -397,9 +397,7 @@ func TestWaitForRefusesExpiredSessionWithoutRenewal(t *testing.T) {
 	if result.Error == nil || result.Error.Code != protocol.CodeSessionExpired {
 		t.Fatalf("error = %+v, want session_expired", result.Error)
 	}
-	if result.Recovery == nil || result.Recovery.InputState != protocol.RecoveryInputRevoked {
-		t.Fatalf("recovery = %+v", result.Recovery)
-	}
+	requireRecoveryCall(t, result, protocol.RecoveryCallStatusSelf(), "")
 	h.engine.mu.Lock()
 	after := h.engine.session.ExpiresAt
 	h.engine.mu.Unlock()

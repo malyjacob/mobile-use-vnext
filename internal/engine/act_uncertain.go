@@ -81,18 +81,21 @@ func (e *Engine) finishUncertainAct(work *workState, op *operationState, session
 		e.finishOperationLocked(op, OutcomeUncertain, u.phase, u.err)
 	}
 	result := newResult(op)
-	result.Outcome, result.Recovery = op.Outcome, op.Recovery
+	result.Outcome = op.Outcome
 	if op.Error != nil {
 		copyErr := *op.Error
 		copyErr.Details = protocol.CloneErrorDetails(op.Error.Details)
 		result.Error = &copyErr
 	}
 	if op.Delivered && deliveredReadyObservation(public) {
+		op.rec.HasPublishedObs = true
+		op.rec.PublishedObsID = public.ID
 		result.Observation = public
 	}
 	if op.ActAction == "scroll" {
 		result.Effect = &protocol.Effect{State: protocol.EffectUnknown}
 	}
+	result.Recovery = e.projectFirstResponseRecoveryLocked(op, result, time.Now())
 	e.mu.Unlock()
 	e.addSessionIfEnded(result)
 	return result

@@ -63,6 +63,7 @@ func (e *Engine) releaseReadPositionLocked(work *workState) {
 	e.work = nil
 	e.notifyReadLocked()
 	e.schedulePreviewLocked()
+	e.broadcastStatusLocked()
 }
 
 func readStopped() *protocol.APIError {
@@ -114,6 +115,7 @@ func (e *Engine) withdrawReadLocked(t *readTicket, err *protocol.APIError) {
 	e.readFIFO.remove(t)
 	t.signal()
 	e.notifyReadLocked()
+	e.broadcastStatusLocked()
 }
 
 func (e *Engine) cancelReadsLocked(session *sessionState, op *operationState) {
@@ -136,6 +138,7 @@ func (e *Engine) cancelReadsLocked(session *sessionState, op *operationState) {
 		e.work.Revoked = true
 		e.work.RevokedAt = time.Now()
 		e.work.Cancel()
+		e.broadcastStatusLocked()
 	}
 }
 
@@ -157,6 +160,7 @@ func (e *Engine) stopReadsLocked(now time.Time) {
 			w.Cancel()
 		}
 	}
+	e.broadcastStatusLocked()
 }
 
 func (e *Engine) readGuardLocked(t *readTicket, now time.Time) *protocol.APIError {
@@ -210,6 +214,7 @@ func (e *Engine) awaitReadLocked(ctx context.Context, op *operationState, sessio
 		e.preemptPreviewLocked()
 		if e.work == nil && !q.busy() {
 			q.direct = t
+			e.broadcastStatusLocked()
 		} else {
 			if len(q.wait) >= readCapacity {
 				e.scheduleExitLocked(op, "queue_full", now)
@@ -222,6 +227,7 @@ func (e *Engine) awaitReadLocked(ctx context.Context, op *operationState, sessio
 			q.wait = append(q.wait, t)
 			op.Phase = "queued"
 			e.scheduleEnqueueLocked(op, len(q.wait), now)
+			e.broadcastStatusLocked()
 		}
 	}
 	try, _ := ctx.Value(readDeliveryKey{}).(reserveRead)

@@ -171,8 +171,7 @@ func TestAppOpenUnknownAppDoesNotConsumeObservation(t *testing.T) {
 		result.Outcome != OutcomeNotExecuted {
 		t.Fatalf("result=%+v", result)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryUser, protocol.RecoveryReferenceNone,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryCall(t, result, protocol.RecoveryCallAppFind(), msgAppOpenNotFound)
 	h.engine.mu.Lock()
 	defer h.engine.mu.Unlock()
 	if h.engine.observations[first.Observation.ID].Status != ObservationReady {
@@ -232,8 +231,7 @@ func TestAppOpenLaunchUnknownIsUncertain(t *testing.T) {
 		result.Error.Code != protocol.CodeAppLaunchUnknown {
 		t.Fatalf("result=%+v", result)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRetired, "")
+	requireRecoveryCall(t, result, protocol.RecoveryCallAppList(first.OperationID, protocol.AppScopeSession), msgAppOpenVerifyLanding)
 	h.engine.mu.Lock()
 	defer h.engine.mu.Unlock()
 	if !h.engine.session.ExecutionUnknown {
@@ -254,8 +252,7 @@ func TestAppOpenPostObservationFailureKeepsExecuted(t *testing.T) {
 		result.Observation.Status != "failed" {
 		t.Fatalf("result=%+v", result)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRetired, protocol.RecoveryCausePostObservationFailed)
+	requireRecoveryCall(t, result, protocol.RecoveryCallObserve(first.OperationID), msgAppPostObsCheck)
 	if result.Observation.Error == nil {
 		t.Fatalf("post observation failure must keep its own error")
 	}

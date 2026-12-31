@@ -94,8 +94,7 @@ func TestShellStopDuringRunIsBoundedAndPromotesCleanup(t *testing.T) {
 	if call.result.Observation != nil {
 		t.Fatalf("STOP must not publish a new observation: %+v", call.result.Observation)
 	}
-	requireRecovery(t, call.result, protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRevoked, protocol.RecoveryCauseExecutedRevoked)
+	requireRecoveryEqual(t, call.result, protocol.RecoveryStop(""))
 	if !call.result.IncludeSession || call.result.Session == nil ||
 		call.result.Session.State != SessionEnded {
 		t.Fatalf("ended session must be included: %+v", call.result.Session)

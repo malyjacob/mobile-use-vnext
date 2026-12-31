@@ -649,9 +649,7 @@ func TestActTextSubmitNotDispatchedKeepsWriteExecuted(t *testing.T) {
 		result.Observation.Status == "failed" {
 		t.Fatalf("partial first response carried no ready observation: %+v", result.Observation)
 	}
-	if result.Recovery != nil {
-		t.Fatalf("partial first response recovery = %+v, want omitted with a valid ready O", result.Recovery)
-	}
+	requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextSubmitNotExec)
 	if dev.keyCalls != 1 {
 		t.Fatalf("ENTER calls = %d, want exactly 1", dev.keyCalls)
 	}
@@ -668,7 +666,7 @@ func TestActTextSubmitNotDispatchedKeepsWriteExecuted(t *testing.T) {
 	if duplicate.Observation != nil {
 		t.Fatalf("duplicate P invented a ready observation: %+v", duplicate.Observation)
 	}
-	requireObserveRecovery(t, duplicate.Recovery)
+	requireRecoveryAction(t, duplicate, protocol.RecoveryActionCheck, msgActTextSubmitNotExec)
 	if dev.keyCalls != 1 {
 		t.Fatalf("duplicate P sent another ENTER: calls=%d", dev.keyCalls)
 	}
@@ -683,7 +681,7 @@ func TestActTextSubmitNotDispatchedKeepsWriteExecuted(t *testing.T) {
 	if status.Observation != nil {
 		t.Fatalf("status(P) invented a ready observation: %+v", status.Observation)
 	}
-	requireObserveRecovery(t, status.Recovery)
+	requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextSubmitNotExec)
 	if dev.keyCalls != 1 {
 		t.Fatalf("status(P) sent another ENTER: calls=%d", dev.keyCalls)
 	}

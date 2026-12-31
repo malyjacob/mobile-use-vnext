@@ -144,8 +144,7 @@ func TestDisplayRotationActRevalidationGate(t *testing.T) {
 		requireControlledMessage(t, result.Error.Message,
 			"目标屏幕身份或几何已变化，本次未派发"+slimSuffixStaleScreen,
 			"com.example")
-		requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-			protocol.RecoveryInputRetired, "")
+		requireRecoveryCall(t, result, protocol.RecoveryCallObserve(start.OperationID), "")
 		if len(h.device.taps) != 0 {
 			t.Fatalf("tap dispatched after rotation: %v", h.device.taps)
 		}

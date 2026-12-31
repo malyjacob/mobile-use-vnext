@@ -45,7 +45,7 @@ func TestHTTPNestedErrorDetailsAcrossModes(t *testing.T) {
 				`{"ref":"n66","relation":"child","executable":true},`+
 				`{"ref":"n57","relation":"child","executable":false}],`+
 				`"blocking_refs":["n57","n58"]}},`+
-				`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
+				`"recovery":{"action":"revise","message":"Choose a valid target for this action."}}`)
 	})
 	a := &adapter{client: newTestDeviceClient(t, fake)}
 	execution := a.run(context.Background(), testDefinitionByName(t, "act"),
@@ -390,9 +390,9 @@ func resultModeFixtures() []resultModeFixture {
 	add("wait_for", "unreadable", `{"operation_id":"P1","observation":{"status":"complete","id":"O3"},"wait":{"trigger":"timeout","observation_id":"O3","condition":"unknown","elapsed_ms":1200}}`)
 	add("wait_for", "absent", `{"operation_id":"P1","observation":{"status":"complete","id":"O3"},"wait":{"trigger":"absent","observation_id":"O3","condition":"met","matches":[],"total":0,"elapsed_ms":1200}}`)
 	add("status", "wait_replay", `{"operation_id":"P1","wait":{"trigger":"timeout","observation_id":"O3","condition":"met","matches":["n4"],"total":1,"elapsed_ms":1200}}`)
-	add("wait_for", "failed", `{"operation_id":"P1","phase":"failed","observation":{"status":"failed","missing":["tree"],"error":{"code":"hierarchy_unavailable","message":"读取失败"}},"wait":{"trigger":"absent","elapsed_ms":3000},"error":{"code":"hierarchy_unavailable","message":"读取失败"},"recovery":{"entry":"observe","reference":"P"}}`)
+	add("wait_for", "failed", `{"operation_id":"P1","phase":"failed","observation":{"status":"failed","missing":["tree"],"error":{"code":"hierarchy_unavailable","message":"读取失败"}},"wait":{"trigger":"absent","elapsed_ms":3000},"error":{"code":"hierarchy_unavailable","message":"读取失败"},"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"P1"}},"message":"Check the current screen without repeating the action."}}`)
 	for _, outcome := range []string{"executed", "not_executed", "uncertain"} {
-		add("act", outcome, `{"operation_id":"P1","outcome":"`+outcome+`","error":{"code":"target_changed","message":"目标变化"},"recovery":{"entry":"observe","reference":"P"}}`)
+		add("act", outcome, `{"operation_id":"P1","outcome":"`+outcome+`","error":{"code":"target_changed","message":"目标变化"},"recovery":{"action":"check","message":"Check whether the action took effect before repeating it. It may still complete later."}}`)
 	}
 	add("act", "tree_and_visual_changes", `{"operation_id":"P1","outcome":"executed","observation":{"status":"complete","id":"O2",`+
 		`"quality":{"state":"stable","samples":2,"stop_reason":"stable"},"tree_change":"unchanged","visual_change":"major","tree":`+testFullTreeJSON+`}}`)
@@ -402,25 +402,25 @@ func resultModeFixtures() []resultModeFixture {
 		`{"ref":"n66","relation":"child","executable":true},`+
 		`{"ref":"n57","relation":"child","executable":false}],`+
 		`"blocking_refs":["n57","n58"]}},`+
-		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
+		`"recovery":{"action":"revise","message":"Choose a valid target for this action."}}`)
 	// The static taxonomy carries empty action arrays, candidate maps and
 	// bounded blocking refs; all three result modes must preserve them.
 	add("act", "unsupported_empty_actions", `{"operation_id":"P16","operation_state":"finished","outcome":"not_executed",`+
 		`"error":{"code":"unsupported_node_action","message":"目标节点不含点击、长按或文本输入能力","details":`+
 		`{"reason":"target_missing_action","target_actions":[]}},`+
-		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
+		`"recovery":{"action":"retry"}}`)
 	add("act", "no_safe_point_details", `{"operation_id":"P17","operation_state":"finished","outcome":"not_executed",`+
 		`"error":{"code":"no_safe_point","message":"未能证明点击安全点","details":`+
 		`{"reason":"mixed","scope":"target","scope_ref":"n2",`+
 		`"candidates":[{"ref":"n3","relation":"overlapping","executable":true}],`+
 		`"blocking_refs":["n4","n5"]}},`+
-		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
+		`"recovery":{"action":"user","message":"Ask the user to unlock the device."}}`)
 	// A rejected revalidation carries only the closed reason (plus optional
 	// fresh-O diagnostics on first delivery), without legacy frame keys.
 	add("act", "lineage_changed", `{"operation_id":"P19","operation_state":"finished","outcome":"not_executed",`+
 		`"error":{"code":"target_changed","message":"目标所在结构已变化，本次未派发；请先读新 O 或按 recovery 重新定位","details":`+
 		`{"reason":"lineage_changed"}},`+
-		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
+		`"recovery":{"action":"stop"}}`)
 	add("act", "scroll_effect_quality", `{"operation_id":"P1","outcome":"executed","phase":"completed","effect":{"state":"observed"},"target_reference":"O1","observation":{"status":"complete","id":"O2","origin":"P1","revision":2,"quality":{"state":"unstable","samples":5,"stop_reason":"max_samples"},"tree":`+testFullTreeJSON+`}}`)
 	add("act", "scroll_effect_unknown", `{"operation_id":"P1","outcome":"uncertain","effect":{"state":"unknown"},"observation":{"status":"complete","id":"O3","quality":{"state":"unknown","samples":0,"stop_reason":"not_sampled"}},"error":{"code":"action_unknown","message":"动作结果不确定"}}`)
 	add("act", "error_image_v3_tree", `{"operation_id":"P1","outcome":"uncertain","observation":{"status":"complete","id":"O2","tree":`+v3RoleTree+`},"error":{"code":"action_unknown","message":"动作结果不确定"}}`)
@@ -438,7 +438,7 @@ func resultModeFixtures() []resultModeFixture {
 		`{"stage":"submit","reason":"submit_target_unconfirmed","candidate_count":0,`+
 		`"dispatch":{"focus":"not_attempted","write":"executed","submit":"not_attempted"}}},`+
 		`"observation":{"status":"complete","id":"O2","quality":{"state":"unknown","samples":0,"stop_reason":"not_sampled"}},`+
-		`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`)
+		`"recovery":{"action":"check","message":"Check whether the action took effect before repeating it. It may still complete later."}}`)
 	// The explicit zero-dispatch recovery marker and the unified revalidate
 	// rejection details travel through every result mode unchanged. A rejected
 	// revalidation never publishes the marker.
@@ -455,7 +455,7 @@ func resultModeFixtures() []resultModeFixture {
 		`"text_input":{"write":"not_executed","submit":"not_executed"},`+
 		`"error":{"code":"target_changed","message":"目标所在结构已变化，本次未派发；请先读新 O 或按 recovery 重新定位","details":`+
 		`{"reason":"lineage_changed"}},`+
-		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
+		`"recovery":{"action":"revise","message":"Locate the target in the latest available observation."}}`)
 	fixtures = append(fixtures, resultModeFixture{tool: "act", name: "executed_cancelled", raw: `{"outcome":"executed"}`, cancelled: true})
 	// The inspection tree scope carries the detailed view inside the nested
 	// complete tree; ref and target declare it on the envelope.
@@ -505,7 +505,7 @@ func resultModeFixtures() []resultModeFixture {
 		add("diagnose", fixture.name, string(b))
 	}
 	for _, tool := range toolCatalog {
-		add(tool.name, "admission", `{"error":{"code":"invalid_request","message":"参数错误"},"recovery":{"entry":"retry","reference":"none"}}`)
+		add(tool.name, "admission", `{"error":{"code":"invalid_request","message":"参数错误"}}`)
 	}
 	return fixtures
 }
@@ -699,7 +699,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "b5cfc8df75c223edd2b2b2accde6b7fb976df4a3a752c6a181c7d3635bc036d7"
+	const baseline = "04b901ff230f93b29c574ae0e6b575ef284803d00cfe1ec6e87cfb9bc4ca0026"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}
@@ -776,7 +776,7 @@ func TestHTTPTextErrorDetailsAcrossModes(t *testing.T) {
 				`"error":{"code":"text_target_uncertain","message":"目标输入对象无法唯一确认","details":`+
 				`{"stage":"write","reason":"no_unique_target","candidate_count":0,`+
 				`"dispatch":{"focus":"not_attempted","write":"not_dispatched","submit":"not_attempted"}}},`+
-				`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`)
+				`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"P16"}}}}`)
 	})
 	a := &adapter{client: newTestDeviceClient(t, fake)}
 	execution := a.run(context.Background(), testDefinitionByName(t, "act"),

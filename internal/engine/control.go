@@ -706,10 +706,12 @@ func (e *Engine) bindStopLocked(appInstance string, seq int64, reason string, no
 		return false, nil, nil
 	}
 	e.stopSeqByApp[appInstance] = seq
+	e.stopEventSeq++
 	e.stopReadsLocked(now)
 	session := e.session
 	var cleanup *cleanupState
 	if session != nil && session.State != SessionEnded {
+		session.StoppedByUser = true
 		session = e.revokeSessionLocked(reason, now)
 		// Retiring here closes the window between revoke and the closure chain:
 		// a concurrent snapshot can never observe an ended session that is
@@ -790,12 +792,14 @@ func (e *Engine) StartRecovery(ctx context.Context) error {
 	e.loadMessages()
 	e.mu.Lock()
 	e.recovering, e.recoveryLoading = true, true
+	e.broadcastStatusLocked()
 	e.mu.Unlock()
 	record, err := e.store.Load()
 	if err != nil {
 		e.mu.Lock()
 		e.blockedReason = "ledger_corrupt"
 		e.recovering, e.recoveryLoading = false, false
+		e.broadcastStatusLocked()
 		e.mu.Unlock()
 		if e.log != nil {
 			e.log.Event(eventlog.Error, "ledger.load_failed", eventlog.Str("code", "ledger_corrupt"))
@@ -821,6 +825,7 @@ func (e *Engine) StartRecovery(ctx context.Context) error {
 		}
 		e.stopSeqByApp[record.Stop.AppInstanceID] = record.Stop.Seq
 	}
+	e.broadcastStatusLocked()
 	e.mu.Unlock()
 	if record == nil {
 		return nil
@@ -1172,6 +1177,7 @@ func (e *Engine) persistSync(ctx context.Context) error {
 	if _, err := e.store.Save(saveCtx, record); err != nil {
 		e.mu.Lock()
 		e.ledgerUnsafe = true
+		e.broadcastStatusLocked()
 		e.mu.Unlock()
 		if e.log != nil {
 			e.log.Event(eventlog.Error, "ledger.save_failed", eventlog.Str("code", "ledger_unavailable"))
@@ -1180,6 +1186,7 @@ func (e *Engine) persistSync(ctx context.Context) error {
 	}
 	e.mu.Lock()
 	e.ledgerUnsafe = false
+	e.broadcastStatusLocked()
 	e.mu.Unlock()
 	return nil
 }
@@ -1206,6 +1213,9 @@ func (e *Engine) persistAsync() {
 			if !e.persistRequested {
 				e.persistRunning = false
 				e.persistScheduleMu.Unlock()
+				e.mu.Lock()
+				e.broadcastStatusLocked()
+				e.mu.Unlock()
 				return
 			}
 			e.persistScheduleMu.Unlock()

@@ -139,9 +139,15 @@ func TestActWaitImageAndTreeFailures(t *testing.T) {
 				r := h.actWith(t, "Pimg", req)
 				if r.Outcome != OutcomeExecuted || r.Wait == nil || r.Wait.Trigger != "elapsed" || r.Observation == nil ||
 					r.Observation.Status != tc.status || (r.Observation.ID != "") != tc.tree || r.Wait.Condition != "" ||
-					tc.image && (r.Observation.Image == nil || !r.Observation.Image.ReadOnly) ||
-					!tc.tree && (r.Recovery == nil || r.Recovery.Entry != "observe") {
+					tc.image && (r.Observation.Image == nil || !r.Observation.Image.ReadOnly) {
 					t.Fatalf("result=%+v obs=%+v recovery=%+v", r, r.Observation, r.Recovery)
+				}
+				if !tc.tree {
+					if tc.image {
+						requireRecoveryAction(t, r, protocol.RecoveryActionCheck, msgReadOnlyImage)
+					} else {
+						requireRecoveryCall(t, r, protocol.RecoveryCallStatusSelf(), "")
+					}
 				}
 			})
 		})
@@ -164,10 +170,11 @@ func TestActWaitVerificationDeadlineAtCommit(t *testing.T) {
 		if r.Outcome != OutcomeExecuted || r.Wait == nil || r.Wait.Trigger != "exists" || r.Wait.Condition != "" ||
 			r.Wait.ElapsedMS != 35000 || r.Observation == nil || r.Observation.Status != "failed" ||
 			r.Observation.Error == nil || r.Observation.Error.Code != protocol.CodeHierarchyFailed ||
-			r.Observation.Image != nil || r.Observation.Tree != nil || r.Recovery == nil || r.Recovery.Entry != "observe" ||
+			r.Observation.Image != nil || r.Observation.Tree != nil ||
 			e.session.Revision != 1 || e.previewObservationIDLocked() != counter || len(e.baselines) != 1 {
 			t.Fatalf("result=%+v wait=%+v obs=%+v recovery=%+v rev=%d pool=%d", r, r.Wait, r.Observation, r.Recovery, e.session.Revision, len(e.baselines))
 		}
+		requireRecoveryCall(t, r, protocol.RecoveryCallObserve(e.session.Origin), "")
 	})
 }
 

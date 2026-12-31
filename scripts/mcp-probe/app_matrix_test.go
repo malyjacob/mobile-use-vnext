@@ -181,7 +181,7 @@ func appMatrixFixtures() []appFixture {
 				`{"task_id":43,"outcome":"uncertain","recents_cleaned":null}],` +
 				`"complete":false},` +
 				`"error":{"code":"task_remove_unconfirmed","message":"部分任务的关闭结果未确认，请先核验现状"},` +
-				`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`,
+				`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"P9"}},"message":"Check the current screen without repeating the action."}}`,
 			text: "result v4 err op=P9 outcome=uncertain\n" +
 				"app close display=12 complete=false\n" +
 				"\n" +
@@ -190,7 +190,7 @@ func appMatrixFixtures() []appFixture {
 				"#43 uncertain recents_cleaned=null\n" +
 				"end app_tasks\n" +
 				"error task_remove_unconfirmed \"部分任务的关闭结果未确认，请先核验现状\"\n" +
-				"recovery entry=observe ref=P input=retired\n" +
+				"recovery check observe({\"reference\":\"P9\"}) \"Check the current screen without repeating the action.\"\n" +
 				"end result\n",
 			isError: true,
 			verify: func(t *testing.T, app *appView) {
@@ -401,12 +401,12 @@ func TestAppErrorAndEdgeFixtures(t *testing.T) {
 				`"app":{"kind":"claim","package":"com.example.probe"},` +
 				`"error":{"code":"task_target_ambiguous","message":"目标任务不唯一",` +
 				`"details":{"task_ids":[42,43]}},` +
-				`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`,
+				`"recovery":{"action":"revise","message":"Choose a specific target task from the returned details."}}`,
 			text: "result v4 err op=Pclaimamb0000000000000011 outcome=not_executed\n" +
 				"app claim pkg=com.example.probe\n" +
 				"error task_target_ambiguous \"目标任务不唯一\"\n" +
 				"error.details={\"task_ids\":[42,43]}\n" +
-				"recovery entry=retry ref=O input=effective\n" +
+				"recovery revise \"Choose a specific target task from the returned details.\"\n" +
 				"end result\n",
 			isError: true,
 			verify: func(t *testing.T, app *appView) {
@@ -441,12 +441,12 @@ func TestAppErrorAndEdgeFixtures(t *testing.T) {
 				`"source_task_id":42,"target_task_ids":[42],"display_id":12,` +
 				`"target_pids":[1234],"restarted":null,"package_state":"unknown"},` +
 				`"error":{"code":"kill_unconfirmed","message":"进程终止未确认"},` +
-				`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`,
+				`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"Pkill20000000000000000013"}},"message":"Check the current screen without repeating the action."}}`,
 			text: "result v4 err op=Pkill20000000000000000013 outcome=uncertain\n" +
 				"app kill pkg=com.example.probe user=0 src_task=42 target_tasks=[42] display=12 " +
 				"target_pids=[1234] restarted=null package_state=unknown\n" +
 				"error kill_unconfirmed \"进程终止未确认\"\n" +
-				"recovery entry=observe ref=P input=retired\n" +
+				"recovery check observe({\"reference\":\"Pkill20000000000000000013\"}) \"Check the current screen without repeating the action.\"\n" +
 				"end result\n",
 			isError: true,
 			verify: func(t *testing.T, app *appView) {
@@ -727,7 +727,7 @@ func TestClaimAmbiguityFacts(t *testing.T) {
 		"app claim pkg=com.example.probe\n" +
 		"error task_target_ambiguous \"目标任务不唯一\"\n" +
 		"error.details={\"task_ids\":[42,43]}\n" +
-		"recovery entry=retry ref=O input=effective\n" +
+		"recovery revise \"Choose a specific target task from the returned details.\"\n" +
 		"end result\n"
 	decoded, failure := decodeResultText(text)
 	if failure != nil {
@@ -744,8 +744,8 @@ func TestClaimAmbiguityFacts(t *testing.T) {
 	if !sort.IntsAreSorted(taskIDs) || !reflect.DeepEqual(taskIDs, []int{42, 43}) {
 		t.Fatalf("task_ids = %v, want sorted [42 43]", taskIDs)
 	}
-	if view.Recovery == nil || view.Recovery.Entry != "retry" ||
-		view.Recovery.Reference != "O" || view.Recovery.InputState != "effective" {
+	if view.Recovery == nil || view.Recovery.Action != "revise" ||
+		view.Recovery.Call != nil || view.Recovery.Message != "Choose a specific target task from the returned details." {
 		t.Fatalf("recovery = %+v", view.Recovery)
 	}
 	if view.Outcome != "not_executed" || view.App == nil || view.App.Kind != "claim" {

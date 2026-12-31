@@ -292,7 +292,7 @@ func (a *adapter) invoke(ctx context.Context, call *preparedCall, operationID st
 		if outcome.err != nil && pickResult(outcome.response, outcome.err) == nil {
 			a.logUpstreamError(reqID, operationID, tool, outcome.response, outcome.err, time.Since(callStarted))
 		}
-		exec := projectCall(outcome.response, outcome.err, operationID, call.kind)
+		exec := projectCall(outcome.response, outcome.err, tool, operationID, call.kind)
 		exec.requestRef = call.requestRef
 		return exec
 	case <-ctx.Done():
@@ -323,10 +323,11 @@ func (a *adapter) logUpstreamError(reqID, operationID, tool string, response *cl
 }
 
 const (
-	cancellationReadOnlyMessage = "调用已取消；只读工具未发起 end"
-	cancellationQueryMessage    = "查询已取消；未发起 end"
-	cancellationSnapMessage     = "截图调用已取消；未发起 end，且不交付图片"
-	cancellationWatchMessage    = "连续观察调用已取消；未发起 end，且不交付图片"
+	cancellationReadOnlyMessage   = "调用已取消；只读工具未发起 end"
+	cancellationQueryMessage      = "查询已取消；未发起 end"
+	cancellationSnapMessage       = "截图调用已取消；未发起 end，且不交付图片"
+	cancellationWatchMessage      = "连续观察调用已取消；未发起 end，且不交付图片"
+	msgCheckOperationBeforeRepeat = "Check the operation before repeating it."
 )
 
 // cancelled builds the cancellation result. Only work calls outside the app
@@ -366,21 +367,28 @@ func (a *adapter) cancelledWithTrace(reqID, tool string, call *preparedCall, ope
 		timer.Stop()
 	}
 
-	base := pickResult(known.response, known.err)
-	service := base != nil
+	origService := pickResult(known.response, known.err)
+	service := origService != nil
+	var origServiceError *protocol.Error
+	var origRecovery *protocol.Recovery
+	origHadPostObsFailure := false
+	stripped := false
+	base := origService
 	if base != nil {
 		// Work on an adapter-owned copy: cancellation may clear outcome,
 		// recovery or an image body, but it must never rewrite the service
 		// result object.
+		origServiceError = base.Error
+		origRecovery = base.Recovery
+		origHadPostObsFailure = base.Observation != nil &&
+			(base.Observation.Status == "failed" || base.Observation.Error != nil)
 		snapshot := *base
 		base = &snapshot
 	}
+	sent := callMayHaveSent(known, haveKnown)
 	query := call.appQuery()
 	if base == nil {
 		base = &protocol.Result{}
-		if !query {
-			base.Recovery = adapterRecovery("call_cancelled", operationID)
-		}
 	}
 	switch {
 	case query:
@@ -413,6 +421,9 @@ func (a *adapter) cancelledWithTrace(reqID, tool string, call *preparedCall, ope
 		// A cancelled snap never delivers material it may already have read or
 		// committed: both the metadata and the transport image are cleared, and
 		// the adapter-owned cancellation code is the published failure.
+		if base.Image != nil || base.Observation != nil || (known.response != nil && known.response.Image != nil) {
+			stripped = true
+		}
 		base.OperationID = operationID
 		base.Image = nil
 		base.Observation = nil
@@ -424,6 +435,9 @@ func (a *adapter) cancelledWithTrace(reqID, tool string, call *preparedCall, ope
 		// A cancelled watch never delivers a partially sampled burst: the image,
 		// the frozen watch summary and any observation are all cleared, and the
 		// adapter-owned cancellation code is the published failure.
+		if base.Image != nil || base.Watch != nil || base.Observation != nil || (known.response != nil && known.response.Image != nil) {
+			stripped = true
+		}
 		base.OperationID = operationID
 		base.Image = nil
 		base.Watch = nil
@@ -436,6 +450,9 @@ func (a *adapter) cancelledWithTrace(reqID, tool string, call *preparedCall, ope
 		base.OperationID = operationID
 		if call.act {
 			// Frozen post-action summaries remain recoverable through status(P).
+			if base.Image != nil || base.ActWatch != nil || base.Wait != nil || base.Observation != nil || (known.response != nil && known.response.Image != nil) {
+				stripped = true
+			}
 			base.Image = nil
 			base.ActWatch = nil
 			base.Wait = nil
@@ -459,7 +476,6 @@ func (a *adapter) cancelledWithTrace(reqID, tool string, call *preparedCall, ope
 			base.Error = endResult.Error
 			base.Outcome = "uncertain"
 			base.Phase = endResult.Phase
-			base.Recovery = endResult.Recovery
 		}
 		if !base.IncludeSession {
 			base.IncludeSession = endResult.IncludeSession
@@ -469,9 +485,22 @@ func (a *adapter) cancelledWithTrace(reqID, tool string, call *preparedCall, ope
 			base.Cleanup = endResult.Cleanup
 		}
 	}
-	if !query && base.Recovery == nil && base.Error != nil {
-		base.Recovery = adapterRecovery(base.Error.Code, operationID)
-	}
+	// Cancellation override rules run strictly after merging endResult and
+	// before any general fallback; general fallback never overrides them.
+	base.Recovery = planCancelledRecovery(cancelledRecoveryInput{
+		tool:                  tool,
+		call:                  call,
+		operationID:           operationID,
+		service:               service,
+		sent:                  sent,
+		stripped:              stripped,
+		origService:           origService,
+		origServiceError:      origServiceError,
+		origRecovery:          origRecovery,
+		origHadPostObsFailure: origHadPostObsFailure,
+		base:                  base,
+		endResult:             endResult,
+	})
 	clearImageBase64(base)
 
 	cancellation := cancellationEndMessage(operationID)
@@ -534,15 +563,16 @@ func cancellationEndMessage(operationID string) string {
 // controlled error without any raw transport text. When the service result is
 // unknown and the admitted tool was app, the adapter adds app:{kind} call
 // metadata only — never a task id, display or PID it did not prove.
-func projectCall(response *client.Response, err error, operationID, appKind string) *execution {
+func projectCall(response *client.Response, err error, tool, operationID, appKind string) *execution {
 	result := pickResult(response, err)
 	service := result != nil
 	if result == nil {
 		code, message := controlledError(err)
+		sent := response != nil || mayHaveSent(err)
 		result = &protocol.Result{
 			OperationID: operationID,
 			Error:       &protocol.Error{Code: code, Message: message},
-			Recovery:    adapterRecovery(code, operationID),
+			Recovery:    adapterRecovery(tool, code, operationID, sent),
 		}
 		if appKind != "" {
 			result.App = &protocol.AppView{Kind: appKind}
@@ -552,11 +582,10 @@ func projectCall(response *client.Response, err error, operationID, appKind stri
 			result.OperationID = operationID
 		}
 		if err != nil && result.Error == nil {
+			// Trusted service facts exist (e.g. image carrier failure after
+			// main facts were decoded): keep original recovery untouched.
 			code, message := controlledError(err)
 			result.Error = &protocol.Error{Code: code, Message: message}
-			if result.Recovery == nil {
-				result.Recovery = adapterRecovery(code, operationID)
-			}
 		}
 	}
 	clearImageBase64(result)
@@ -597,17 +626,193 @@ func pickResult(response *client.Response, err error) *protocol.Result {
 	return nil
 }
 
-// adapterRecovery supplies a fallback only when the adapter allocated a P
-// for this call. A query's reference may identify an older operation.
-func adapterRecovery(code, operationID string) *protocol.Recovery {
-	if operationID == "" {
+type cancelledRecoveryInput struct {
+	tool                  string
+	call                  *preparedCall
+	operationID           string
+	service               bool
+	sent                  bool
+	stripped              bool
+	origService           *protocol.Result
+	origServiceError      *protocol.Error
+	origRecovery          *protocol.Recovery
+	origHadPostObsFailure bool
+	base                  *protocol.Result
+	endResult             *protocol.Result
+}
+
+func planCancelledRecovery(in cancelledRecoveryInput) *protocol.Recovery {
+	// Rule 1: app.find/list cancellation always omits recovery; no-P read-only
+	// queries omit recovery when no trusted service result arrived.
+	if in.call.appQuery() {
 		return nil
 	}
-	switch code {
-	case "call_cancelled", client.ErrorTransport:
-		return &protocol.Recovery{
-			Entry: protocol.RecoveryEntryStatus, Reference: protocol.RecoveryReferenceP,
+	if in.call.readOnly && !in.service {
+		return nil
+	}
+	// Rule 2: confirmed user STOP evidence (never inferred from adapter auto-end).
+	if isConfirmedUserStop(in.origService, in.endResult) {
+		return protocol.RecoveryStop("")
+	}
+	// Rule 3: stripped material (image, O, wait, storyboard) or confirmed
+	// session revocation drops any recovery depending on the stripped/old live scene.
+	sessionRevoked := (in.base.Session != nil && in.base.Session.State == "ended") ||
+		(in.endResult != nil && in.endResult.Session != nil && in.endResult.Session.State == "ended")
+	if in.stripped || sessionRevoked {
+		switch {
+		case in.call.snap || in.call.watch:
+			if in.service {
+				return nil
+			}
+			return adapterRecovery(in.tool, "call_cancelled", in.operationID, in.sent)
+		case in.call.act:
+			if in.service && in.base.Outcome == "executed" && in.origServiceError == nil && !in.origHadPostObsFailure {
+				return nil
+			}
+			if in.service && in.base.Outcome == "not_executed" {
+				if dependsOnLiveScene(in.origRecovery) || sessionRevoked {
+					return nil
+				}
+				return in.origRecovery
+			}
+			if in.sent && protocol.ValidOperationReference(in.operationID) {
+				return protocol.RecoveryCheckCall(protocol.RecoveryCallStatusOp(in.operationID), msgCheckOperationBeforeRepeat)
+			}
+			return nil
+		default:
+			if in.service && !sessionRevoked {
+				if dependsOnLiveScene(in.origRecovery) {
+					if in.sent && protocol.ValidOperationReference(in.operationID) {
+						return protocol.RecoveryCheckCall(protocol.RecoveryCallStatusOp(in.operationID), msgCheckOperationBeforeRepeat)
+					}
+					return nil
+				}
+				return in.origRecovery
+			}
+			if in.service && in.base.Outcome == "executed" && in.origServiceError == nil {
+				return nil
+			}
+			if in.service && in.base.Outcome == "not_executed" && sessionRevoked {
+				return nil
+			}
+			if in.sent && protocol.ValidOperationReference(in.operationID) {
+				return protocol.RecoveryCheckCall(protocol.RecoveryCallStatusOp(in.operationID), msgCheckOperationBeforeRepeat)
+			}
+			return nil
 		}
+	}
+	// Rule 4: trusted unaffected service result keeps its business recovery;
+	// otherwise fall through to the general loss table. When no trusted service
+	// result exists for the original call (e.g. auto-end returned
+	// operation_unknown without proving non-dispatch), preserve call_cancelled
+	// loss recovery so in-flight mutations get P(p).
+	if in.service {
+		return in.origRecovery
+	}
+	code := "call_cancelled"
+	if in.base.Error != nil && in.base.Error.Code != "" && in.base.Error.Code != protocol.CodeOperationUnknown {
+		code = in.base.Error.Code
+	}
+	return adapterRecovery(in.tool, code, in.operationID, in.sent)
+}
+
+func isConfirmedUserStop(origService, endResult *protocol.Result) bool {
+	if origService != nil {
+		if origService.Error != nil && origService.Error.Code == protocol.CodeStopped &&
+			(origService.Session == nil || !isKnownNonStopSessionReason(origService.Session.Reason)) {
+			return true
+		}
+		if origService.Session != nil && isUserStopSessionReason(origService.Session.Reason) {
+			return true
+		}
+	}
+	if endResult != nil {
+		if endResult.Error != nil && endResult.Error.Code == protocol.CodeStopped &&
+			(endResult.Session == nil || !isKnownNonStopSessionReason(endResult.Session.Reason)) {
+			return true
+		}
+		if endResult.Session != nil && isUserStopSessionReason(endResult.Session.Reason) {
+			return true
+		}
+	}
+	return false
+}
+
+func isKnownNonStopSessionReason(reason string) bool {
+	switch reason {
+	case "lease_expired", "client_end", "device_disconnected", "display_lost",
+		"app_restarted", "service_shutdown", "service_restarted", "start_failed":
+		return true
+	default:
+		return false
+	}
+}
+
+func isUserStopSessionReason(reason string) bool {
+	switch reason {
+	case "user_stop", "mode_switch", "mode_changed", "user_mode_switch":
+		return true
+	default:
+		return false
+	}
+}
+
+func dependsOnLiveScene(r *protocol.Recovery) bool {
+	if r == nil || r.Call == nil {
+		return false
+	}
+	switch r.Call.Tool {
+	case "observe", "snap", "app":
+		return true
+	default:
+		return false
+	}
+}
+
+func callMayHaveSent(known callOutcome, haveKnown bool) bool {
+	if !haveKnown {
+		return true
+	}
+	if known.response != nil {
+		return true
+	}
+	var clientErr *client.Error
+	if errors.As(known.err, &clientErr) {
+		return clientErr.MayHaveSent
+	}
+	return known.err != nil
+}
+
+func mayHaveSent(err error) bool {
+	var clientErr *client.Error
+	if errors.As(err, &clientErr) {
+		return clientErr.MayHaveSent
+	}
+	return false
+}
+
+func isQueryToolNoP(tool string) bool {
+	return tool == "status" || tool == "inspect" || tool == "diagnose"
+}
+
+func isLossRecoveryCode(code string) bool {
+	switch code {
+	case "call_cancelled", client.ErrorTransport, client.ErrorResponse, client.ErrorTooLarge:
+		return true
+	default:
+		return false
+	}
+}
+
+// adapterRecovery supplies a fallback only when the request was sent or may
+// have been sent, no trusted service result exists, a valid concrete P was
+// allocated for this call, and the tool is not status/inspect/diagnose.
+func adapterRecovery(tool, code, operationID string, sent bool) *protocol.Recovery {
+	if !sent || isQueryToolNoP(tool) || !protocol.ValidOperationReference(operationID) {
+		return nil
+	}
+	if isLossRecoveryCode(code) {
+		return protocol.RecoveryCheckCall(protocol.RecoveryCallStatusOp(operationID), msgCheckOperationBeforeRepeat)
 	}
 	return nil
 }
@@ -761,7 +966,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		}
 		call.requestRef = request.Reference
 		call.run = func(ctx context.Context, _ string) (*client.Response, error) {
-			return service.Status(ctx, request.Reference)
+			return service.StatusWithRequest(ctx, request)
 		}
 	case "observe":
 		request, apiErr := protocol.DecodeObserve(body)

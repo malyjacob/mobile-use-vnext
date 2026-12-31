@@ -21,7 +21,7 @@ instance, err := c.Discover(ctx)
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
 - **动作编码**：Go 调用方使用 `ActRequest.Operation`。编码器把 `Operation.Type` 写入顶层 `kind`，其余动作参数与 `reference` 同级，保留目标、连拍与等待对象。
-- **契约与准入**：当前共同契约为 `"80"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"81"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -72,19 +72,20 @@ type Response struct {
 ### 结果分层要点
 
 - `DiagnoseRequest{Detail:true}` 请求详细诊断。指定引用时同时设置 `Reference` 和 `HasRef:true`。用 `Result.Diagnosis.Coverage` 判定范围，`Window` 为会话或保留记录汇总，`Record` 为单条 P/O 事实，记录不可用时两者均为空。两种结构在线上均直接展开到 `diagnosis`。历史收尾提示在 `HistoricalIssues`，当前问题在 `Issues`。样本正常轮转不触发 `Truncated`。
-- **`Result` 原样保留**：包含 `outcome`（`executed`/`not_executed`/`uncertain`/`partial`）、`phase`、`session`、`observation`、`inspection`、`app`、`shell`、`wait`、`watch`、`act_watch`、`notification`、`diagnosis`、`cleanup`、`error`、`recovery` 与条件性 `Result.auto_recovery`（`act` 零派发重验恢复进入派发时出现，规则见 [接口契约 §2](interface.md#2-结果分层与错误)）。客户端不改写主事实：`observation.status=failed` 的 503 仍是带完整 `Result` 的正常结构化响应。
-- **失败结果携带观察/上下文**：`act` 重验在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(retry, O, effective)`；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发）首次结果在活动会话且现场正常时携带新 `ready O`（重复 `P`/`status(P)`/冻结结果携带 `observe(P, retired)`，不带 `O`）。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
+- **`Result` 原样保留**：包含 `outcome`（`executed`/`not_executed`/`uncertain`/`partial`）、`phase`、`session`、`observation`、`inspection`、`app`、`shell`、`wait`、`watch`、`act_watch`、`notification`、`diagnosis`、`cleanup`、`error`、`recovery` 与条件性 `Result.auto_recovery`（`act` 零派发重验恢复进入派发时出现，规则见 [接口契约 §2](interface.md#2-结果分层与错误)）。`recovery` 为 `{action[, call][, message]}`（`action` 为 `retry`/`revise`/`check`/`user`/`stop`；`call` 仅限 `check` 且仅含受控的 `status`/`observe`/`snap`/`app` 组合；`message` 为 1–192 字节受控英文单行常量），顶层 `input_state` 仅保留在 `status(O)` 上。客户端不改写主事实：`observation.status=failed` 的 503 仍是带完整 `Result` 的正常结构化响应。
+- **失败结果携带观察/上下文**：`act` 认领后在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(action="revise", message=...)`（无新 `O` 且原会话活动时附 `call=observe({"reference":"<P>"})`）；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发）在首次交付有效新 `ready O` 或重放确认当前已有同代/更新有效 `O` 时返回 `recovery(action="check", message=...)`，否则在活动无阻塞会话下返回 `recovery(action="check", call=observe({"reference":"<P>"}), message=...)`。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
 - **核对疑似前缀与换行警告**。`Response.Result.Warnings`（最多 6 条）可包含 `Code="text_readback_mismatch"`、`Stage="verify"`、`Reason="suspected_decorated_prefix"` 与两项码点长度（写前提示态原文加请求全文），或 `Code="text_enter_newline"`、`Stage="submit"`、`Reason="newline_inserted"`（`submit="enter_key"` 后观察检测到单换行插入，无长度与 `refs`）。`accepted=true` 时的读回不符/不可用不再阻断提交；控件拒写返回 `409 text_result_uncertain`（`stage=write`、`reason=write_rejected`），并在活动会话下可能附带新 `ready O`。`uncertain` 首响交付带图的新 O 时，客户端同时返回结构化错误与 `Response.Image`，详见 §5。核对新观察，必要时用 `Snap` 补充画面。不得据此警告修剪正文或自动重发。
 - **动态与严格解码**：`effect`、`observation.quality`、`observation.tree_change`、`observation.visual_change`、`wait`、`watch`、`act_watch`、`DiagnosisView.ErrorCounts` 与 `AppView`（含 `kill` 三态/空数组）均由 `internal/protocol` 严格解码器透明读取，显式非法 `null`、空键或枚举越界按 `invalid_response` 拒绝；请求由 `internal/protocol` 的 `Encode` 严格构造。
 
-八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。先读首响中的观察，无新 O 时遵循 `recovery`（活动会话通常为 `observe(P, retired)`）。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
+八种 `act` 认领后返回 `uncertain` 时均尝试交付新的可操作 O。首响已交付有效新 O（或重放确认活动原会话已有同代/更新的有效 O）时，`recovery` 返回 `action="check"` 与提示消息；无新 O 且会话活动、无实时阻塞时，返回 `action="check"`、`call=observe({"reference":"<P>"})` 与提示消息。重复 P 或终态查询不重采。`action_completion_unknown` 提示原输入可能迟到生效，即使 `quality.state=stable` 也不能据此重复操作。判稳预算耗尽仍可交付合法帧，详见[动作契约](interface.md#6-post-apiact)。
 
 ### Go 客户端方法全览
 
 | 方法 | 请求参数 | 生成 `P` | 关键规则速览 |
 | --- | --- | --- | --- |
 | `Start` | 无 | 是 | 启动会话并取首个 full 观察 |
-| `Status` | `reference`（`""` 表无引用） | 否 | 只读查准入、`O` 或 `P`（5 种 `app` 变更可返回定格 `AppView`） |
+| `Status` | `reference`（`""` 表无引用） | 否 | 即时只读查准入、`O` 或 `P`（5 种 `app` 变更可返回定格 `AppView`），内部委托 `StatusWithRequest` |
+| `StatusWithRequest` | `*protocol.StatusRequest` | 否 | 完整请求透传（含可选 `wait_ms` `0–5000`；`O` 引用仅允许省略或 `0`），单次 HTTP 请求、不在客户端轮询 |
 | `Observe` | `*protocol.ObserveRequest` | 是 | 支持 `full` / `image` / `wait_ms` |
 | `Snap` | `*protocol.SnapRequest` | 是 | 单张只读图，仅严格节点重验读树，不发 `O` |
 | `Watch` | `*protocol.WatchRequest` | 是 | `fps` 0.5/1/2（默认 1）、`frames` 2–12（默认 6）；单次返回分镜 JPEG 与 `watch` 摘要，成功必须同时具备 `Watch` 与 `Image` |
@@ -149,6 +150,7 @@ type Error struct {
     Message     string
     HTTPStatus  int
     Transport   bool
+    MayHaveSent bool
     Result      *protocol.Result
 }
 ```
@@ -156,12 +158,12 @@ type Error struct {
 | `Code` | 含义与处理方式 |
 | --- | --- |
 | 服务稳定错误码（如 `session_ended`、`operation_unknown`、`device_busy`、`invalid_request` 等） | 服务已返回结构化 `Result`，保留完整阶段事实与可能的 `request_closed` |
-| `text_result_uncertain` | 写入被控件拒绝或结果缺证。`reason` 为 `write_rejected`（`stage=write`、`candidate_count=1`，活会话下首次响应可能交付新 `ready O` 并省略 `recovery`）、`receipt_unknown` / `rpc_result_invalid` / `deadline_exceeded` 等，整体 `uncertain`；纯写入省略 `text_input`，携带 `submit` 保留实际阶段快照（如 `(uncertain,not_executed)` 或 `(executed,uncertain)`）。终止错误优先。 |
+| `text_result_uncertain` | 写入被控件拒绝或结果缺证。`reason` 为 `write_rejected`（`stage=write`、`candidate_count=1`，活会话下首次响应可能交付新 `ready O`，此时 `recovery` 返回 `check` 提示消息；无新 `O` 且会话无阻塞时附 `call=observe({"reference":"<P>"})`）、`receipt_unknown` / `rpc_result_invalid` / `deadline_exceeded` 等，整体 `uncertain`；纯写入省略 `text_input`，携带 `submit` 保留实际阶段快照（如 `(uncertain,not_executed)` 或 `(executed,uncertain)`）。终止错误优先。 |
 | `text_submit_not_executed` | 复合 `text` 的 `outcome=partial`：写入已确认、提交确定未派发（`stage=submit` 提交前安全复核拦截或按钮失效/禁用/遮挡）；`Result` 可能带新 ready `O`、`text_input` 与受控 `warnings` |
 | `end_refused_borrowed` | 默认 `end` 被未交还借入任务拒绝；`Result.Session.State=active`、`Cleanup` 省略；按 `details.retry_parameter` 归还或显式 `allow_borrowed=true` |
-| `transport_unavailable` | 未取得服务响应（拨号、写入、读取、超时、取消），`Transport=true` 且保留本次 `P` |
-| `invalid_response` | 响应 JSON 无法解析、形状/枚举不符或图片载体无效 |
-| `response_too_large` | 响应体超过 `8 MiB` 上限 |
+| `transport_unavailable` | 未取得服务响应（拨号、写入、读取、超时、取消），`Transport=true` 且保留 `OperationID`；仅在构建请求失败或进入传输前已取消时 `MayHaveSent=false`，其余为 `true` |
+| `invalid_response` | 响应 JSON 无法解析、形状/枚举不符或图片载体无效（`/api/*` 调用中 `MayHaveSent=true`） |
+| `response_too_large` | 响应体超过 `8 MiB` 上限（`/api/*` 调用中 `MayHaveSent=true`） |
 
 > `Error()` 只返回稳定 `Code`/`Message`/HTTP 状态，**不包含** URL、令牌、请求体或原始异常文本；请根据 `Code` 与 `Result` 决策恢复入口。
 

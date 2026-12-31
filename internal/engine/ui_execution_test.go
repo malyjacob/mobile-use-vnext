@@ -271,20 +271,17 @@ func TestUITerminalWriteFailurePreservesExecutedOutcome(t *testing.T) {
 	if apiErr != nil || result.Outcome != OutcomeExecuted {
 		t.Error("a durability failure rewrote a proven completed input")
 	}
-	if result.Recovery == nil || result.Recovery.Entry != protocol.RecoveryEntryStatus || result.Recovery.Reference != protocol.RecoveryReferenceP {
-		t.Error("terminal write failure omitted recovery from its executed result")
-	}
+	requireNoRecovery(t, result)
 	original, apiErr := h.engine.Status("agent", "Pterminalwrite")
-	if apiErr != nil || original.Recovery == nil || original.Recovery.Entry != protocol.RecoveryEntryStatus || original.Recovery.Reference != protocol.RecoveryReferenceP {
-		t.Error("status(P) omitted terminal durability recovery")
+	if apiErr != nil {
+		t.Fatalf("status(P): %v", apiErr)
 	}
+	requireNoRecovery(t, original)
 	status, apiErr := h.engine.Status("agent", "")
 	if apiErr != nil || status.CanStart == nil || *status.CanStart || status.BlockingCode != "ledger_unavailable" {
 		t.Error("failed terminal durability did not keep ordinary admission closed")
 	}
-	if status.Recovery == nil || status.Recovery.Entry != protocol.RecoveryEntryStatus {
-		t.Error("self status omitted ledger recovery guidance")
-	}
+	requireRecoveryAction(t, status, protocol.RecoveryActionUser, msgStatusLedgerUser)
 	h.device.mu.Lock()
 	h.device.displayExists = false
 	h.device.mu.Unlock()

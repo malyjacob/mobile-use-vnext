@@ -5,11 +5,15 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"image/jpeg"
+	"io"
 	"strconv"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 // The probe compares stable public values only.
@@ -100,12 +104,27 @@ type errorView struct {
 	Details map[string]jsontext.Value `json:"details"`
 }
 
-// recoveryView is the controlled next-step projection.
+// recoveryCallArgsView holds the closed canonical argument subset of a
+// recovery call.
+type recoveryCallArgsView struct {
+	Kind      string `json:"kind,omitempty"`
+	Reference string `json:"reference,omitempty"`
+	Scope     string `json:"scope,omitempty"`
+	WaitMS    *int   `json:"wait_ms,omitempty"`
+}
+
+// recoveryCallView holds one closed read-only/information tool invocation
+// attached to a check recovery.
+type recoveryCallView struct {
+	Tool      string               `json:"tool"`
+	Arguments recoveryCallArgsView `json:"arguments"`
+}
+
+// recoveryView is the strong next-step projection matching protocol.Recovery.
 type recoveryView struct {
-	Entry      string `json:"entry"`
-	Reference  string `json:"reference"`
-	InputState string `json:"input_state"`
-	Cause      string `json:"cause"`
+	Action  string            `json:"action"`
+	Call    *recoveryCallView `json:"call,omitempty"`
+	Message string            `json:"message,omitempty"`
 }
 
 // imageView is the observation or top-level snap image metadata carried by
@@ -324,15 +343,13 @@ type callResult struct {
 	// textHeader is the parsed v4 header, kept for omission semantics.
 	textHeader *resultHeader
 	// requestRef is the single-call reference extracted from the tool
-	// arguments. It is used only to validate an exact recovery ref.
+	// arguments (retained for call-site compatibility).
 	requestRef string
 }
 
 // project decodes a tool result into the probe's projection without printing
 // any content. The selected result mode is checked at the same time so an
-// ordinary probe never accepts a channel that the mode must omit. The optional
-// requestRef is the caller-supplied reference of this same call; it lets the
-// both-mode gate prove that an exact recovery ref is semantically grounded.
+// ordinary probe never accepts a channel that the mode must omit.
 func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*callResult, *checkError) {
 	if result == nil {
 		return nil, failf("empty_result")
@@ -371,6 +388,9 @@ func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*c
 			return nil, failure
 		}
 		if failure := checkObservationChanges(structuredObject); failure != nil {
+			return nil, failure
+		}
+		if failure := checkRawRecovery(encoded); failure != nil {
 			return nil, failure
 		}
 		if err := json.Unmarshal(encoded, &structuredView); err != nil {
@@ -431,8 +451,8 @@ func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*c
 		}
 		// The v4 text channel is a declared projection, not a byte-for-byte
 		// mirror of structuredContent. The gate applies every explicit omission
-		// rule, compares the complete remaining object (unknown fields included)
-		// and validates any exact recovery ref against the same-call facts.
+		// rule and compares the complete remaining object (including exact
+		// recovery equality and any unknown fields).
 		if failure := compareResultTextToStructured(
 			decoded, structuredObject, structuredView, requestRef); failure != nil {
 			return nil, failure
@@ -448,6 +468,9 @@ func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*c
 		return nil, failure
 	}
 	if failure := checkAutoRecovery(projected.view.AutoRecovery); failure != nil {
+		return nil, failure
+	}
+	if failure := checkRecovery(projected.object, projected.view.Recovery); failure != nil {
 		return nil, failure
 	}
 	if failure := checkTapConfidence(projected); failure != nil {
@@ -516,6 +539,112 @@ func checkAutoRecovery(recovery *autoRecoveryView) *checkError {
 	if recovery.Strategy == autoRecoveryTransientRetry &&
 		recovery.RecoveredRef != recovery.OriginalRef {
 		return failf("auto_recovery_transient_refs_differ")
+	}
+	return nil
+}
+
+// checkRawRecovery strictly validates the raw JSON "recovery" member (when
+// present) against protocol.Recovery, rejecting top-level null, duplicate keys,
+// unknown/legacy keys, case variants, non-decimal-integer wait_ms, trailing
+// tokens, and invalid cross-field combinations.
+func checkRawRecovery(encoded []byte) *checkError {
+	dec := jsontext.NewDecoder(bytes.NewReader(encoded))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return nil
+	}
+	for dec.PeekKind() != '}' {
+		if dec.PeekKind() == 0 {
+			return nil
+		}
+		keyTok, err := dec.ReadToken()
+		if err != nil || keyTok.Kind() != '"' {
+			return nil
+		}
+		key := keyTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return nil
+		}
+		if key != "recovery" {
+			continue
+		}
+		trimmed := bytes.TrimSpace(val)
+		if bytes.Equal(trimmed, []byte("null")) {
+			return failf("recovery_invalid")
+		}
+		recDec := jsontext.NewDecoder(bytes.NewReader(trimmed))
+		var rec protocol.Recovery
+		if err := rec.UnmarshalJSONFrom(recDec); err != nil {
+			return failf("recovery_invalid")
+		}
+		if _, err := recDec.ReadToken(); !errors.Is(err, io.EOF) {
+			return failf("recovery_invalid")
+		}
+		if !protocol.ValidRecovery(&rec) {
+			return failf("recovery_invalid")
+		}
+	}
+	return nil
+}
+
+// toProtocolRecovery converts a decoded recoveryView into protocol.Recovery for
+// closed validation.
+func toProtocolRecovery(v *recoveryView) *protocol.Recovery {
+	if v == nil {
+		return nil
+	}
+	rec := &protocol.Recovery{
+		Action:  v.Action,
+		Message: v.Message,
+	}
+	if v.Call != nil {
+		var waitMS *int
+		if v.Call.Arguments.WaitMS != nil {
+			w := *v.Call.Arguments.WaitMS
+			waitMS = &w
+		}
+		rec.Call = &protocol.RecoveryCall{
+			Tool: v.Call.Tool,
+			Arguments: protocol.RecoveryCallArgs{
+				Kind:      v.Call.Arguments.Kind,
+				Reference: v.Call.Arguments.Reference,
+				Scope:     v.Call.Arguments.Scope,
+				WaitMS:    waitMS,
+			},
+		}
+	}
+	return rec
+}
+
+// checkRecovery verifies that any present recovery member (in object or view)
+// is non-null and satisfies protocol.ValidRecovery.
+func checkRecovery(object map[string]any, view *recoveryView) *checkError {
+	if raw, exists := object["recovery"]; exists {
+		if raw == nil {
+			return failf("recovery_invalid")
+		}
+		if view == nil {
+			return failf("recovery_invalid")
+		}
+		rawBytes, err := json.Marshal(raw)
+		if err != nil {
+			return failf("recovery_invalid")
+		}
+		recDec := jsontext.NewDecoder(bytes.NewReader(rawBytes))
+		var rec protocol.Recovery
+		if err := rec.UnmarshalJSONFrom(recDec); err != nil {
+			return failf("recovery_invalid")
+		}
+		if _, err := recDec.ReadToken(); !errors.Is(err, io.EOF) {
+			return failf("recovery_invalid")
+		}
+	}
+	if view == nil {
+		return nil
+	}
+	if !protocol.ValidRecovery(toProtocolRecovery(view)) {
+		return failf("recovery_invalid")
 	}
 	return nil
 }

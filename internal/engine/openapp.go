@@ -39,6 +39,7 @@ func (e *Engine) appOpen(ctx context.Context, op *operationState, req *protocol.
 	e.mu.Lock()
 	_, session, staticErr := e.appStaticCheckLocked(op.Agent, req.Reference, now)
 	if staticErr == nil && session.Mode == "virtual" && req.Target.App == e.cfg.ControlPackage {
+		op.rec.AppTargetControlUI = true
 		staticErr = protocol.NewError(409, protocol.CodeControlUI,
 			"控制界面不能在虚拟屏上打开")
 	}
@@ -325,6 +326,7 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 		if receipt == device.DispatchNotDispatched {
 			return e.finishOpenNotDispatched(work, op, session, app, reuse.TaskID, true)
 		}
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) { r.Dispatched = true })
 		if focusErr != nil || receipt != device.DispatchTerminated {
 			e.markDispatchUnknown(work)
 			return e.finishAppUncertainWork(work, op, &protocol.AppView{
@@ -370,6 +372,7 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 	if launch.Receipt == device.DispatchNotDispatched {
 		return e.finishOpenNotDispatched(work, op, session, app, 0, false)
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) { r.Dispatched = true })
 	if launchErr != nil || launch.State == device.LaunchUnknown || launch.Receipt == device.DispatchUnknown {
 		e.markDispatchUnknown(work)
 		return e.finishOpenUncertain(work, op, session, app, preAllTasks, prePrimary, &protocol.AppView{
@@ -725,6 +728,7 @@ func (e *Engine) finishOpenPrimary(work *workState, op *operationState, session 
 		if receipt == device.DispatchNotDispatched {
 			return e.finishOpenNotDispatched(work, op, session, app, reuse.TaskID, true)
 		}
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) { r.Dispatched = true })
 		if focusErr != nil || receipt != device.DispatchTerminated {
 			e.markDispatchUnknown(work)
 			return e.finishAppUncertainWork(work, op, &protocol.AppView{
@@ -765,6 +769,7 @@ func (e *Engine) finishOpenPrimary(work *workState, op *operationState, session 
 	if launch.Receipt == device.DispatchNotDispatched {
 		return e.finishOpenNotDispatched(work, op, session, app, 0, false)
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) { r.Dispatched = true })
 	if launchErr != nil || launch.State == device.LaunchUnknown || launch.Receipt == device.DispatchUnknown {
 		e.markDispatchUnknown(work)
 		return e.finishAppUncertainWork(work, op, &protocol.AppView{

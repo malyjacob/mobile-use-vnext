@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
@@ -56,10 +57,7 @@ func TestFinishTextSubmitNotExecutedIsConflict(t *testing.T) {
 			},
 		},
 		Observation: &protocol.Observation{Status: "complete", ID: "O2"},
-		Recovery: &protocol.Recovery{
-			Entry: protocol.RecoveryEntryObserve, Reference: protocol.RecoveryReferenceP,
-			InputState: protocol.RecoveryInputRetired,
-		},
+		Recovery: protocol.RecoveryCheckCall(protocol.RecoveryCallObserve("Ppartial"), "Check the current screen without repeating the action."),
 	}
 	server.finish(recorder, httptest.NewRequest(http.MethodPost, "/api/act", nil), result, nil)
 	if recorder.Code != http.StatusConflict {
@@ -82,7 +80,9 @@ func TestFinishTextSubmitNotExecutedIsConflict(t *testing.T) {
 	if decoded.Observation == nil || decoded.Observation.ID != "O2" {
 		t.Fatalf("observation = %+v", decoded.Observation)
 	}
-	if decoded.Recovery == nil || decoded.Recovery.Reference != protocol.RecoveryReferenceP {
+	if decoded.Recovery == nil || decoded.Recovery.Action != protocol.RecoveryActionCheck ||
+		decoded.Recovery.Call == nil || decoded.Recovery.Call.Tool != "observe" ||
+		decoded.Recovery.Call.Arguments.Reference != "Ppartial" {
 		t.Fatalf("recovery = %+v", decoded.Recovery)
 	}
 }
@@ -144,6 +144,101 @@ func TestActRouteRejectsRetiredAndIllegalSubmitMembers(t *testing.T) {
 		}
 		if result.Error == nil || result.Error.Code != protocol.CodeInvalidRequest {
 			t.Fatalf("error = %+v, want invalid_request: %s", result.Error, body)
+		}
+	}
+}
+
+func TestStatusWaitMSPassthroughAndValidation(t *testing.T) {
+	s := newAppTestServer()
+	s.engine = newControlSyncTestEngine(t)
+	defer s.engine.Shutdown(t.Context())
+
+	// Valid self wait_ms passes through to StatusWithRequest and returns without error.
+	w := doAppRequest(t, s, http.MethodPost, "/api/status", `{"wait_ms":1}`, true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	res := decodeAppResult(t, w)
+	if res.Error != nil || res.CanStart == nil {
+		t.Fatalf("unexpected status result: %+v", res)
+	}
+
+	// O reference with positive wait_ms is rejected 422 invalid_request with nil recovery.
+	for _, body := range []string{
+		`{"reference":"O1","wait_ms":1}`,
+		`{"wait_ms":5001}`,
+		`{"wait_ms":-1}`,
+		`{"wait_ms":null}`,
+	} {
+		rec := doAppRequest(t, s, http.MethodPost, "/api/status", body, true)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s: status = %d, want 422", body, rec.Code)
+		}
+		out := decodeAppResult(t, rec)
+		if out.Error == nil || out.Error.Code != protocol.CodeInvalidRequest || out.Recovery != nil {
+			t.Fatalf("%s: result = %+v, want invalid_request with nil recovery", body, out)
+		}
+	}
+}
+
+func TestAccessLayerRecovery(t *testing.T) {
+	s := newAppTestServer()
+	s.engine = newControlSyncTestEngine(t)
+	defer s.engine.Shutdown(t.Context())
+
+	// API contract_mismatch -> 409 + user recovery.
+	req := httptest.NewRequest(http.MethodPost, "/api/status", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+s.cfg.AgentToken)
+	req.Header.Set(ContractHeader, "old")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	out := decodeAppResult(t, w)
+	if w.Code != http.StatusConflict || out.Error == nil || out.Error.Code != protocol.CodeContractMismatch ||
+		out.Recovery == nil || out.Recovery.Action != protocol.RecoveryActionUser ||
+		out.Recovery.Message != "Ask the user to update the client and service to matching contract versions." {
+		t.Fatalf("api contract_mismatch = %d %+v", w.Code, out)
+	}
+
+	// Control sync contract_mismatch -> 409 + user recovery.
+	syncBody := strings.Replace(installHeartbeat+`}`, `"contract_version":"`+protocol.ContractVersion+`"`, `"contract_version":"old"`, 1)
+	req = httptest.NewRequest(http.MethodPost, "/v1/control/sync", strings.NewReader(syncBody))
+	req.Header.Set("Authorization", "Bearer "+s.cfg.ControlToken)
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	out = decodeAppResult(t, w)
+	if w.Code != http.StatusConflict || out.Error == nil || out.Error.Code != protocol.CodeContractMismatch ||
+		out.Recovery == nil || out.Recovery.Action != protocol.RecoveryActionUser ||
+		out.Recovery.Message != "Ask the user to update the client and service to matching contract versions." {
+		t.Fatalf("sync contract_mismatch = %d %+v", w.Code, out)
+	}
+
+	// Minimal STOP remains exempt from the normal contract check.
+	req = httptest.NewRequest(http.MethodPost, "/v1/control/stop", strings.NewReader(`{"contract_version":"old","app_instance_id":"`+deliveryAppID+`","stop_seq":1,"reason":"user_stop"}`))
+	req.Header.Set("Authorization", "Bearer "+s.cfg.ControlToken)
+	req.Header.Set(ContractHeader, "old")
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("minimal stop status = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	// delivery_unavailable -> 503 + check message recovery.
+	w = httptest.NewRecorder()
+	writeAPIError(w, protocol.NewError(http.StatusServiceUnavailable, protocol.CodeDeliveryUnavailable, "busy"))
+	out = decodeAppResult(t, w)
+	if w.Code != http.StatusServiceUnavailable || out.Recovery == nil ||
+		out.Recovery.Action != protocol.RecoveryActionCheck || out.Recovery.Call != nil ||
+		out.Recovery.Message != "Allow the current response to finish before requesting more data." {
+		t.Fatalf("delivery_unavailable = %d %+v", w.Code, out)
+	}
+
+	// Auth / method / invalid_request -> nil recovery.
+	for _, code := range []string{protocol.CodeUnauthorized, protocol.CodeInvalidRequest, protocol.CodeReferenceInvalid} {
+		w = httptest.NewRecorder()
+		writeAPIError(w, protocol.NewError(protocol.Status(code), code, "err"))
+		out = decodeAppResult(t, w)
+		if out.Recovery != nil {
+			t.Fatalf("%s unexpectedly attached recovery: %+v", code, out.Recovery)
 		}
 	}
 }

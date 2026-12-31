@@ -160,6 +160,7 @@ func (e *Engine) promoteOrphanShellCleanup(record *Ledger) {
 		}
 		record.Cleanup.Execution = e.cleanup.Execution
 		record.Cleanup.State = e.cleanup.State
+		e.broadcastStatusLocked()
 		return
 	}
 	live := &cleanupState{

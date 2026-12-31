@@ -315,8 +315,13 @@ func TestLegacyUIRecoverySaveFailureIsCurrentCapabilityGate(t *testing.T) {
 		status.BlockingCode != "ledger_unavailable" {
 		t.Fatalf("failed retirement save did not remain a current ledger gate: %+v %v", status, apiErr)
 	}
-	if status.Recovery != nil && status.Recovery.Entry == protocol.RecoveryEntryUser {
-		t.Fatalf("failed retirement save requested an unnecessary reboot: %+v", status.Recovery)
+	if status.Recovery == nil {
+		t.Fatalf("failed retirement save omitted recovery")
+	}
+	if status.Recovery.Action == protocol.RecoveryActionUser {
+		requireRecoveryAction(t, status, protocol.RecoveryActionUser, msgStatusLedgerUser)
+	} else {
+		requireRecoveryCall(t, status, protocol.RecoveryCallStatusWait(), "")
 	}
 	retired := retiredLedgerForOrigin(t, e, "Pold")
 	if retired.Record.Cleanup == nil ||

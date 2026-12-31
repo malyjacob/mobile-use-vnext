@@ -1,32 +1,61 @@
 package engine
 
 import (
+	"context"
+	"strings"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// Status is a read-only report. It never captures a tree, renews a lease,
-// acknowledges a baseline or changes input authority.
+// Status is a read-only immediate report. It never captures a tree, renews a
+// lease for self queries, acknowledges a baseline or changes input authority.
 func (e *Engine) Status(agent, reference string) (*protocol.Result, *protocol.APIError) {
-	now := time.Now()
+	req := &protocol.StatusRequest{Reference: reference, HasRef: reference != ""}
+	return e.StatusWithRequest(context.Background(), agent, req)
+}
+
+// StatusWithRequest supports immediate (wait_ms=0) and bounded wait_ms status
+// queries. The bounded wait loop lives in status_wait.go.
+func (e *Engine) StatusWithRequest(ctx context.Context, agent string, req *protocol.StatusRequest) (*protocol.Result, *protocol.APIError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if req == nil {
+		req = &protocol.StatusRequest{}
+	}
+	if req.WaitMS < 0 || req.WaitMS > protocol.MaxStatusWaitMS {
+		return nil, protocol.Invalid("wait_ms 超出允许范围").WithDetail("limit_ms", protocol.MaxStatusWaitMS)
+	}
+	reference := req.Reference
+	if reference != "" && !strings.HasPrefix(reference, "O") && !strings.HasPrefix(reference, "P") {
+		return nil, protocol.Invalid("reference 类型无效")
+	}
+	if req.WaitMS > 0 && strings.HasPrefix(reference, "O") {
+		return nil, protocol.Invalid("观察引用不允许正 wait_ms")
+	}
+	if req.WaitMS > 0 {
+		return e.statusWait(ctx, agent, req)
+	}
+
+	now := statusNow()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if reference == "" {
-		return e.statusSelfLocked(agent, now), nil
+		return e.statusSelfLocked(agent, now, statusWaitMeta{}, false), nil
 	}
 	kind, obs, op := e.findReferenceLocked(reference)
 	switch kind {
 	case "O":
 		return e.statusObservationLocked(agent, reference, obs, now)
 	case "P":
-		return e.statusOperationLocked(agent, reference, op, now)
+		return e.statusOperationLocked(agent, reference, op, now, statusWaitMeta{}, false)
 	default:
 		return nil, protocol.Invalid("reference 类型无效")
 	}
 }
 
-func (e *Engine) statusSelfLocked(agent string, now time.Time) *protocol.Result {
+func (e *Engine) statusSelfLocked(agent string, now time.Time, waitMeta statusWaitMeta, stopObserved bool) *protocol.Result {
 	canStart, reason := e.canStartLocked(now)
 	result := &protocol.Result{CanStart: &canStart}
 	if !canStart {
@@ -41,33 +70,24 @@ func (e *Engine) statusSelfLocked(agent string, now time.Time) *protocol.Result 
 		cleanup = e.cleanupForSessionLocked(session)
 		result.Cleanup = cleanupViewOf(cleanup)
 	}
-	if e.recovery != nil {
-		reference := protocol.RecoveryReferenceNone
-		if result.StartOperation != "" {
-			reference = protocol.RecoveryReferenceP
-		}
-		result.Recovery = planRecovery(recoveryInput{
-			Tool: "status", Reference: reference, Phase: "self",
-			Code: protocol.CodeRecovering,
-		})
+	f := recoveryFacts{
+		Tool:                "status",
+		ViaStatus:           true,
+		StatusView:          "self",
+		StatusWaited:        waitMeta.Waited,
+		StatusWaitMS:        waitMeta.WaitMS,
+		StatusElapsed:       waitMeta.Elapsed,
+		StatusWaitExhausted: waitMeta.Exhausted,
+		StatusChanged:       waitMeta.Changed,
 	}
-	if cleanup != nil && cleanup.State == protocol.CleanupPending {
-		reference := protocol.RecoveryReferenceNone
-		if result.StartOperation != "" {
-			reference = protocol.RecoveryReferenceP
-		}
-		result.Recovery = planRecovery(recoveryInput{
-			Tool: "status", Reference: reference, Phase: "self",
-			InputState: protocol.RecoveryInputRevoked, Cleanup: cleanupValue(cleanup),
-		})
+	e.fillLiveFactsLocked(&f, agent, now)
+	if stopObserved {
+		f.LiveUserStop = true
 	}
-	if reason == "ledger_unavailable" {
-		reference := protocol.RecoveryReferenceNone
-		if result.StartOperation != "" {
-			reference = protocol.RecoveryReferenceP
-		}
-		result.Recovery = e.durabilityRecoveryLocked(reference, "", result.Recovery)
+	if cleanup != nil {
+		f.CleanupState = cleanup.State
 	}
+	result.Recovery = planRecovery(f)
 	return result
 }
 
@@ -92,26 +112,89 @@ func (e *Engine) latestSessionForAgentLocked(agent string) *sessionState {
 }
 
 func (e *Engine) statusOperationLocked(agent, reference string,
-	op *operationState, now time.Time) (*protocol.Result, *protocol.APIError) {
+	op *operationState, now time.Time, waitMeta statusWaitMeta, stopObserved bool) (*protocol.Result, *protocol.APIError) {
+	if op != nil && op.Agent == agent && op.SessionOrigin != "" {
+		// Only an explicit P that still resolves to this caller's current live
+		// session renews; an unknown, closed, foreign or ended record is a read.
+		e.renewCurrentSessionLocked(e.sessionByOriginLocked(op.SessionOrigin), now)
+	}
+	return e.statusOperationNoRenewLocked(agent, reference, op, now, waitMeta, stopObserved)
+}
+
+func (e *Engine) statusOperationNoRenewLocked(agent, reference string,
+	op *operationState, now time.Time, waitMeta statusWaitMeta, stopObserved bool) (*protocol.Result, *protocol.APIError) {
 	if op == nil {
 		if _, closed := e.closed[reference]; closed && e.closedKnown[reference] {
 			closedFlag := true
-			return &protocol.Result{
+			res := &protocol.Result{
 				OperationID: reference, OperationState: OperationFinished,
 				Outcome: OutcomeNotExecuted, Phase: "closed_before_admission",
 				RequestClosed:  &closedFlag,
 				IncludeSession: true, Session: nil,
-			}, nil
+			}
+			f := recoveryFacts{
+				Tool:                     "status",
+				ViaStatus:                true,
+				StatusView:               "operation",
+				Replay:                   true,
+				StatusWaited:             waitMeta.Waited,
+				StatusWaitMS:             waitMeta.WaitMS,
+				StatusElapsed:            waitMeta.Elapsed,
+				StatusWaitExhausted:      waitMeta.Exhausted,
+				StatusChanged:            waitMeta.Changed,
+				OpID:                     reference,
+				OpState:                  OperationFinished,
+				Outcome:                  OutcomeNotExecuted,
+				Phase:                    "closed_before_admission",
+				RequestClosed:            true,
+				RequestClosedNotAdmitted: true,
+			}
+			e.fillLiveFactsLocked(&f, agent, now)
+			if stopObserved {
+				f.OrigSessionStop = true
+			}
+			res.Recovery = planRecovery(f)
+			return res, nil
 		}
-		return nil, protocol.NewError(409, protocol.CodeOperationUnknown, "原操作不可用")
+		apiErr := protocol.NewError(409, protocol.CodeOperationUnknown, "原操作不可用")
+		f := recoveryFacts{
+			Tool:                "status",
+			ViaStatus:           true,
+			StatusView:          "operation",
+			Replay:              true,
+			StatusWaited:        waitMeta.Waited,
+			StatusWaitMS:        waitMeta.WaitMS,
+			StatusElapsed:       waitMeta.Elapsed,
+			StatusWaitExhausted: waitMeta.Exhausted,
+			StatusChanged:       waitMeta.Changed,
+			OpID:                reference,
+			OpFound:             false,
+			ErrorCode:           apiErr.Code,
+		}
+		e.fillLiveFactsLocked(&f, agent, now)
+		if stopObserved {
+			f.OrigSessionStop = true
+		}
+		return &protocol.Result{Error: apiErr.Public(), HTTPStatus: 409, Recovery: planRecovery(f)}, nil
 	}
 	if op.Agent != agent {
-		return nil, protocol.NewError(409, protocol.CodeOperationNotFound, "原操作不可用")
-	}
-	// Only an explicit P that still resolves to this caller's current live
-	// session renews; an unknown, closed, foreign or ended record is a read.
-	if op.SessionOrigin != "" {
-		e.renewCurrentSessionLocked(e.sessionByOriginLocked(op.SessionOrigin), now)
+		apiErr := protocol.NewError(409, protocol.CodeOperationNotFound, "原操作不可用")
+		f := recoveryFacts{
+			Tool:                "status",
+			ViaStatus:           true,
+			StatusView:          "operation",
+			Replay:              true,
+			StatusWaited:        waitMeta.Waited,
+			StatusWaitMS:        waitMeta.WaitMS,
+			StatusElapsed:       waitMeta.Elapsed,
+			StatusWaitExhausted: waitMeta.Exhausted,
+			StatusChanged:       waitMeta.Changed,
+			OpID:                reference,
+			OpFound:             false,
+			ErrorCode:           apiErr.Code,
+		}
+		e.fillLiveFactsLocked(&f, agent, now)
+		return &protocol.Result{Error: apiErr.Public(), HTTPStatus: 409, Recovery: planRecovery(f)}, nil
 	}
 	result := e.operationViewLocked(op)
 	result.OperationID = reference
@@ -122,47 +205,35 @@ func (e *Engine) statusOperationLocked(agent, reference string,
 	}
 	if op.State == OperationRunning {
 		result.Phase = op.Phase
-		result.Recovery = planRecovery(recoveryInput{
-			Tool: "status", Reference: protocol.RecoveryReferenceP, Phase: "running",
-		})
-		return result, nil
+	} else {
+		sessionEnded := result.Session != nil && result.Session.State == SessionEnded
+		cleanup := e.cleanupForOriginLocked(op.SessionOrigin)
+		refusedBorrowed := op.Error != nil && op.Error.Code == protocol.CodeEndBorrowed
+		if !refusedBorrowed && (op.Kind == "end" || sessionEnded) {
+			result.Cleanup = cleanupViewOf(cleanup)
+		}
 	}
-	sessionEnded := result.Session != nil && result.Session.State == SessionEnded
-	cleanup := e.cleanupForOriginLocked(op.SessionOrigin)
-	refusedBorrowed := op.Error != nil && op.Error.Code == protocol.CodeEndBorrowed
-	if !refusedBorrowed && (op.Kind == "end" || sessionEnded) {
-		result.Cleanup = cleanupViewOf(cleanup)
+	f := e.snapshotOperationFactsLocked(op, result, now, true, true, waitMeta)
+	if stopObserved {
+		f.OrigSessionStop = true
 	}
-	if result.Recovery != nil &&
-		result.Recovery.Entry == protocol.RecoveryEntryStatus &&
-		result.Recovery.Cause == protocol.RecoveryCauseCleanupPending &&
-		(cleanup == nil || cleanup.State != protocol.CleanupPending) {
-		result.Recovery = nil
-	}
-	// Only pending cleanup has an advancing next step. Unconfirmed means the
-	// bounded automatic closure has stopped and remains as a reported fact.
-	if op.Error == nil && op.Outcome != OutcomeUncertain && result.Session != nil &&
-		result.Session.State == SessionEnded && cleanup != nil &&
-		cleanup.State == protocol.CleanupPending {
-		result.Recovery = planRecovery(recoveryInput{
-			Tool: "status", Reference: protocol.RecoveryReferenceP, Phase: "operation",
-			Cleanup: cleanupValue(cleanup),
-		})
-	}
-	if op.Kind == "act" && op.ActAction == "text" {
-		// The read-only text projection already applied the same durability
-		// override to this result copy; never write it back to the saved plan.
-		return result, nil
-	}
-	result.Recovery = e.durabilityRecoveryLocked(protocol.RecoveryReferenceP,
-		inputStateFor(op.Kind, op.AppKind, op.Reference, "", op.Claimed), result.Recovery)
+	result.Recovery = planRecovery(f)
 	return result, nil
 }
 
 func (e *Engine) statusObservationLocked(agent, reference string,
 	obs *observationState, now time.Time) (*protocol.Result, *protocol.APIError) {
 	if obs == nil || obs.Agent != agent {
-		return nil, protocol.NewError(409, protocol.CodeObservationGone, "原观察不可用")
+		apiErr := protocol.NewError(409, protocol.CodeObservationGone, "原观察不可用")
+		f := recoveryFacts{
+			Tool:       "status",
+			ViaStatus:  true,
+			StatusView: "observation",
+			ObsFound:   false,
+			ErrorCode:  apiErr.Code,
+		}
+		e.fillLiveFactsLocked(&f, agent, now)
+		return &protocol.Result{Error: apiErr.Public(), HTTPStatus: 409, Recovery: planRecovery(f)}, nil
 	}
 	// An explicit O renews only the caller's current live session that still
 	// owns this record. The observation's own input deadline never moves.
@@ -190,39 +261,55 @@ func (e *Engine) statusObservationLocked(agent, reference string,
 	}
 	switch {
 	case session == nil || session.State == SessionEnded:
-		result.InputState = protocol.RecoveryInputRevoked
-		if cleanup != nil && cleanup.State == protocol.CleanupPending {
-			result.Recovery = planRecovery(recoveryInput{
-				Tool: "status", Reference: protocol.RecoveryReferenceO, Phase: "operation",
-				InputState: protocol.RecoveryInputRevoked, Cleanup: cleanupValue(cleanup),
-			})
-		}
+		result.InputState = protocol.InputStateRevoked
 	case state == ObservationReady && now.Before(obs.ActionableUntil):
-		result.InputState = protocol.RecoveryInputEffective
+		result.InputState = protocol.InputStateEffective
 	case state == ObservationReady:
-		result.InputState = protocol.RecoveryInputExpired
-		result.Recovery = planRecovery(recoveryInput{
-			Tool: "status", Reference: protocol.RecoveryReferenceO, Phase: "observation",
-			Code: protocol.CodeObservationExpired, InputState: protocol.RecoveryInputExpired,
-		})
+		result.InputState = protocol.InputStateExpired
 	case state == ObservationExpired:
-		result.InputState = protocol.RecoveryInputExpired
-		result.Recovery = planRecovery(recoveryInput{
-			Tool: "status", Reference: protocol.RecoveryReferenceO, Phase: "observation",
-			Code: protocol.CodeObservationExpired, InputState: protocol.RecoveryInputExpired,
-		})
+		result.InputState = protocol.InputStateExpired
 	case state == ObservationClaimed:
-		result.InputState = protocol.RecoveryInputClaimed
-		result.Recovery = planRecovery(recoveryInput{
-			Tool: "status", Reference: protocol.RecoveryReferenceO, Phase: "observation",
-			Code: protocol.CodeObservationClaimed, InputState: protocol.RecoveryInputClaimed,
-		})
+		result.InputState = protocol.InputStateClaimed
 	default:
-		result.InputState = protocol.RecoveryInputRetired
-		result.Recovery = planRecovery(recoveryInput{
-			Tool: "status", Reference: protocol.RecoveryReferenceO, Phase: "observation",
-			Code: protocol.CodeObservationRetired, InputState: protocol.RecoveryInputRetired,
-		})
+		result.InputState = protocol.InputStateRetired
 	}
+	f := recoveryFacts{
+		Tool:       "status",
+		ViaStatus:  true,
+		StatusView: "observation",
+		ObsFound:   true,
+		ObsState:   result.InputState,
+	}
+	e.fillLiveFactsLocked(&f, agent, now)
+	f.ClaimingOpID = e.claimingRunningOpLocked(agent, reference)
+	if session != nil {
+		f.ObsSessionActive = !e.shuttingDown && session == e.session && session.State == SessionActive &&
+			session.Agent == agent && e.liveSessionBeforeDeadlineLocked(session, now) &&
+			session.AppInstanceID == e.app.InstanceID &&
+			session.Mode == e.app.Mode && session.ModeGeneration == e.app.ModeGeneration
+		f.ObsSessionEnded = session.State == SessionEnded
+		f.ObsSessionReason = session.Reason
+		f.ObsSessionStop = session.StoppedByUser || isUserStopReason(session.Reason)
+		if !f.ObsSessionStop && session == e.session && session.State != SessionEnded &&
+			session.AppInstanceID == e.app.InstanceID &&
+			(session.Mode != e.app.Mode || session.ModeGeneration != e.app.ModeGeneration) {
+			f.ObsSessionStop = true
+		}
+		if cleanup != nil && cleanup.State == protocol.CleanupPending {
+			f.ObsCleanupPending = true
+			f.ObsCleanupOpID = e.resolvableCleanupOpLocked(session, agent, "")
+		}
+		if f.ObsSessionActive {
+			f.ObserveTargetP = e.resolvableSessionOpLocked(session, agent, "")
+		}
+	} else if obs.SessionSnapshot != nil {
+		f.ObsSessionEnded = obs.SessionSnapshot.State == SessionEnded
+		f.ObsSessionReason = obs.SessionSnapshot.Reason
+		f.ObsSessionStop = isUserStopReason(obs.SessionSnapshot.Reason)
+	}
+	if f.LiveUserStop && session != nil && session == e.session {
+		f.ObsSessionStop = true
+	}
+	result.Recovery = planRecovery(f)
 	return result, nil
 }

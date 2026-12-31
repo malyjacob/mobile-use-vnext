@@ -174,8 +174,7 @@ func issue42RequireStaticRejection(t *testing.T, h *harness, observationID strin
 	if result.Effect != nil {
 		t.Fatalf("static rejection carries effect %+v, want omitted", result.Effect)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActScrollUnsupported)
 	if got := h.device.captureCount(); got != captures {
 		t.Fatalf("static rejection performed %d new capture(s)", got-captures)
 	}

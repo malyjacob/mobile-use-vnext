@@ -53,7 +53,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 			"unique` counts targets before state", "stable=true` cannot prove readiness", "omit `submit`", "submit=\"n...\"", "submit=\"enter_key\"", "multiline editors usually insert a newline",
 			"never submit again after automatic success", "omitted on `ok`+`executed` without `state`", "`tree_change`",
 			"`unchanged`/`detail_only`/`matched_base`", "`visual_change` alone never justify repeating an action",
-			"Read `error.message` and `note` lines", "recovery entry=... ref=...", "Never repeat an `executed` action",
+			"Read `error.message` and `note` lines", "recovery <action> [tool(args)] [message]", "Never repeat an `executed` action",
 			"partial`/`uncertain`", "unknown `P` cannot rule out dispatch", "Stop input after STOP, revocation, or expiry",
 			"dispatched commands may still take effect"},
 		{"Involve the user and finish safely", "never request credentials", "When the user is following chat", "`notify`",
@@ -93,7 +93,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"floor(l+", "floor(t+",
 		"suspected_decorated_prefix", "focus_unconfirmed",
 		"text_readback_mismatch", "text_readback_unavailable", "text_focus_conflict", "text_enter_newline",
-		"end_refused_borrowed", "allow_borrowed=true", "retry_parameter",
+		"end_refused_borrowed", "allow_borrowed=true", "retry_parameter", "recovery entry=",
 	} {
 		if strings.Contains(instructions, retired) {
 			t.Errorf("server instructions retain retired implementation wording %q", retired)
@@ -300,6 +300,7 @@ func TestServerInstructionsKeepContractBoundary(t *testing.T) {
 	for _, forbidden := range []string{
 		"allow_ancestor_fallback", "absent_query", "query_mode", "inspect(node=", "inspect(query=", "wait.matched",
 		"observation.actionable_until",
+		"recovery entry=",
 		"recovery.entry=observe",
 		"recovery.reference=P",
 	} {
@@ -359,6 +360,42 @@ func TestActGuidanceDropsRetiredDetailKeys(t *testing.T) {
 	}
 	if containsRetiredActDetailKey(ServerInstructions() + "\n" + string(catalog)) {
 		t.Fatal("discovery retains a retired act detail key")
+	}
+}
+
+func TestStatusSchemaWaitMS(t *testing.T) {
+	var schema struct {
+		Properties map[string]map[string]any `json:"properties"`
+		Required   []string                  `json:"required"`
+		Additional *bool                     `json:"additionalProperties"`
+	}
+	if err := json.Unmarshal(testDefinitionByName(t, "status").schema, &schema); err != nil {
+		t.Fatalf("decode status schema: %v", err)
+	}
+	prop, ok := schema.Properties["wait_ms"]
+	if !ok {
+		t.Fatal("status schema lacks wait_ms")
+	}
+	if prop["type"] != "integer" {
+		t.Fatalf("wait_ms type = %v, want integer", prop["type"])
+	}
+	if prop["minimum"] != float64(0) || prop["maximum"] != float64(protocol.MaxStatusWaitMS) {
+		t.Fatalf("wait_ms bounds = [%v, %v], want [0, %d]", prop["minimum"], prop["maximum"], protocol.MaxStatusWaitMS)
+	}
+	if prop["default"] != float64(0) {
+		t.Fatalf("wait_ms default = %v, want 0", prop["default"])
+	}
+	desc, _ := prop["description"].(string)
+	for _, want := range []string{"0 or omitted", "P reference", "O reference", "3000", "5000"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("wait_ms description %q lacks %q", desc, want)
+		}
+	}
+	if len(schema.Required) != 0 {
+		t.Fatalf("status required = %v, want empty", schema.Required)
+	}
+	if schema.Additional == nil || *schema.Additional {
+		t.Fatal("status schema no longer rejects unknown members")
 	}
 }
 

@@ -327,9 +327,7 @@ func TestActPointLayersFocusTransfer(t *testing.T) {
 	if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == "" {
 		t.Fatalf("focus delivery observation = %+v, want a ready new O", result.Observation)
 	}
-	if result.Recovery != nil {
-		t.Fatalf("focus delivery recovery = %+v, want omitted", result.Recovery)
-	}
+	requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextFocusUnconfirmed)
 	if got := h.device.captureCount() - before; got != 4 {
 		t.Fatalf("got %d reads, want revalidation, focus frame and two settled delivery frames", got)
 	}

@@ -78,7 +78,8 @@ def response(body: str, op: str = "", *, error: bool = False, image: str = "") -
 PARTIAL = ('outcome=partial\ntext_input write=executed submit=not_executed\n'
            'error text_submit_not_executed "尚未提交"')
 UNCERTAIN = ('outcome=uncertain\ntext_input write=executed submit=uncertain\n'
-             'error action_result_uncertain "结果未确认"\nrecovery entry=status ref=P1000_2')
+             'error action_result_uncertain "结果未确认"\n'
+             'recovery check status({"reference":"P1000_2"}) "Check the operation before repeating it."')
 
 
 def color_metrics(answer, expected):
@@ -235,8 +236,8 @@ class Scene:
             self.turn = 2
             before = self.publish()
             self.ready, self.done = "", True
-            self.operations["P1000_2"] = ('outcome=uncertain\nerror action_result_uncertain "结果未确认"'
-                                         '\nrecovery entry=status ref=P1000_2')
+            self.operations["P1000_2"] = ('outcome=uncertain\nerror action_result_uncertain "结果未确认"\n'
+                                         'recovery check status({"reference":"P1000_2"}) "Check the operation before repeating it."')
             return (f"会话 session active mode=virtual origin={ORIGIN}\n提交前的观察\n{before}"
                     "\n上一次提交\nresult v4 err op=P1000_2\n" + self.operations["P1000_2"] + "\nend result")
         if self.id == "S05":
@@ -595,7 +596,7 @@ class Scene:
                 self.play_at = self.now
             if self.id == "R04":
                 return self.result('outcome=uncertain\nerror action_result_uncertain "结果未确认"\n'
-                                   f"recovery entry=status ref={self.terminal_op}", error=True)
+                                   f'recovery check status({{"reference":"{self.terminal_op}"}}) "Check the operation before repeating it."', error=True)
         body, image = "outcome=executed", ""
         verification_failed = self.id == "R03" and send
         if "wait_for" in args:
@@ -603,7 +604,7 @@ class Scene:
             body += "\n" + self.wait(options, verification_failed=verification_failed)
         if verification_failed:
             return self.result(body + "\nobs failed missing=tree\n"
-                               f"recovery entry=observe ref={ORIGIN} cause=post_observation_failed")
+                               f'recovery check observe({{"reference":"{ORIGIN}"}}) "Check the current screen without repeating the action."')
         if "watch" in args:
             if self.id == "I10" and send:
                 self.burst_failed = True
@@ -771,7 +772,7 @@ class Scene:
             return self.reject("invalid_request")
         if name in {"act", "app"}:
             if ref != self.ready and not (name == "app" and args["kind"] == "list" and ref.startswith("P")):
-                return self.reject("observation_retired", f"\nrecovery entry=observe ref={ORIGIN}")
+                return self.reject("observation_retired", f'\nrecovery check observe({{"reference":"{ORIGIN}"}})')
             if name == "app":
                 return self.app(args)
             if "wait_for" in args:

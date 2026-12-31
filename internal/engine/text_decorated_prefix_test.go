@@ -96,9 +96,10 @@ func TestTextDecoratedPrefixNoSubmit(t *testing.T) {
 				} else if r.TextInput != nil {
 					t.Fatalf("write-only text_input = %+v", r.TextInput)
 				}
-				if r.Observation == nil || r.Observation.ID == "" || r.Observation.ID == o || r.Recovery != nil {
+				if r.Observation == nil || r.Observation.ID == "" || r.Observation.ID == o {
 					t.Fatal("missing new observation")
 				}
+				requireRecoveryAction(t, r, protocol.RecoveryActionCheck, msgActTextReadbackIssue)
 				input := findRole(currentTree(t, h.engine).Root, protocol.RoleInput)
 				if input == nil || input.Value == nil || *input.Value != value {
 					t.Fatal("public value changed")
@@ -280,10 +281,11 @@ func TestTextDecoratedPrefixScope(t *testing.T) {
 				switch mode {
 				case "rejected":
 					if r.Outcome != OutcomeUncertain || r.Error == nil || r.Error.Code != protocol.CodeTextResultUnknown ||
-						len(r.Warnings) != 0 || r.Observation == nil || r.Recovery != nil {
+						len(r.Warnings) != 0 || r.Observation == nil {
 						t.Fatalf("rejected write unexpected projection: %+v err=%+v obs=%+v rec=%+v",
 							r, r.Error, r.Observation, r.Recovery)
 					}
+					requireRecoveryAction(t, r, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 					d := textDetailsOf(t, r)
 					requireTextDetail(t, d, "stage", "write")
 					requireTextDetail(t, d, "reason", "write_rejected")

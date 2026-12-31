@@ -229,8 +229,7 @@ func (p *probe) call(ctx context.Context, name string, arguments any) (*callResu
 }
 
 // requestRefOf extracts the single-call reference from the already decoded
-// arguments. It exists only to validate an exact recovery ref and never
-// persists across calls.
+// arguments.
 func requestRefOf(arguments any) string {
 	object, ok := arguments.(map[string]any)
 	if !ok {
@@ -490,6 +489,9 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 			if len(schema.Required) != 0 {
 				return failf("required_mismatch", field("tool", "status"))
 			}
+			if failure := checkStatusSchema(schema); failure != nil {
+				return failure
+			}
 		case "wait_for", "inspect":
 			if failure := checkQuerySchema(tool.Name, tree); failure != nil {
 				return failure
@@ -551,6 +553,29 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 				return failure
 			}
 		}
+	}
+	return nil
+}
+
+// checkStatusSchema verifies the status tool exposes optional reference and
+// wait_ms (integer 0..5000, default 0).
+func checkStatusSchema(schema schemaView) *checkError {
+	if len(schema.Properties) != 2 {
+		return failf("status_schema_members", field("count", strconv.Itoa(len(schema.Properties))))
+	}
+	reference, ok := schema.Properties["reference"].(map[string]any)
+	if !ok || reference["type"] != "string" {
+		return failf("status_reference_schema_invalid")
+	}
+	waitMS, ok := schema.Properties["wait_ms"].(map[string]any)
+	if !ok || waitMS["type"] != "integer" {
+		return failf("status_wait_ms_schema_invalid")
+	}
+	minVal, minOK := schemaIntValue(waitMS["minimum"])
+	maxVal, maxOK := schemaIntValue(waitMS["maximum"])
+	defVal, defOK := schemaIntValue(waitMS["default"])
+	if !minOK || minVal != 0 || !maxOK || maxVal != protocol.MaxStatusWaitMS || !defOK || defVal != 0 {
+		return failf("status_wait_ms_schema_invalid")
 	}
 	return nil
 }

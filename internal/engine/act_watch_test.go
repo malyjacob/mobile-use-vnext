@@ -284,10 +284,10 @@ func TestActWatchWorkDeadlineFreezesCombined(t *testing.T) {
 					result.ActWatch.Error == nil || result.ActWatch.Error.Code != protocol.CodeImageCapture {
 					t.Fatalf("act_watch = %+v", result.ActWatch)
 				}
-				if result.Recovery == nil || result.Recovery.Entry != protocol.RecoveryEntryObserve ||
-					result.Recovery.Reference != protocol.RecoveryReferenceP {
-					t.Fatalf("recovery = %+v", result.Recovery)
-				}
+				h.engine.mu.Lock()
+				sessionOrigin := h.engine.session.Origin
+				h.engine.mu.Unlock()
+				requireRecoveryCall(t, result, protocol.RecoveryCallObserve(sessionOrigin), msgActCheckCurrentNoRepeat)
 				status, err := h.engine.Status("agent", result.OperationID)
 				if err != nil {
 					t.Fatal(err)

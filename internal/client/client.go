@@ -213,10 +213,22 @@ func (c *Client) Start(ctx context.Context, opts ...CallOption) (*Response, erro
 	return c.post(ctx, "start", body, operation, options)
 }
 
-// Status calls POST /api/status. An empty reference encodes {}; status never
-// uses or allocates an operation ID.
+// Status calls POST /api/status immediately. An empty reference encodes {};
+// status never uses or allocates an operation ID.
 func (c *Client) Status(ctx context.Context, reference string) (*Response, error) {
-	request := &protocol.StatusRequest{Reference: reference, HasRef: reference != ""}
+	return c.StatusWithRequest(ctx, &protocol.StatusRequest{
+		Reference: reference,
+		HasRef:    reference != "",
+	})
+}
+
+// StatusWithRequest calls POST /api/status with the full request, including
+// optional wait_ms. It performs a single HTTP request with no client-side
+// polling loop and never uses or allocates an operation ID.
+func (c *Client) StatusWithRequest(ctx context.Context, request *protocol.StatusRequest) (*Response, error) {
+	if request == nil {
+		return nil, invalidRequest("", messageMissingRequest)
+	}
 	body, err := request.Encode()
 	if err != nil {
 		return nil, invalidRequest("", messageInvalidRequest)
@@ -589,7 +601,7 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/"+tool, bytes.NewReader(body))
 	if err != nil {
-		return nil, transportFailure(operationID)
+		return nil, transportFailureBeforeSend(operationID)
 	}
 	request.Header.Set(authorizationHeader, "Bearer "+c.token)
 	request.Header.Set(contractHeader, protocol.ContractVersion)
@@ -603,6 +615,9 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 	}
 	if eventlog.IsValidRequestID(reqID) {
 		request.Header.Set(requestHeader, reqID)
+	}
+	if ctx.Err() != nil {
+		return nil, transportFailureBeforeSend(operationID)
 	}
 
 	response, err := c.httpClient.Do(request)
@@ -619,6 +634,7 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 				Code:        ErrorTooLarge,
 				Message:     messageTooLarge,
 				HTTPStatus:  response.StatusCode,
+				MayHaveSent: true,
 			}
 		}
 		return nil, transportFailure(operationID)
@@ -631,6 +647,7 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 			Code:        ErrorResponse,
 			Message:     messageInvalidResponse,
 			HTTPStatus:  response.StatusCode,
+			MayHaveSent: true,
 		}
 	}
 	projected := &Response{
@@ -664,6 +681,7 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 			Code:        result.Error.Code,
 			Message:     result.Error.Message,
 			HTTPStatus:  response.StatusCode,
+			MayHaveSent: true,
 			Result:      &result,
 		}
 	}
@@ -812,6 +830,7 @@ func invalidResponseError(response *Response) *Error {
 		Code:        ErrorResponse,
 		Message:     messageInvalidResponse,
 		HTTPStatus:  response.HTTPStatus,
+		MayHaveSent: true,
 		Result:      result,
 	}
 }

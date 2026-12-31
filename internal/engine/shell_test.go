@@ -221,8 +221,7 @@ func TestShellThenActRejectsAChangedTarget(t *testing.T) {
 		result.Error.Code != protocol.CodeTargetChanged {
 		t.Fatalf("result=%+v error=%+v", result, result.Error)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActLocateInNewObs)
 	if len(h.device.taps) != 0 {
 		t.Fatalf("a changed target was dispatched: %v", h.device.taps)
 	}
@@ -375,7 +374,7 @@ func TestShellStartOutcomes(t *testing.T) {
 			result.Error.Code != protocol.CodeShellStartFailed {
 			t.Fatalf("result=%+v", result)
 		}
-		requireRecovery(t, result, protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, "", "")
+		requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgShellStartFailed)
 		requireShellView(t, result, terminationNotStarted, nil)
 		if result.Shell.Output != nil || result.Shell.Truncated != nil {
 			t.Fatalf("unstarted command must not claim output: %+v", result.Shell)
@@ -411,7 +410,7 @@ func TestShellStartOutcomes(t *testing.T) {
 			result.Error.Code != protocol.CodeShellUnknown {
 			t.Fatalf("result=%+v", result)
 		}
-		requireRecovery(t, result, protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, "", "")
+		requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgShellResultUnconfirmed)
 		requireShellView(t, result, terminationUnknown, nil)
 		if result.Shell.Output != nil || result.Shell.Truncated != nil {
 			t.Fatalf("unknown end must not claim output: %+v", result.Shell)
@@ -487,7 +486,7 @@ func TestShellRootRejectedWithoutDispatch(t *testing.T) {
 		result.Error.Code != protocol.CodeRootUnavailable {
 		t.Fatalf("result=%+v", result)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryUser, protocol.RecoveryReferenceNone, "", "")
+	requireRecoveryAction(t, result, protocol.RecoveryActionUser, msgShellRootUnavailable)
 	if result.Shell != nil {
 		t.Fatalf("pre-boundary rejection must omit shell: %+v", result.Shell)
 	}

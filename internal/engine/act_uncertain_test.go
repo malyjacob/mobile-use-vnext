@@ -70,9 +70,10 @@ func TestActUncertainDelivery(t *testing.T) {
 				req = &protocol.ActRequest{Reference: id, Operation: op}
 			}
 			r := h.actWith(t, "Puncertain", req)
-			if r.Outcome != OutcomeUncertain || !deliveredReadyObservation(r.Observation) || r.Observation.ID == id || r.Recovery != nil || r.Error == nil || r.Error.Code != protocol.CodeActionUnknown {
+			if r.Outcome != OutcomeUncertain || !deliveredReadyObservation(r.Observation) || r.Observation.ID == id || r.Error == nil || r.Error.Code != protocol.CodeActionUnknown {
 				t.Fatalf("outcome=%s err=%v recovery=%v", r.Outcome, r.Error, r.Recovery)
 			}
+			requireRecoveryAction(t, r, protocol.RecoveryActionCheck, msgActVerifyEffect)
 			if req.Image && r.Observation.Image == nil {
 				t.Fatal("missing image projection")
 			}
@@ -89,7 +90,7 @@ func TestActUncertainDelivery(t *testing.T) {
 				if view.Observation != nil || len(view.Warnings) != len(r.Warnings) {
 					t.Fatal("bad replay")
 				}
-				requireObserveRecovery(t, view.Recovery)
+				requireRecoveryAction(t, view, protocol.RecoveryActionCheck, msgActVerifyEffect)
 			}
 			if before != h.device.captureCount() || (!gesture && kind != "swipe" && dev.calls != 1) {
 				t.Fatal("replayed action or capture")
@@ -186,8 +187,10 @@ func TestActUncertainSampling(t *testing.T) {
 					if r.Observation != nil || e.nextObservation != 1 {
 						t.Fatal("published after failure")
 					}
-					if mode != "stop" {
-						requireObserveRecovery(t, r.Recovery)
+					if mode == "stop" {
+						requireRecoveryEqual(t, r, protocol.RecoveryStop(""))
+					} else {
+						requireRecoveryCall(t, r, protocol.RecoveryCallObserve(start.OperationID), msgActVerifyEffect)
 						if r.Error.Code != protocol.CodeActionUnknown {
 							t.Fatal(r.Error.Code)
 						}

@@ -62,6 +62,11 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 		if reason == protocol.CodeSessionExists && sessionOrigin != "" && sessionAgent == agent {
 			apiErr.Details = map[string]any{"start_operation_id": sessionOrigin}
 		}
+		if reason == "no_display_recorded" {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.StartFailureReason = startReasonPrimaryDisplayMissing
+			})
+		}
 		return e.finishWithError(op, "admission", apiErr), nil
 	}
 
@@ -89,6 +94,9 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	if mode == "virtual" {
 		w, h, d, err := e.dev.LogicalSize(work.Ctx)
 		if err != nil {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.StartFailureReason = startReasonLogicalSizeFailed
+			})
 			return e.finishWithError(op, "admission",
 				protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取当前屏幕尺寸")), nil
 		}
@@ -107,6 +115,11 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	}
 	if !ok {
 		e.mu.Unlock()
+		if reason == "no_display_recorded" {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.StartFailureReason = startReasonPrimaryDisplayMissing
+			})
+		}
 		return e.finishWithError(op, "admission", startBlockedError(reason)), nil
 	}
 	e.nextSession++
@@ -184,6 +197,9 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	persistCancel()
 	if persistErr != nil {
 		e.abortStart(session, "ledger_unavailable")
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.StartFailureReason = startReasonPreCreateLedgerFailed
+		})
 		return e.finishWithError(op, "admission",
 			protocol.NewError(503, protocol.CodeDeviceUnavailable, "恢复账本不可用，未开始创建")), nil
 	}
@@ -199,6 +215,9 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 		helperCancel()
 		if helperErr != nil {
 			e.abortStart(session, "display_helper_failed")
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.StartFailureReason = startReasonCreateNotDispatched
+			})
 			return e.finishWithError(op, "display_create",
 				protocol.NewErrorOutcome(503, protocol.CodeDisplayUnavailable,
 					"显示创建助手未能启动", OutcomeNotExecuted)), nil
@@ -305,17 +324,31 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 		// closure/status fact. Record which fact this is before planning.
 		e.mu.Lock()
 		if session.State == SessionEnded {
-			op.InputState = protocol.RecoveryInputRevoked
+			op.InputState = protocol.InputStateRevoked
+			if obsErr.Code == protocol.CodeControlUI {
+				op.rec.StartFailureReason = startReasonFirstObsControlUI
+			} else {
+				op.rec.StartFailureReason = startReasonFirstObsEnded
+			}
 		} else {
-			op.InputState = protocol.RecoveryInputRetired
+			op.InputState = protocol.InputStateRetired
 		}
+		op.rec.ObsErrorCode = obsErr.Code
 		e.mu.Unlock()
 		e.diagnosisFailure(op, result.Observation)
-		result.Recovery = e.finishOperation(op, OutcomeExecuted, "first_observation_failed", nil)
+		e.finishOperation(op, OutcomeExecuted, "first_observation_failed", nil)
+		e.projectResultRecovery(op, result)
 		return result, nil
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.HasPublishedObs = true
+		if public != nil {
+			r.PublishedObsID = public.ID
+		}
+	})
 	result.Observation = public
-	result.Recovery = e.finishOperation(op, OutcomeExecuted, "active", nil)
+	e.finishOperation(op, OutcomeExecuted, "active", nil)
+	e.projectResultRecovery(op, result)
 	return result, nil
 }
 

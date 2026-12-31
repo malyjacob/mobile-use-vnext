@@ -542,8 +542,7 @@ func TestActPostTreeFailureKeepsExecutedWithReadOnlyImage(t *testing.T) {
 	if result.Outcome != OutcomeExecuted {
 		t.Fatalf("outcome = %q, want executed", result.Outcome)
 	}
-	requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
-		protocol.RecoveryInputRetired, protocol.RecoveryCausePostObservationFailed)
+	requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgReadOnlyImage)
 	obs := result.Observation
 	if obs == nil || obs.ID != "" {
 		t.Fatalf("post failure returned %+v, want no observation id", obs)

@@ -304,10 +304,11 @@ func TestTextReadbackMismatchAndUnavailable(t *testing.T) {
 			requireTextDetail(t, details, "reason", "write_rejected")
 			requireTextDetail(t, details, "candidate_count", 1)
 			requireTextDispatch(t, details, "dispatched", "dispatched", "not_attempted")
-			if result.Observation == nil || result.Recovery != nil {
-				t.Fatalf("observation=%+v recovery=%+v, want delivered O with omitted recovery",
+			if result.Observation == nil {
+				t.Fatalf("observation=%+v recovery=%+v, want delivered O",
 					result.Observation, result.Recovery)
 			}
+			requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 			tap, set, get, key := dev.counts()
 			if tap != 1 || set != 1 || get != 0 || key != 0 {
 				t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 1/1/0/0",
@@ -464,11 +465,7 @@ func TestTextStaticRejectionCarriesUndispatchedDetails(t *testing.T) {
 	if status.HTTPStatus != 422 {
 		t.Fatalf("static text status(P) hint = %d, want 422", status.HTTPStatus)
 	}
-	if result.Recovery == nil || result.Recovery.Entry != protocol.RecoveryEntryRetry ||
-		result.Recovery.Reference != protocol.RecoveryReferenceO ||
-		result.Recovery.InputState != protocol.RecoveryInputEffective {
-		t.Fatalf("static text recovery = %+v, want retry/O/effective", result.Recovery)
-	}
+	requireRecoveryAction(t, result, protocol.RecoveryActionRevise, msgActTextTargetUncertain)
 	tap, set, get, key := dev.counts()
 	if tap != 0 || set != 0 || get != 0 || key != 0 {
 		t.Fatalf("static rejection dispatched input: tap=%d set=%d get=%d key=%d", tap, set, get, key)
@@ -477,7 +474,7 @@ func TestTextStaticRejectionCarriesUndispatchedDetails(t *testing.T) {
 }
 
 // TestTextFinishedUncertainPlansObserveForFirstStatusAndDuplicate proves the
-// same semantic projection is used by the first result, status(P) and a
+// same dynamic projection is used by the first result, status(P) and a
 // duplicate P, and that none of them re-reads the device.
 func TestTextFinishedUncertainPlansObserveForFirstStatusAndDuplicate(t *testing.T) {
 	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
@@ -492,22 +489,23 @@ func TestTextFinishedUncertainPlansObserveForFirstStatusAndDuplicate(t *testing.
 	if result.Outcome != OutcomeUncertain {
 		t.Fatalf("outcome = %q, want uncertain", result.Outcome)
 	}
-	if !deliveredReadyObservation(result.Observation) || result.Recovery != nil {
+	if !deliveredReadyObservation(result.Observation) {
 		t.Fatal("missing write delivery")
 	}
+	requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 	tap, set, get, key := dev.counts()
 
 	status, apiErr := h.engine.Status("agent", "PtextRecovery")
 	if apiErr != nil {
 		t.Fatalf("status: %+v", apiErr)
 	}
-	requireObserveRecovery(t, status.Recovery)
+	requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 	if status.Error == nil || status.Error.Details == nil {
 		t.Fatalf("status lost error details: %+v", status.Error)
 	}
 
 	duplicate := h.actWith(t, "PtextRecovery", textFlowRequest(obsRef, ref, "hello", nil))
-	requireObserveRecovery(t, duplicate.Recovery)
+	requireRecoveryAction(t, duplicate, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 	if duplicate.Error == nil || duplicate.Error.Details == nil {
 		t.Fatalf("duplicate lost error details: %+v", duplicate.Error)
 	}
@@ -518,18 +516,9 @@ func TestTextFinishedUncertainPlansObserveForFirstStatusAndDuplicate(t *testing.
 	}
 }
 
-func requireObserveRecovery(t *testing.T, recovery *protocol.Recovery) {
-	t.Helper()
-	if recovery == nil || recovery.Entry != protocol.RecoveryEntryObserve ||
-		recovery.Reference != protocol.RecoveryReferenceP ||
-		recovery.InputState != protocol.RecoveryInputRetired || recovery.Cause != "" {
-		t.Fatalf("recovery = %+v, want observe/P/retired without cause", recovery)
-	}
-}
-
 // TestTextFinishedUncertainLiveOverrides proves the read-only projection
-// applies current session/durability/device blockers without changing the
-// saved semantic recovery.
+// applies current session/durability/device blockers dynamically without mutating
+// operation state.
 func TestTextFinishedUncertainLiveOverrides(t *testing.T) {
 	newFinished := func(t *testing.T) (*harness, *textEvDevice) {
 		t.Helper()
@@ -560,14 +549,7 @@ func TestTextFinishedUncertainLiveOverrides(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("status: %+v", apiErr)
 		}
-		if status.Recovery == nil || status.Recovery.Entry != protocol.RecoveryEntryEnd ||
-			status.Recovery.Reference != protocol.RecoveryReferenceP ||
-			status.Recovery.InputState != protocol.RecoveryInputRevoked {
-			// A pending cleanup intentionally keeps status(P).
-			if status.Recovery == nil || status.Recovery.Entry != protocol.RecoveryEntryStatus {
-				t.Fatalf("revoked text recovery = %+v, want end or pending-cleanup status", status.Recovery)
-			}
-		}
+		requireRecoveryEqual(t, status, protocol.RecoveryStop(""))
 		if status.BlockingCode != protocol.CodeStopped {
 			t.Fatalf("blocking_code = %q, want control_revoked", status.BlockingCode)
 		}
@@ -576,29 +558,29 @@ func TestTextFinishedUncertainLiveOverrides(t *testing.T) {
 	t.Run("ledger_unsafe_then_recovered", func(t *testing.T) {
 		h, _ := newFinished(t)
 		h.engine.mu.Lock()
-		base := h.engine.operations["PtextLive"].Recovery
+		baseRec := h.engine.operations["PtextLive"].rec
 		h.engine.ledgerUnsafe = true
 		h.engine.mu.Unlock()
 		status, apiErr := h.engine.Status("agent", "PtextLive")
 		if apiErr != nil {
 			t.Fatalf("status: %+v", apiErr)
 		}
-		if status.Recovery == nil || status.Recovery.Entry != protocol.RecoveryEntryStatus ||
-			status.BlockingCode != "ledger_unavailable" {
-			t.Fatalf("ledger-unsafe recovery = %+v blocking=%q", status.Recovery, status.BlockingCode)
+		requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextResultUncertain)
+		if status.BlockingCode != "ledger_unavailable" {
+			t.Fatalf("ledger-unsafe blocking_code = %q", status.BlockingCode)
 		}
 		h.engine.mu.Lock()
 		h.engine.ledgerUnsafe = false
-		saved := h.engine.operations["PtextLive"].Recovery
+		savedRec := h.engine.operations["PtextLive"].rec
 		h.engine.mu.Unlock()
-		if saved != base {
-			t.Fatal("live ledger blocker polluted the saved base recovery")
+		if savedRec != baseRec {
+			t.Fatal("live ledger blocker polluted the saved operation facts")
 		}
 		status, apiErr = h.engine.Status("agent", "PtextLive")
 		if apiErr != nil {
 			t.Fatalf("status after recovery: %+v", apiErr)
 		}
-		requireObserveRecovery(t, status.Recovery)
+		requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 		if status.BlockingCode != "" {
 			t.Fatalf("blocking_code after recovery = %q", status.BlockingCode)
 		}
@@ -611,16 +593,16 @@ func TestTextFinishedUncertainLiveOverrides(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("status: %+v", apiErr)
 		}
-		if status.Recovery == nil || status.Recovery.Entry != protocol.RecoveryEntryStatus ||
-			status.BlockingCode != protocol.CodeDeviceUnavailable {
-			t.Fatalf("device recovery = %+v blocking=%q", status.Recovery, status.BlockingCode)
+		requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextResultUncertain)
+		if status.BlockingCode != protocol.CodeDeviceUnavailable {
+			t.Fatalf("device blocking_code = %q", status.BlockingCode)
 		}
 		h.engine.setDeviceReadyForTest(true)
 		status, apiErr = h.engine.Status("agent", "PtextLive")
 		if apiErr != nil {
 			t.Fatalf("status after device: %+v", apiErr)
 		}
-		requireObserveRecovery(t, status.Recovery)
+		requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 	})
 
 	t.Run("busy_work", func(t *testing.T) {
@@ -634,9 +616,9 @@ func TestTextFinishedUncertainLiveOverrides(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("status: %+v", apiErr)
 		}
-		if status.Recovery == nil || status.Recovery.Entry != protocol.RecoveryEntryStatus ||
-			status.BlockingCode != protocol.CodeDeviceBusy {
-			t.Fatalf("busy recovery = %+v blocking=%q", status.Recovery, status.BlockingCode)
+		requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextResultUncertain)
+		if status.BlockingCode != protocol.CodeDeviceBusy {
+			t.Fatalf("busy blocking_code = %q", status.BlockingCode)
 		}
 		if status.BlockingOperationID != "Pbusy" {
 			t.Fatalf("blocking_operation_id = %q, want Pbusy", status.BlockingOperationID)
@@ -649,7 +631,7 @@ func TestTextFinishedUncertainLiveOverrides(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("status after busy: %+v", apiErr)
 		}
-		requireObserveRecovery(t, status.Recovery)
+		requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 	})
 
 	t.Run("control_reason_requires_user", func(t *testing.T) {
@@ -661,10 +643,9 @@ func TestTextFinishedUncertainLiveOverrides(t *testing.T) {
 		if apiErr != nil {
 			t.Fatalf("status: %+v", apiErr)
 		}
-		if status.Recovery == nil || status.Recovery.Entry != protocol.RecoveryEntryUser ||
-			status.Recovery.Reference != protocol.RecoveryReferenceNone ||
-			status.BlockingCode != protocol.CodeStopUnavailable {
-			t.Fatalf("user recovery = %+v blocking=%q", status.Recovery, status.BlockingCode)
+		requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextResultUncertain)
+		if status.BlockingCode != protocol.CodeStopUnavailable {
+			t.Fatalf("stop_unavailable blocking_code = %q", status.BlockingCode)
 		}
 	})
 }

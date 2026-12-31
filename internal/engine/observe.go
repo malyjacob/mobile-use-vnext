@@ -35,6 +35,9 @@ func (e *Engine) observeRegistered(ctx context.Context, agent string, op *operat
 		return e.finishObserveError(op, "admission", protocol.NewError(409, protocol.CodeStopped, "观察已撤销")), nil
 	}
 	e.setOperationReference(op, referenceKind(req.Reference), req.Reference)
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.ImageRequested = req.Image
+	})
 	observeAction := "capture"
 	if req.WaitMS > 0 {
 		observeAction = "wait"
@@ -75,6 +78,7 @@ func (e *Engine) observeRegistered(ctx context.Context, agent string, op *operat
 		e.mu.Unlock()
 		return e.finishObserveError(op, "admission", renewErr), nil
 	}
+	op.rec.OrigSessionEpoch = target.session.Epoch
 	// A successful observe(O) is a reading acknowledgement of one still-usable
 	// full candidate. It happens only after work admission.
 	if target.obs != nil && target.obs == e.current &&
@@ -129,11 +133,28 @@ func (e *Engine) observeRegistered(ctx context.Context, agent string, op *operat
 		}
 		e.mu.Unlock()
 		e.diagnosisFailure(op, result.Observation)
-		result.Recovery = e.finishOperation(op, "", "failed", captureErr)
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.ObsErrorCode = captureErr.Code
+			if result.Observation != nil && result.Observation.Image != nil && result.Observation.Image.Error != nil {
+				r.ImageErrorCode = result.Observation.Image.Error.Code
+			}
+		})
+		e.finishOperation(op, "", "failed", captureErr)
+		e.projectResultRecovery(op, result)
 		return result, nil
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.HasPublishedObs = true
+		if public != nil {
+			r.PublishedObsID = public.ID
+			if public.Image != nil && public.Image.Error != nil {
+				r.ImageErrorCode = public.Image.Error.Code
+			}
+		}
+	})
 	result.Observation = public
 	e.finishOperation(op, "", "finished", nil)
+	e.projectResultRecovery(op, result)
 	return result, nil
 }
 

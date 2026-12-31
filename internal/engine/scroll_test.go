@@ -182,8 +182,26 @@ func requireScrollRejected(t *testing.T, h *harness, observationID string, opera
 	result := h.actP(t, "", observationID, operation)
 	requireNotExecuted(t, result, code)
 	requireNoEffect(t, result)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
+	var want *protocol.Recovery
+	switch code {
+	case protocol.CodeNodeUnsupported, protocol.CodeInvalidTarget:
+		want = protocol.RecoveryRevise(msgActScrollUnsupported)
+	case protocol.CodeAmbiguousPoint:
+		want = protocol.RecoveryRevise(msgActScrollAmbiguous)
+	case protocol.CodeNoSafePoint, protocol.CodeNoSafeTrajectory:
+		want = protocol.RecoveryRevise(msgActScrollNoRoom)
+	case protocol.CodeNodeNotFound:
+		want = protocol.RecoveryRevise(msgActNodeNotFoundStatic)
+	case protocol.CodeNodeDisabled:
+		want = protocol.RecoveryRevise(msgActNodeDisabled)
+	case protocol.CodeInvalidCoordinates:
+		want = protocol.RecoveryRevise(msgActInvalidCoords)
+	case protocol.CodeInvalidRequest:
+		want = nil
+	default:
+		t.Fatalf("unexpected static scroll rejection code %q in requireScrollRejected", code)
+	}
+	requireRecoveryEqual(t, result, want)
 	if got := h.device.captureCount(); got != captures {
 		t.Fatalf("static rejection performed %d new capture(s)", got-captures)
 	}

@@ -32,8 +32,19 @@ func (r *StartRequest) Encode() ([]byte, error) {
 	return []byte("{}"), nil
 }
 
-// Encode writes the canonical status(reference=None) body.
+// Encode writes the canonical status(reference=None, wait_ms=0) body.
 func (r *StatusRequest) Encode() ([]byte, error) {
+	if r.HasRef {
+		if err := checkReference(r.Reference); err != nil {
+			return nil, errors.New("status reference is invalid")
+		}
+	}
+	if r.WaitMS < 0 || r.WaitMS > MaxStatusWaitMS {
+		return nil, errors.New("status wait_ms out of range")
+	}
+	if r.HasRef && strings.HasPrefix(r.Reference, "O") && r.WaitMS > 0 {
+		return nil, errors.New("status does not accept positive wait_ms with an O reference")
+	}
 	return encodeRequest(func(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 			return err
@@ -43,6 +54,14 @@ func (r *StatusRequest) Encode() ([]byte, error) {
 				return err
 			}
 			if err := writeString(enc, r.Reference); err != nil {
+				return err
+			}
+		}
+		if r.HasWaitMS || r.WaitMS > 0 {
+			if err := writeName(enc, "wait_ms"); err != nil {
+				return err
+			}
+			if err := writeInt(enc, r.WaitMS); err != nil {
 				return err
 			}
 		}

@@ -287,7 +287,7 @@ func compareResultTextToStructured(decoded *decodedTextResult,
 	if failure := compareAppSection(text, want); failure != nil {
 		return failure
 	}
-	if failure := compareRecoverySection(text, want, view, requestRef); failure != nil {
+	if failure := compareRecoverySection(text, want); failure != nil {
 		return failure
 	}
 	if failure := compareAutoRecoverySection(text, want); failure != nil {
@@ -549,197 +549,26 @@ func compareAutoRecoverySection(text, want map[string]any) *checkError {
 	return nil
 }
 
-// compareRecoverySection validates the recovery line separately because result
-// v4 may replace the abstract O/P kind with a semantically grounded exact ID.
-func compareRecoverySection(text, want map[string]any, view resultView, requestRef string) *checkError {
-	textRecovery, textHas := text["recovery"].(map[string]any)
-	wantRecovery, wantHas := want["recovery"].(map[string]any)
+// compareRecoverySection requires the text recovery line and structuredContent
+// recovery object to be semantically identical (action, call.tool,
+// call.arguments, and message).
+func compareRecoverySection(text, want map[string]any) *checkError {
+	textRaw, textHas := text["recovery"]
+	wantRaw, wantHas := want["recovery"]
 	if textHas != wantHas {
 		return failf("both_mode_recovery_mismatch")
 	}
 	if !wantHas {
 		return nil
 	}
-	for _, key := range []string{"entry", "input_state", "cause"} {
-		textValue, textOK := textRecovery[key]
-		wantValue, wantOK := wantRecovery[key]
-		if textOK != wantOK || !semanticEqual(textValue, wantValue) {
-			return failf("both_mode_recovery_mismatch", field("field", key))
-		}
-	}
-	textRef, _ := textRecovery["reference"].(string)
-	wantRef, _ := wantRecovery["reference"].(string)
-	if failure := checkRecoveryReference(textRef, wantRef, view, requestRef); failure != nil {
-		return failure
+	textRecovery, textOK := textRaw.(map[string]any)
+	wantRecovery, wantOK := wantRaw.(map[string]any)
+	if !textOK || !wantOK || !semanticEqual(textRecovery, wantRecovery) {
+		return failf("both_mode_recovery_mismatch")
 	}
 	delete(text, "recovery")
 	delete(want, "recovery")
 	return nil
-}
-
-// checkRecoveryReference accepts either the safe abstract kind or an exact ID
-// that the probe's own independent resolver derives from this call's facts.
-func checkRecoveryReference(textRef, structuredRef string, view resultView,
-	requestRef string) *checkError {
-	if structuredRef == "none" {
-		if textRef != "none" {
-			return failf("both_mode_recovery_ref_mismatch", field("text", textRef))
-		}
-		return nil
-	}
-	if textRef == structuredRef {
-		return nil
-	}
-	expected := resolveRecoveryReference(view, requestRef)
-	if textRef == expected && isExactReference(textRef) {
-		return nil
-	}
-	return failf("both_mode_recovery_ref_mismatch",
-		field("text", textRef), field("structured", structuredRef), field("expected", expected))
-}
-
-func isExactReference(value string) bool {
-	if len(value) < 2 || (value[0] != 'O' && value[0] != 'P') {
-		return false
-	}
-	return validReference(value, value[0])
-}
-
-// resolveRecoveryReference reproduces the documented result v4 R1 resolution
-// rules. It is independent of internal/mcp and never guesses: every fallback
-// returns the abstract kind.
-func resolveRecoveryReference(view resultView, requestRef string) string {
-	if view.Recovery == nil {
-		return ""
-	}
-	recovery := view.Recovery
-	reference := recovery.Reference
-	if reference == "none" {
-		return "none"
-	}
-	errCode := ""
-	if view.Error != nil {
-		errCode = view.Error.Code
-	} else if view.Observation != nil && view.Observation.Error != nil {
-		errCode = view.Observation.Error.Code
-	}
-	switch {
-	case recovery.Entry == "retry" && reference == "O":
-		if view.Observation != nil && isObsID(view.Observation.ID) {
-			return view.Observation.ID
-		}
-		if isObsID(requestRef) {
-			return requestRef
-		}
-		return "O"
-	case (recovery.Entry == "status" || recovery.Entry == "end") && reference == "O":
-		if isObsID(view.TargetReference) {
-			return view.TargetReference
-		}
-		if isObsID(requestRef) {
-			return requestRef
-		}
-		return "O"
-	case recovery.Entry == "status" && reference == "P":
-		if errCode == "device_busy" {
-			if isOpID(view.BlockingOperationID) {
-				return view.BlockingOperationID
-			}
-			return "P"
-		}
-		if errCode == "reference_has_no_session" || errCode == "operation_unknown" ||
-			errCode == "operation_not_found" ||
-			(errCode == "request_closed" && view.RequestClosed == nil) {
-			if isOpID(view.TargetReference) {
-				return view.TargetReference
-			}
-			if isOpID(requestRef) {
-				return requestRef
-			}
-			return "P"
-		}
-		if isOpID(view.OperationID) &&
-			(view.Outcome == "uncertain" ||
-				view.Outcome == outcomePartial ||
-				view.OperationState == "running" ||
-				view.Phase == "executed_revoked" ||
-				(view.RequestClosed != nil && *view.RequestClosed) ||
-				oneOf(recovery.Cause, "running", "executed_revoked", "cleanup_pending") ||
-				oneOf(errCode, "call_cancelled", "transport_unavailable", "invalid_response", "task_lifecycle_busy",
-					"text_submit_not_executed") ||
-				(view.Cleanup != nil &&
-					(view.Cleanup.State == "pending" || view.Cleanup.State == "unconfirmed"))) {
-			return view.OperationID
-		}
-		if isOpID(view.StartOperation) {
-			return view.StartOperation
-		}
-		if view.Session != nil && isOpID(view.Session.Origin) {
-			return view.Session.Origin
-		}
-		if isOpID(view.TargetReference) {
-			return view.TargetReference
-		}
-		return "P"
-	case recovery.Entry == "observe" && reference == "P":
-		// A confirmed partial text act owns the observe recovery even when a
-		// frozen copy still carries session.origin: the durable
-		// observe(P, retired) must resolve to this operation's own P both when
-		// the first response published a fresh ready O and when that
-		// observation failed or was never attached.
-		if (view.Outcome == outcomePartial || errCode == "text_submit_not_executed") &&
-			isOpID(view.OperationID) {
-			return view.OperationID
-		}
-		if view.Session != nil && isOpID(view.Session.Origin) {
-			return view.Session.Origin
-		}
-		if isOpID(requestRef) &&
-			!oneOf(errCode, "operation_unknown", "operation_not_found", "request_closed",
-				"reference_has_no_session") {
-			return requestRef
-		}
-		if isOpID(view.OperationID) &&
-			(recovery.Cause == "post_observation_failed" ||
-				view.Phase == "post_observation_failed" ||
-				view.Outcome == "uncertain" ||
-				view.Outcome == outcomePartial ||
-				oneOf(errCode, "observation_expired", "observation_claimed",
-					"observation_retired", "hierarchy_unavailable", "stale_screen",
-					"tree_too_large", "control_ui_on_virtual_display", "display_unavailable",
-					"text_submit_not_executed")) {
-			return view.OperationID
-		}
-		return "P"
-	case recovery.Entry == "end" && reference == "P":
-		if view.Error != nil && view.Error.Details != nil {
-			if raw, exists := view.Error.Details["start_operation_id"]; exists {
-				var value string
-				if json.Unmarshal(raw, &value) == nil && isOpID(value) {
-					return value
-				}
-			}
-		}
-		if view.Session != nil && isOpID(view.Session.Origin) {
-			return view.Session.Origin
-		}
-		if isOpID(view.StartOperation) {
-			return view.StartOperation
-		}
-		if isOpID(requestRef) {
-			return requestRef
-		}
-		return "P"
-	}
-	return reference
-}
-
-func isObsID(value string) bool {
-	return len(value) >= 2 && value[0] == 'O' && resultToken(value)
-}
-
-func isOpID(value string) bool {
-	return len(value) >= 2 && value[0] == 'P' && resultToken(value)
 }
 
 func oneOf(value string, candidates ...string) bool {

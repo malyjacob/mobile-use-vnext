@@ -213,8 +213,12 @@ func TestWatchCancellationClearsImageAndSummaryAndSkipsEnd(t *testing.T) {
 		t.Fatalf("cancellation error = %#v", execution.result.Error)
 	}
 	if recovery := execution.result.Recovery; recovery == nil ||
-		recovery.Entry != protocol.RecoveryEntryStatus || recovery.Reference != protocol.RecoveryReferenceP {
-		t.Fatalf("cancelled watch recovery = %#v, want status/P", recovery)
+		recovery.Action != protocol.RecoveryActionCheck ||
+		recovery.Call == nil || recovery.Call.Tool != "status" ||
+		recovery.Call.Arguments.Reference != watchRequests[0].OperationID ||
+		recovery.Call.Arguments.WaitMS != nil ||
+		recovery.Message != msgCheckOperationBeforeRepeat {
+		t.Fatalf("cancelled watch recovery = %#v, want check status(%s)", recovery, watchRequests[0].OperationID)
 	}
 	if execution.result.Watch != nil || execution.result.Image != nil ||
 		execution.result.Observation != nil || execution.image != nil {

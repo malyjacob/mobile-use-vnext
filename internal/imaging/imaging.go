@@ -31,6 +31,10 @@ var (
 	// ErrTooLarge reports that the source or the encoded output exceeds its
 	// budget.
 	ErrTooLarge = errors.New("image exceeds the output budget")
+	// ErrOutputTooLarge reports specifically that the encoded JPEG output
+	// exceeded policy.MaxBytes (as opposed to source size/pixel limits). It
+	// wraps ErrTooLarge so existing errors.Is(err, ErrTooLarge) checks hold.
+	ErrOutputTooLarge = fmt.Errorf("%w: encoded output bytes", ErrTooLarge)
 	// ErrFrameCount reports a contact-sheet frame count outside
 	// [MinContactSheetFrames, MaxContactSheetFrames].
 	ErrFrameCount = errors.New("frame count is outside the contact-sheet range")
@@ -437,7 +441,7 @@ func encodeJPEG(img image.Image, policy Policy) ([]byte, error) {
 		return nil, fmt.Errorf("imaging: encode JPEG: %w", err)
 	}
 	if buf.Len() > policy.MaxBytes {
-		return nil, ErrTooLarge
+		return nil, ErrOutputTooLarge
 	}
 	data := make([]byte, buf.Len())
 	copy(data, buf.Bytes())

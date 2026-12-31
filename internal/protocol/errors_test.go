@@ -130,8 +130,14 @@ func TestAmbiguousPointStatus(t *testing.T) {
 		t.Fatalf("AccessRecovery(%s) = %+v, want no projection", CodeAmbiguousPoint, got)
 	}
 	if got := AccessRecovery(CodeContractMismatch); got == nil ||
-		got.Entry != RecoveryEntryUpdate || got.Reference != RecoveryReferenceNone {
-		t.Fatalf("AccessRecovery(%s) = %+v, want update/none", CodeContractMismatch, got)
+		got.Action != RecoveryActionUser || got.Call != nil ||
+		got.Message != "Ask the user to update the client and service to matching contract versions." {
+		t.Fatalf("AccessRecovery(%s) = %+v, want user update guidance", CodeContractMismatch, got)
+	}
+	if got := AccessRecovery(CodeDeliveryUnavailable); got == nil ||
+		got.Action != RecoveryActionCheck || got.Call != nil ||
+		got.Message != "Allow the current response to finish before requesting more data." {
+		t.Fatalf("AccessRecovery(%s) = %+v, want check delivery guidance", CodeDeliveryUnavailable, got)
 	}
 	if got := AccessRecovery(CodeInvalidRequest); got != nil {
 		t.Fatalf("AccessRecovery(%s) = %+v, want no projection", CodeInvalidRequest, got)

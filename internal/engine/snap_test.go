@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/base64"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -62,7 +63,8 @@ func snapOperation(h *harness, p string) (phase, code, outcome string, finished 
 	if op == nil {
 		return "", "", "", false, nil
 	}
-	phase, outcome, recovery = op.Phase, op.Outcome, op.Recovery
+	phase, outcome = op.Phase, op.Outcome
+	recovery = h.engine.projectReplayRecoveryLocked(op, nil, time.Now(), true, statusWaitMeta{})
 	if op.Error != nil {
 		code = op.Error.Code
 	}
@@ -161,7 +163,7 @@ func TestSnapDeliversOneImageWithoutObservationChanges(t *testing.T) {
 	}
 	op := h.engine.operations[result.OperationID]
 	if op == nil || op.State != OperationFinished || op.Phase != "finished" ||
-		op.Outcome != "" || op.Error != nil || op.Recovery != nil {
+		op.Outcome != "" || op.Error != nil {
 		t.Errorf("snap operation facts = %+v", op)
 	}
 	if op.SessionOrigin != h.engine.session.Origin {
@@ -189,7 +191,7 @@ func TestSnapDeliversOneImageWithoutObservationChanges(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("status(O) rejected: %v", apiErr)
 	}
-	if status.ObservationState != ObservationReady || status.InputState != protocol.RecoveryInputEffective {
+	if status.ObservationState != ObservationReady || status.InputState != protocol.InputStateEffective {
 		t.Fatalf("original O status = %+v", status)
 	}
 	if status.Image != nil {
@@ -219,9 +221,13 @@ func TestSnapAdmissionRejections(t *testing.T) {
 		}
 		phase, code, outcome, finished, recovery := snapOperation(h, result.OperationID)
 		if phase != "admission" || code != protocol.CodeObservationGone ||
-			outcome != "" || !finished || recovery != nil {
+			outcome != "" || !finished {
 			t.Fatalf("operation = phase=%q code=%q outcome=%q finished=%v recovery=%+v",
 				phase, code, outcome, finished, recovery)
+		}
+		requireRecoveryCall(t, result, protocol.RecoveryCallStatusSelf(), "")
+		if !reflect.DeepEqual(recovery, protocol.RecoveryCheckCall(protocol.RecoveryCallStatusSelf(), "")) {
+			t.Fatalf("status(P) recovery = %+v, want S", recovery)
 		}
 		h.engine.mu.Lock()
 		origin := h.engine.operations[result.OperationID].SessionOrigin
@@ -439,10 +445,13 @@ func TestSnapStopDuringReadDiscardsImage(t *testing.T) {
 		t.Fatalf("result = %+v, want 409 control_revoked without image", result)
 	}
 	phase, code, outcome, finished, recovery := snapOperation(h, result.OperationID)
-	if phase != "revoked" || code != protocol.CodeStopped || outcome != "" ||
-		!finished || recovery != nil {
+	if phase != "revoked" || code != protocol.CodeStopped || outcome != "" || !finished {
 		t.Fatalf("operation = phase=%q code=%q outcome=%q finished=%v recovery=%+v",
 			phase, code, outcome, finished, recovery)
+	}
+	// Normal client_end revocation is not user STOP; status(P) reflects pending cleanup if still running.
+	if recovery != nil && !reflect.DeepEqual(recovery, protocol.RecoveryCheckCall(protocol.RecoveryCallStatusOpWait(result.OperationID), "")) {
+		t.Fatalf("revoked snap status(P) recovery = %+v, want nil or B(P)", recovery)
 	}
 	if encoder.callCount() != 1 {
 		// The image may already have been encoded; it still must not be delivered.
@@ -480,7 +489,7 @@ func TestSnapRequestCancelBeforeCommit(t *testing.T) {
 	if statusErr != nil {
 		t.Fatalf("status(O) rejected: %v", statusErr)
 	}
-	if status.InputState != protocol.RecoveryInputEffective {
+	if status.InputState != protocol.InputStateEffective {
 		t.Fatalf("session input state = %q, want effective", status.InputState)
 	}
 }

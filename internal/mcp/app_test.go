@@ -806,7 +806,7 @@ func TestCancellationAppQueryKeepsKnownFacts(t *testing.T) {
 					Code: "device_unavailable", Message: "任务清单读取失败",
 					Details: map[string]any{"phase": "inventory"},
 				},
-				Recovery: &protocol.Recovery{Entry: protocol.RecoveryEntryRetry, Reference: protocol.RecoveryReferenceNone},
+				Recovery: protocol.RecoveryCheckCall(protocol.RecoveryCallAppFind(), ""),
 			}
 			return &client.Response{Result: source}, nil
 		},
@@ -1110,7 +1110,7 @@ func TestAppDiagnosticOnlyCarriesKind(t *testing.T) {
 	raw := []byte(`{"operation_id":"P9","outcome":"uncertain","app":{"kind":"close","display_id":12,` +
 		`"tasks":[{"task_id":42,"outcome":"executed","recents_cleaned":true}],"complete":false},` +
 		`"error":{"code":"task_remove_unconfirmed","message":"关闭未确认"},` +
-		`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`)
+		`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"P9"}},"message":"Check the current screen without repeating the action."}}`)
 	text, err := encodeResultDiagnostic(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -1120,7 +1120,7 @@ func TestAppDiagnosticOnlyCarriesKind(t *testing.T) {
 	requireTestContains(t, text, "operation_id=P9\n")
 	requireTestContains(t, text, "outcome=uncertain\n")
 	requireTestContains(t, text, "error.code=task_remove_unconfirmed\n")
-	requireTestContains(t, text, "recovery.entry=observe\n")
+	requireTestContains(t, text, "recovery.action=check\n")
 	requireTestNotContains(t, text, "app.display_id")
 	requireTestNotContains(t, text, "app.tasks")
 	requireTestNotContains(t, text, "app.complete")

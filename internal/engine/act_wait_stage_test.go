@@ -98,9 +98,11 @@ func TestActWaitPublicationBeforeTerminal(t *testing.T) {
 				if r, _ := e.Status("agent", op.ID); r.Wait != nil {
 					t.Fatal("running P exposed wait")
 				}
-				phase, entry := "work_deadline", "observe"
+				phase := "work_deadline"
+				var wantRec *protocol.Recovery = protocol.RecoveryCheckCall(protocol.RecoveryCallObserve(e.session.Origin), msgActCheckCurrentNoRepeat)
 				if tc.stop {
-					phase, entry = "executed_revoked", "status"
+					phase = "executed_revoked"
+					wantRec = nil
 					if _, err := e.End("agent", "Pend", ref); err != nil {
 						t.Fatal(err)
 					}
@@ -113,9 +115,10 @@ func TestActWaitPublicationBeforeTerminal(t *testing.T) {
 					e.mu.Unlock()
 				}
 				r := e.commitActWatchTerminal(w, op, &protocol.Result{Outcome: OutcomeExecuted, Observation: public, Wait: wait}, "finished", nil)
-				if r.Outcome != OutcomeExecuted || op.Phase != phase || r.Observation != nil || r.Image != nil || r.Error != nil || r.Recovery == nil || r.Recovery.Entry != entry ||
+				if r.Outcome != OutcomeExecuted || op.Phase != phase || r.Observation != nil || r.Image != nil || r.Error != nil ||
+					!reflect.DeepEqual(r.Recovery, wantRec) ||
 					!reflect.DeepEqual(r.Wait, wait) {
-					t.Fatalf("phase=%s r=%+v recovery=%+v wait=%+v", op.Phase, r, r.Recovery, r.Wait)
+					t.Fatalf("phase=%s r=%+v recovery=%+v want=%+v wait=%+v", op.Phase, r, r.Recovery, wantRec, r.Wait)
 				}
 				e.releaseWork(w)
 				if !tc.stop {

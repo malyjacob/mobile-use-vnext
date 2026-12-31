@@ -1103,13 +1103,25 @@ func fakeResultText(payload map[string]any, isError bool) string {
 		writeFakeError(&builder, "error", errorObject)
 	}
 	if recovery, ok := payload["recovery"].(map[string]any); ok {
-		builder.WriteString("recovery entry=" + recovery["entry"].(string) +
-			" ref=" + recovery["reference"].(string))
-		if value, ok := recovery["input_state"].(string); ok && value != "" {
-			builder.WriteString(" input=" + value)
+		raw, err := json.Marshal(recovery)
+		if err != nil {
+			panic("fakeResultText recovery marshal: " + err.Error())
 		}
-		if value, ok := recovery["cause"].(string); ok && value != "" {
-			builder.WriteString(" cause=" + value)
+		var rec protocol.Recovery
+		if err := json.Unmarshal(raw, &rec); err != nil || !protocol.ValidRecovery(&rec) {
+			panic("fakeResultText invalid recovery: " + string(raw))
+		}
+		builder.WriteString("recovery " + rec.Action)
+		if rec.Call != nil {
+			args, err := protocol.MarshalRecoveryCallArgs(rec.Call.Arguments)
+			if err != nil {
+				panic("fakeResultText recovery args: " + err.Error())
+			}
+			builder.WriteString(" " + rec.Call.Tool + "(" + string(args) + ")")
+		}
+		if rec.Message != "" {
+			quoted, _ := json.Marshal(rec.Message)
+			builder.WriteString(" " + string(quoted))
 		}
 		builder.WriteByte('\n')
 	}
@@ -2073,7 +2085,7 @@ func TestInstructionsCheck(t *testing.T) {
 		"status(P)", "`partial`/`uncertain`", "Never repeat an `executed` action",
 		"`unknown` != `false`", "`unique` counts targets before state", "`stable=true` cannot prove readiness",
 		"scale JPEG", "without rotating", "crop=[l,t,r,b]",
-		"recovery entry=... ref=...",
+		"recovery <action> [tool(args)] [message]",
 	} {
 		if !strings.Contains(source, required) {
 			t.Fatalf("source instructions lack %q", required)
@@ -2213,8 +2225,13 @@ type fakeRecoveryService struct {
 	closeEligible bool
 	// The two omission switches are reverse controls: removing a fact from a
 	// fixture must make the matching probe check fail.
-	omitActQuality   bool
-	omitScrollEffect bool
+	omitActQuality      bool
+	omitScrollEffect    bool
+	statusCalls         int
+	lastStatusRef       string
+	lastStatusWaitMS    int
+	lastStatusHasWaitMS bool
+	statusReply         func(req *protocol.StatusRequest) *protocol.Result
 }
 
 func startFakeRecoveryService(t *testing.T) *fakeRecoveryService {
@@ -2253,11 +2270,27 @@ func (f *fakeRecoveryService) serve(writer http.ResponseWriter, request *http.Re
 	operationID := request.Header.Get("X-Mobile-Use-Operation")
 	switch request.URL.Path {
 	case "/api/status":
-		var statusBody struct {
-			Reference string `json:"reference"`
+		req, apiErr := protocol.DecodeStatus(body)
+		if apiErr != nil {
+			writer.Header().Set("Content-Type", "application/json")
+			writer.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.MarshalWrite(writer, map[string]any{
+				"error": map[string]any{"code": apiErr.Code, "message": apiErr.Message},
+			})
+			return
 		}
-		_ = json.Unmarshal(body, &statusBody)
-		f.writeStatus(writer, statusBody.Reference)
+		f.mutex.Lock()
+		f.statusCalls++
+		f.lastStatusRef = req.Reference
+		f.lastStatusWaitMS = req.WaitMS
+		f.lastStatusHasWaitMS = req.HasWaitMS
+		reply := f.statusReply
+		f.mutex.Unlock()
+		if reply != nil {
+			f.writeResult(writer, reply(req))
+			return
+		}
+		f.writeStatus(writer, req.Reference)
 	case "/api/start":
 		f.writeStart(writer, operationID)
 	case "/api/observe":

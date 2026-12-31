@@ -15,8 +15,11 @@ const (
 	MaxNotifyTitleRunes = 128
 	MaxQueryRunes       = 256
 	MaxCommandRunes     = 4096
-	MaxWaitMS           = 10000
-	MaxReferenceLen     = 64
+	MaxWaitMS                   = 10000
+	MaxStatusWaitMS             = 5000
+	RecommendedSelfStatusWaitMS = 3000
+	RecommendedOpStatusWaitMS   = 5000
+	MaxReferenceLen             = 64
 	// MaxQueryRegexProgram bounds the compiled RE2 program of one compact
 	// regex condition. It keeps one frame's worst-case match work and the
 	// retained matcher memory inside a fixed budget; patterns that expand past
@@ -76,10 +79,12 @@ const (
 // StartRequest is start(); the object must be empty.
 type StartRequest struct{}
 
-// StatusRequest is status(reference=None).
+// StatusRequest is status(reference=None, wait_ms=0).
 type StatusRequest struct {
 	Reference string
 	HasRef    bool
+	WaitMS    int
+	HasWaitMS bool
 }
 
 // ObserveRequest is observe(reference, full=false, image=false, wait_ms=0).
@@ -775,7 +780,7 @@ func decodeStart(body []byte) (*StartRequest, *APIError) {
 	return &StartRequest{}, nil
 }
 
-// DecodeStatus admits status(reference).
+// DecodeStatus admits status(reference, wait_ms).
 func DecodeStatus(body []byte) (*StatusRequest, *APIError) {
 	return decodeArguments("status", body, decodeStatus)
 }
@@ -783,21 +788,41 @@ func DecodeStatus(body []byte) (*StatusRequest, *APIError) {
 func decodeStatus(body []byte) (*StatusRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
+		WaitMS    jsontext.Value `json:"wait_ms"`
 	}
-	var wire struct {
-		Reference string `json:"reference"`
-	}
-	if err := decodeStrict(body, &presence, &wire); err != nil {
+	if err := decodeStrict(body, &presence, &presence); err != nil {
 		return nil, invalidDecode(err)
 	}
-	if len(presence.Reference) > 0 && string(presence.Reference) == "null" {
-		return nil, Invalid("reference 不接受 null；省略该字段或提供编号")
+	if err := checkNulls(map[string]jsontext.Value{
+		"reference": presence.Reference, "wait_ms": presence.WaitMS,
+	}); err != nil {
+		return nil, err
 	}
-	req := &StatusRequest{Reference: wire.Reference, HasRef: len(presence.Reference) > 0}
-	if req.HasRef {
-		if err := checkReference(req.Reference); err != nil {
+	req := &StatusRequest{}
+	if len(presence.Reference) > 0 {
+		var ref string
+		if err := json.Unmarshal(presence.Reference, &ref); err != nil {
+			return nil, invalidDecode(err)
+		}
+		if err := checkReference(ref); err != nil {
 			return nil, err
 		}
+		req.Reference = ref
+		req.HasRef = true
+	}
+	if len(presence.WaitMS) > 0 {
+		n, err := parseExactDecimalInt(presence.WaitMS)
+		if err != nil {
+			return nil, Invalid("wait_ms 必须是十进制整数")
+		}
+		if n < 0 || n > MaxStatusWaitMS {
+			return nil, Invalid("wait_ms 超出允许范围").WithDetail("limit_ms", MaxStatusWaitMS)
+		}
+		req.WaitMS = n
+		req.HasWaitMS = true
+	}
+	if req.HasRef && req.Reference[0] == 'O' && req.WaitMS > 0 {
+		return nil, Invalid("O 引用不支持正数 wait_ms；请省略或设为 0")
 	}
 	return req, nil
 }

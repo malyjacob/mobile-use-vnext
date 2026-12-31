@@ -53,6 +53,13 @@ func (e *Engine) captureActWait(work *workState, session *sessionState, previous
 	run := &waitRun{stopReason: protocol.QualityStopNotSampled}
 	trigger, candidate, err := e.pollWaitConditions(work, session, req, matcher, run,
 		started.Add(time.Duration(req.TimeoutSeconds)*time.Second))
+	if work != nil {
+		e.mu.Lock()
+		if op := e.operations[work.OperationID]; op != nil {
+			op.rec.WaitHadValidSample = run.samples > 0
+		}
+		e.mu.Unlock()
+	}
 	if err != nil {
 		return nil, nil, nil, err
 	}

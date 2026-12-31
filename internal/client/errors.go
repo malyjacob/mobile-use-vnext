@@ -44,6 +44,7 @@ type Error struct {
 	Message     string           // controlled short sentence
 	HTTPStatus  int              // 0 when no response was received
 	Transport   bool             // true only for the adapter transport code
+	MayHaveSent bool             // true once the request entered transport or a response was received
 	Result      *protocol.Result // present when structured result JSON was decoded
 }
 
@@ -74,12 +75,27 @@ func invalidRequest(operationID, message string) *Error {
 	}
 }
 
-// transportFailure builds the fixed, non-identifying transport error.
+// transportFailure builds the fixed, non-identifying transport error after the
+// request may have been sent over the wire.
 func transportFailure(operationID string) *Error {
 	return &Error{
 		OperationID: operationID,
 		Code:        ErrorTransport,
 		Message:     messageTransport,
 		Transport:   true,
+		MayHaveSent: true,
+	}
+}
+
+// transportFailureBeforeSend builds the fixed transport error when the request
+// could not be built or its context was already cancelled before entering HTTP
+// transport, guaranteeing the request was not sent.
+func transportFailureBeforeSend(operationID string) *Error {
+	return &Error{
+		OperationID: operationID,
+		Code:        ErrorTransport,
+		Message:     messageTransport,
+		Transport:   true,
+		MayHaveSent: false,
 	}
 }

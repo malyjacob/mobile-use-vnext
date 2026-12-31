@@ -8,13 +8,14 @@ import (
 	"testing"
 )
 
-// Per-tool SHA-256 of the description-free schemas. Twelve tools remain
-// identical to the 8053230 structure; diagnose adds detail at contract 80. Act is pinned at the flat kind schema with
+// Per-tool SHA-256 of the description-free schemas. Eleven tools remain
+// identical to the 8053230 structure; diagnose adds detail at contract 80;
+// status adds wait_ms at contract 81. Act is pinned at the flat kind schema with
 // shared action parameters and the single-layer {ref,x,y} selectors.
 // Compare to these fixed sources even when publishing a new catalog digest.
 var workflowSchemaBaseline = map[string]string{
 	"start":     "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f",
-	"status":    "fc1c211f28264125975b57d4dce3a063636e2b6bc39ad4a5df96a9c5dff5e993",
+	"status":    "3964fe7731a9aa97973e74d46f882b87deb6e0367507ed29b0bfc641d66278a2",
 	"observe":   "bfd1cdeb3f2a5f511977cb130c0574ee6877f10d054e1085f8ab7487d02aae40",
 	"snap":      "3bccdb46d641a32bc53e9cf556c3641f3dc3b1ce20e04739ac458a7a38900c9a",
 	"wait_for":  "b00565a5e657b892856938de619a93b812db64d8c6e13499dcf8c04eaefbf446",
@@ -73,7 +74,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 		}
 		stripDiscoverySchemaDescriptions(schema)
 		if !matchesWorkflowSchema(t, tool.Name, schema) {
-			t.Errorf("%s: structure differs from the pinned baseline (12 tools at 8053230; act at contract 78; diagnose at contract 80)", tool.Name)
+			t.Errorf("%s: structure differs from the pinned baseline (11 tools at 8053230; act at contract 78; diagnose at contract 80; status at contract 81)", tool.Name)
 		}
 		structure = append(structure, toolStructure{tool.Name, schema, tool.ReadOnlyHint})
 	}
@@ -81,7 +82,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const baseline = "e60bb7ddcdfa4d036425a2c945126a6e1b58bd5fd546d74f959ea49d56ca35d4"
+	const baseline = "5ac51f8dfe4b5906eb732ea917539542671a000934462aa9920a7dd50f0169b6"
 	if got := fmt.Sprintf("%x", sha256.Sum256(wire)); got != baseline {
 		t.Fatalf("catalog structure digest = %s, want %s", got, baseline)
 	}

@@ -204,6 +204,9 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 	e.setControlAppTarget(op, task.Package)
 	view := appTargetErrorView(req, task)
 	if task.Package == e.cfg.ControlPackage {
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.AppTargetControlUI = true
+		})
 		return e.finishAppError(op, "preflight", view, protocol.NewError(409,
 			protocol.CodeControlUI, "不能搬移控制界面"))
 	}
@@ -267,6 +270,7 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 		e.setTransferState(transfer, TransferNotDispatched)
 		e.mu.Lock()
 		e.releaseTransferLocked(transfer)
+		op.rec.AppMoveNotDispatched = true
 		e.mu.Unlock()
 		return e.finishAppError(op, "reserve", view, protocol.NewError(503,
 			protocol.CodeDeviceUnavailable, "恢复账本不可用，任务未搬移"))
@@ -279,6 +283,7 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 		e.setTransferState(transfer, TransferNotDispatched)
 		e.mu.Lock()
 		e.releaseTransferLocked(transfer)
+		op.rec.AppMoveNotDispatched = true
 		e.mu.Unlock()
 		return e.finishAppError(op, "revalidate", view, revalidateErr)
 	}
@@ -287,6 +292,7 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 		e.setTransferState(transfer, TransferNotDispatched)
 		e.mu.Lock()
 		e.releaseTransferLocked(transfer)
+		op.rec.AppMoveNotDispatched = true
 		e.mu.Unlock()
 		return e.finishAppError(op, "reserve", view, protocol.NewError(503,
 			protocol.CodeDeviceUnavailable, "恢复账本不可用，任务未搬移"))
@@ -302,11 +308,16 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 			e.setTransferState(transfer, TransferNotDispatched)
 			e.mu.Lock()
 			e.releaseTransferLocked(transfer)
+			op.rec.AppMoveNotDispatched = true
 			e.mu.Unlock()
 			return e.finishAppError(op, "dispatch", view, protocol.NewError(409,
 				protocol.CodeTaskMoveUnconfirmed, "任务搬移未派发"))
 		}
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.AppMoveDispatched = true
+		r.Dispatched = true
+	})
 	if result.Receipt != device.DispatchTerminated {
 		e.setTransferState(transfer, TransferUnknown)
 		e.persistAsync()
@@ -550,6 +561,9 @@ func (e *Engine) appHandoff(ctx context.Context, op *operationState, req *protoc
 	e.setControlAppTarget(op, task.Package)
 	view := appTargetErrorView(req, task)
 	if task.Package == e.cfg.ControlPackage {
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			r.AppTargetControlUI = true
+		})
 		return e.finishAppError(op, "preflight", view, protocol.NewError(409,
 			protocol.CodeControlUI, "不能搬移控制界面"))
 	}
@@ -626,6 +640,7 @@ func (e *Engine) appHandoff(ctx context.Context, op *operationState, req *protoc
 		e.setTransferState(transfer, TransferNotDispatched)
 		e.mu.Lock()
 		e.releaseTransferLocked(transfer)
+		op.rec.AppMoveNotDispatched = true
 		e.mu.Unlock()
 		return e.finishAppError(op, "reserve", view, protocol.NewError(503,
 			protocol.CodeDeviceUnavailable, "恢复账本不可用，任务未搬移"))
@@ -634,6 +649,7 @@ func (e *Engine) appHandoff(ctx context.Context, op *operationState, req *protoc
 		e.setTransferState(transfer, TransferNotDispatched)
 		e.mu.Lock()
 		e.releaseTransferLocked(transfer)
+		op.rec.AppMoveNotDispatched = true
 		e.mu.Unlock()
 		return e.finishAppError(op, "revalidate", view, revalidateErr)
 	}
@@ -641,6 +657,7 @@ func (e *Engine) appHandoff(ctx context.Context, op *operationState, req *protoc
 		e.setTransferState(transfer, TransferNotDispatched)
 		e.mu.Lock()
 		e.releaseTransferLocked(transfer)
+		op.rec.AppMoveNotDispatched = true
 		e.mu.Unlock()
 		return e.finishAppError(op, "reserve", view, protocol.NewError(503,
 			protocol.CodeDeviceUnavailable, "恢复账本不可用，任务未搬移"))
@@ -653,10 +670,15 @@ func (e *Engine) appHandoff(ctx context.Context, op *operationState, req *protoc
 		e.setTransferState(transfer, TransferNotDispatched)
 		e.mu.Lock()
 		e.releaseTransferLocked(transfer)
+		op.rec.AppMoveNotDispatched = true
 		e.mu.Unlock()
 		return e.finishAppError(op, "dispatch", view, protocol.NewError(409,
 			protocol.CodeTaskMoveUnconfirmed, "任务交还未派发"))
 	}
+	e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+		r.AppMoveDispatched = true
+		r.Dispatched = true
+	})
 	if result.Receipt != device.DispatchTerminated {
 		e.setTransferState(transfer, TransferUnknown)
 		e.persistAsync()

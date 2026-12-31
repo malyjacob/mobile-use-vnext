@@ -153,15 +153,18 @@ func NewErrorOutcome(status int, code, message, outcome string) *APIError {
 }
 
 // AccessRecovery returns the recovery projection of one HTTP access-layer
-// error. It is the only recovery mapping outside the engine, and its scope is
-// deliberately tiny: access admission can only produce a contract mismatch with
-// a non-empty projection. Tool-level codes are planned by the engine; the
-// engine never calls this function to build a tool result.
+// error. It is the only recovery mapping outside the engine; tool-level codes
+// are planned by the engine, which never calls this function to build a tool
+// result.
 func AccessRecovery(code string) *Recovery {
-	if code == CodeContractMismatch {
-		return &Recovery{Entry: RecoveryEntryUpdate, Reference: RecoveryReferenceNone}
+	switch code {
+	case CodeContractMismatch:
+		return RecoveryUser("Ask the user to update the client and service to matching contract versions.")
+	case CodeDeliveryUnavailable:
+		return RecoveryCheckMessage("Allow the current response to finish before requesting more data.")
+	default:
+		return nil
 	}
-	return nil
 }
 
 // Stable error codes used by the first implemented tool subset.

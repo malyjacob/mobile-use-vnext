@@ -423,6 +423,21 @@ func (e *Engine) captureAndPublishWithOptions(ctx context.Context, work *workSta
 		if attempt.err == nil {
 			attempt.err = protocol.NewError(503, protocol.CodeImageEncode, "图片编码失败")
 		}
+		if work != nil {
+			e.mu.Lock()
+			if op := e.operations[work.OperationID]; op != nil {
+				op.rec.ImageErrorCode = attempt.err.Code
+				switch {
+				case errors.Is(attempt.rawErr, imaging.ErrOutputTooLarge):
+					op.rec.ImageErrorSource = imgErrOutputBudget
+				case errors.Is(attempt.rawErr, imaging.ErrTooLarge):
+					op.rec.ImageErrorSource = imgErrSourceLimit
+				case attempt.read && attempt.err.Code == protocol.CodeImageCapture:
+					op.rec.ImageErrorSource = imgErrPathConfirmed
+				}
+			}
+			e.mu.Unlock()
+		}
 		image = imageFailure(attempt.err)
 		e.log.EventCtx(ctx, eventlog.Warn, "observation.image",
 			eventlog.Str("operation_id", work.OperationID),

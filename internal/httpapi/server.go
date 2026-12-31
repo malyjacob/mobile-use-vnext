@@ -422,7 +422,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, p string) {
 		writeAPIErrorCtx(w, r, apiErr)
 		return
 	}
-	result, apiErr := s.engine.Status(s.cfg.AgentName, req.Reference)
+	result, apiErr := s.engine.StatusWithRequest(r.Context(), s.cfg.AgentName, req)
 	s.finish(w, r, result, apiErr)
 }
 

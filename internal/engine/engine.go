@@ -436,9 +436,11 @@ type Engine struct {
 	executionEvidenceRevision uint64
 	uiReconciling             bool
 
-	app       appState
-	appNotify chan struct{}
-	install   installAttempt
+	app           appState
+	appNotify     chan struct{}
+	statusWaiters map[chan struct{}]struct{}
+	stopEventSeq  uint64
+	install      installAttempt
 
 	commands           []*appCommand
 	closeAttempted     map[displayOwner]bool
@@ -560,9 +562,10 @@ type sessionState struct {
 	State       string
 	StartedAt   time.Time
 	ExpiresAt   time.Time
-	EndedAt     time.Time
-	Reason      string
-	Display     device.Display
+	EndedAt       time.Time
+	Reason        string
+	StoppedByUser bool
+	Display       device.Display
 	// lastAppGeometry is the geometry the control App last reported during the
 	// active session. Only a real change against it is allowed to write
 	// pendingAppGeometry, so a stale in-flight heartbeat can never roll a
@@ -720,9 +723,10 @@ type operationState struct {
 	// derive from code and claim alone (start's first observation). It is
 	// consumed once, when the operation finishes.
 	InputState string
-	// Recovery is the projection returned with this operation, kept so a
-	// duplicate P or status(P) reports exactly the same next step.
-	Recovery *protocol.Recovery
+	// rec holds bounded scalar, enum and validated-ID recovery facts. First
+	// responses, duplicate P replays, status(P) and frozen terminals always
+	// derive recovery dynamically from rec plus live engine state.
+	rec opRecoveryRecord
 	// Wait is the bounded condition-wait outcome of this operation. It is
 	// written once, before the operation finishes, and a duplicate P or
 	// status(P) republishes it without an observation.
@@ -1068,13 +1072,42 @@ func (e *Engine) stopPendingLocked() bool {
 	return e.stopSeqByApp[e.app.InstanceID] > 0 && e.app.StopPending != nil
 }
 
-// broadcastAppLocked wakes everyone waiting for a control-App change.
+// broadcastAppLocked wakes everyone waiting for a control-App change, and also
+// wakes status waiters since control/app/work changes affect status readiness.
 func (e *Engine) broadcastAppLocked() {
 	close(e.appNotify)
 	e.appNotify = make(chan struct{})
+	e.broadcastStatusLocked()
 }
 
 func (e *Engine) appChangeLocked() <-chan struct{} { return e.appNotify }
+
+// broadcastStatusLocked wakes every goroutine waiting inside status(wait_ms>0).
+// Each waiter owns a buffered per-waiter channel so idle engines never allocate
+// or close shared channels across synctest bubbles. The caller holds e.mu.
+func (e *Engine) broadcastStatusLocked() {
+	for ch := range e.statusWaiters {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// registerStatusWaiterLocked registers one per-waiter notification channel for
+// status(wait_ms>0). The caller holds e.mu.
+func (e *Engine) registerStatusWaiterLocked(ch chan struct{}) {
+	if e.statusWaiters == nil {
+		e.statusWaiters = make(map[chan struct{}]struct{})
+	}
+	e.statusWaiters[ch] = struct{}{}
+}
+
+// unregisterStatusWaiterLocked removes one status waiter channel. The caller
+// holds e.mu.
+func (e *Engine) unregisterStatusWaiterLocked(ch chan struct{}) {
+	delete(e.statusWaiters, ch)
+}
 
 // StartClock starts the bounded housekeeping ticker. It expires sessions and
 // observations and drives recovery checks without holding any device lock.
@@ -1265,6 +1298,10 @@ func (e *Engine) revokeSessionLocked(reason string, now time.Time) *sessionState
 			e.work.Cancel()
 		}
 	}
+	if isUserStopReason(reason) {
+		session.StoppedByUser = true
+	}
+	e.broadcastStatusLocked()
 	return session
 }
 
@@ -1283,6 +1320,7 @@ func (e *Engine) extendSessionLocked(now time.Time, ttl time.Duration) {
 	}
 	if next := now.Add(ttl); next.After(e.session.ExpiresAt) {
 		e.session.ExpiresAt = next
+		e.broadcastStatusLocked()
 	}
 }
 
@@ -1644,6 +1682,7 @@ func (e *Engine) addClosedLocked(ref string, now time.Time) {
 		delete(e.closed, oldest)
 		delete(e.closedKnown, oldest)
 	}
+	e.broadcastStatusLocked()
 }
 
 func (e *Engine) pruneClosedLocked(now time.Time) {
@@ -1656,6 +1695,11 @@ func (e *Engine) pruneClosedLocked(now time.Time) {
 			continue
 		}
 		keep = append(keep, ref)
+	}
+	if len(keep) != len(e.closedOrder) {
+		e.closedOrder = keep
+		e.broadcastStatusLocked()
+		return
 	}
 	e.closedOrder = keep
 }
@@ -1711,23 +1755,7 @@ func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 		(op.Outcome == OutcomeExecuted || op.Outcome == OutcomeUncertain):
 		result.Effect = &protocol.Effect{State: protocol.EffectUnknown}
 	}
-	// A finished operation replays the projection it already returned; the
-	// status tool applies its own live cleanup override on top. Only a delivered
-	// frame is downgraded: a reply never carries that observation, so it cannot
-	// promise it. A static rejection's retry still names the request's own O.
-	if op.Delivered {
-		result.Recovery = recoveryReplay(op.Recovery)
-	} else {
-		result.Recovery = op.Recovery
-	}
-	// A confirmed-partial text operation replays its saved observe(P, retired)
-	// base: the first response may have omitted recovery because it delivered a
-	// real ready observation, but a duplicate P or status(P) never carries that
-	// observation, so the live projector must keep the base (or a live
-	// session/durability/device/busy override) on every replay.
-	if op.Kind == "act" && op.State == OperationFinished && op.Claimed {
-		e.applyLiveTextRecoveryLocked(op, result, time.Now())
-	}
+	now := time.Now()
 	if session := e.sessionByOriginLocked(op.SessionOrigin); session != nil {
 		result.Session = e.sessionViewLocked(session)
 		result.IncludeSession = true
@@ -1746,6 +1774,13 @@ func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 			}
 		}
 	}
+	// Apply live text/uncertain blocking metadata overlay before planning
+	// replay recovery against live state; never replay a cached first-response
+	// recovery call.
+	if op.Kind == "act" && op.State == OperationFinished && op.Claimed {
+		e.applyLiveTextRecoveryLocked(op, result, now)
+	}
+	result.Recovery = e.projectReplayRecoveryLocked(op, result, now, false, statusWaitMeta{})
 	return result
 }
 

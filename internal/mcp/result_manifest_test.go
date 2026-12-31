@@ -110,7 +110,9 @@ var rmfCompositeInventory = map[string]string{
 	"Observation":      "Status ID Origin Revision CapturedAt ActionableUntil Quality Screen Foreground TreeChange VisualChange Tree Missing Image Error",
 	"Session":          "Origin State Mode Agent StartedAt ExpiresAt EndedAt Reason",
 	"NotificationView": "State Error",
-	"Recovery":         "Entry Reference InputState Cause",
+	"Recovery":         "Action Call Message",
+	"RecoveryCall":     "Tool Arguments",
+	"RecoveryCallArgs": "Kind Reference Scope WaitMS",
 	"Cleanup":          "State Execution Tasks Recents Display Error",
 
 	"DiagnosisView":           "Summary Issues HistoricalIssues Schedule ErrorCounts TimingMS Timeline Coverage Truncated Operation Outcome EventsLimited ArithmeticLimited Session Cleanup Stages Window Record",
@@ -1165,12 +1167,10 @@ func rmfResultFixtures() []rmfFixture {
 					"task_ids": []int{0, 42},
 				},
 			},
-			Recovery: &protocol.Recovery{
-				Entry:      protocol.RecoveryEntryStatus,
-				Reference:  protocol.RecoveryReferenceP,
-				InputState: protocol.RecoveryInputEffective,
-				Cause:      protocol.RecoveryCauseRunning,
-			},
+			Recovery: protocol.RecoveryCheckCall(
+				protocol.RecoveryCallStatusOpWait("P1"),
+				"Check the operation before repeating it.",
+			),
 		},
 	}
 
@@ -1527,11 +1527,10 @@ func rmfResultFixtures() []rmfFixture {
 				Message: "无法生成安全滚动轨迹",
 				Details: rmfNoSafeTrajectoryDetails(),
 			},
-			Recovery: &protocol.Recovery{
-				Entry:      protocol.RecoveryEntryRetry,
-				Reference:  protocol.RecoveryReferenceO,
-				InputState: protocol.RecoveryInputEffective,
-			},
+			Recovery: protocol.RecoveryCheckCall(
+				protocol.RecoveryCallAppList("P23", protocol.AppScopeSession),
+				"Check the active tasks in this session.",
+			),
 		},
 	}
 	// The explicit zero-dispatch recovery marker of an action that reached
@@ -1628,11 +1627,10 @@ func rmfResultFixtures() []rmfFixture {
 					"blocking_refs": []string{"n57"},
 				},
 			},
-			Recovery: &protocol.Recovery{
-				Entry:      protocol.RecoveryEntryRetry,
-				Reference:  protocol.RecoveryReferenceO,
-				InputState: protocol.RecoveryInputEffective,
-			},
+			Recovery: protocol.RecoveryCheckCall(
+				protocol.RecoveryCallObserve("P32"),
+				"Refresh the screen before trying again.",
+			),
 		},
 	}
 	snap := rmfFixture{

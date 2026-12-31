@@ -91,6 +91,23 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 		return imageReadAdmission{op: op,
 			apiErr: protocol.NewError(503, protocol.CodeDeviceUnavailable, "服务正在退出")}
 	}
+	op.rec.RequestRef = reference
+	if kind == WorkSnap {
+		switch {
+		case selection == nil || selection.request == nil:
+			op.rec.SnapSelectionKind = snapKindFull
+		case selection.request.Node != nil && selection.request.Strict != nil && *selection.request.Strict:
+			op.rec.SnapSelectionKind = snapKindStrictNode
+		case selection.request.Node != nil:
+			op.rec.SnapSelectionKind = snapKindNode
+		case selection.request.Region != nil && selection.request.Region.Preset != "":
+			op.rec.SnapSelectionKind = snapKindPreset
+		case selection.request.Region != nil:
+			op.rec.SnapSelectionKind = snapKindRect
+		default:
+			op.rec.SnapSelectionKind = snapKindFull
+		}
+	}
 	// This request's own pre-assigned P was never a usable prior reference.
 	// A previously closed P is identified by registration before this point.
 	if reference == op.ID {
@@ -137,6 +154,11 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 			return readStopped()
 		}
 		if !sameDisplayIdentity(display, current.session.Display) {
+			if kind == WorkSnap {
+				op.rec.SnapFailureReason = snapReasonDisplayConflict
+			} else if kind == WorkWatch {
+				op.rec.WatchFailureReason = snapReasonDisplayConflict
+			}
 			return staleImageDisplay()
 		}
 		return nil
@@ -177,6 +199,7 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 		Parent: parentCtx, Display: display, Activity: op.Activity,
 	}
 	op.SessionOrigin = target.session.Origin
+	op.rec.OrigSessionEpoch = target.session.Epoch
 	op.bindDiagnosis(target.session)
 	op.EnteredWork = true
 	e.preemptPreviewLocked()
@@ -207,7 +230,7 @@ func (e *Engine) runSnap(work *workState, op *operationState, selection *snapSel
 	var treeTime time.Time
 	if selection != nil {
 		var err *protocol.APIError
-		crop, treeTime, err = e.resolveSnapCrop(work, selection)
+		crop, treeTime, err = e.resolveSnapCrop(work, op, selection)
 		if err != nil {
 			return e.finishImageReadPhase(op, work, "failed", err), nil
 		}
@@ -244,6 +267,21 @@ func (e *Engine) runSnap(work *workState, op *operationState, selection *snapSel
 		return e.finishImageReadPhase(op, work, "failed", staleImageDisplay()), nil
 	}
 	if attempt.err != nil {
+		if attempt.err.Code == protocol.CodeImageTooLarge {
+			e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+				r.ImageErrorCode = protocol.CodeImageTooLarge
+				if errors.Is(attempt.rawErr, imaging.ErrOutputTooLarge) {
+					r.ImageErrorSource = imgErrOutputBudget
+					// snap.md: only shrinkable selections (full, preset, or rect)
+					// suggest capturing a smaller region or specific node.
+					if r.SnapSelectionKind == snapKindFull || r.SnapSelectionKind == snapKindPreset || r.SnapSelectionKind == snapKindRect {
+						r.SnapFailureReason = snapReasonOutputTooLarge
+					}
+				} else {
+					r.ImageErrorSource = imgErrSourceLimit
+				}
+			})
+		}
 		return e.finishImageReadPhase(op, work, "failed", attempt.err), nil
 	}
 	if attempt.read {
@@ -442,5 +480,6 @@ func (e *Engine) finishImageReadPhaseLocked(op *operationState, phase string,
 	if blocking, ok := apiErr.Details["blocking_operation_id"].(string); ok {
 		result.BlockingOperationID = blocking
 	}
+	result.Recovery = e.projectFirstResponseRecoveryLocked(op, result, op.FinishedAt)
 	return result
 }

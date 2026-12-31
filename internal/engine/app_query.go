@@ -70,6 +70,9 @@ func (e *Engine) appFind(ctx context.Context, op *operationState, req *protocol.
 		if e.appQueryContextRevoked(work) {
 			return e.appQueryClosed(op, work)
 		}
+		e.mu.Lock()
+		op.rec.AppListDeviceBarrier = !e.deviceReady || e.deviceDisconnectedLocked() || e.recovering || e.blockedReason != ""
+		e.mu.Unlock()
 		return e.finishAppQueryError(op, "read", appKindOnly(req.Kind),
 			protocol.NewError(503, protocol.CodeAppListUnavailable, "无法从手机读取已安装应用"))
 	}
@@ -218,6 +221,9 @@ func (e *Engine) appList(ctx context.Context, op *operationState, req *protocol.
 		if e.appQueryContextRevoked(work) {
 			return e.appQueryClosed(op, work), nil
 		}
+		e.mu.Lock()
+		op.rec.AppListDeviceBarrier = !e.deviceReady || e.deviceDisconnectedLocked() || e.recovering || e.blockedReason != ""
+		e.mu.Unlock()
 		return e.finishAppQueryError(op, "read", appViewWithDisplay(req.Kind, displayID),
 			protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取任务清单")), nil
 	}

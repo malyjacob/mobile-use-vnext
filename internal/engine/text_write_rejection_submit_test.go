@@ -154,19 +154,17 @@ func TestWriteRejectedZeroPollingAndDelivery(t *testing.T) {
 					t.Fatalf("first response observation = %+v, want fresh ready O", result.Observation)
 				}
 				requireReadyObservation(t, h, result.Observation.ID)
-				if result.Recovery != nil {
-					t.Fatalf("first response recovery = %+v, want omitted", result.Recovery)
-				}
+				requireRecoveryAction(t, result, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 				replay, apiErr := h.engine.Act(context.Background(), "agent", opID, req)
 				if apiErr != nil || replay == nil || replay.Observation != nil {
 					t.Fatalf("replay = %+v err=%+v, want no observation", replay, apiErr)
 				}
-				requireObserveRecovery(t, replay.Recovery)
+				requireRecoveryAction(t, replay, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 				status, apiErr := h.engine.Status("agent", opID)
 				if apiErr != nil || status == nil || status.Observation != nil {
 					t.Fatalf("status = %+v err=%+v, want no observation", status, apiErr)
 				}
-				requireObserveRecovery(t, status.Recovery)
+				requireRecoveryAction(t, status, protocol.RecoveryActionCheck, msgActTextResultUncertain)
 			})
 		})
 	}
@@ -431,7 +429,7 @@ func TestWriteRejectedDeliveryFailureAndFreeze(t *testing.T) {
 				if result.Observation != nil {
 					t.Fatalf("failed delivery returned observation = %+v, want nil", result.Observation)
 				}
-				requireObserveRecovery(t, result.Recovery)
+				requireRecoveryCall(t, result, protocol.RecoveryCallObserve(h.engine.session.Origin), msgActTextResultUncertain)
 			})
 		}
 	})
@@ -505,7 +503,7 @@ func TestWriteRejectedDeliveryFailureAndFreeze(t *testing.T) {
 		}
 		h.engine.mu.Lock()
 		work.Deadline = time.Now().Add(-time.Second)
-		h.engine.freezeWorkLocked(work)
+		h.engine.detachWorkLocked(work)
 		h.engine.mu.Unlock()
 		if op.Outcome != OutcomeUncertain || op.Error == nil ||
 			op.Error.Code != protocol.CodeTextResultUnknown {
@@ -515,7 +513,11 @@ func TestWriteRejectedDeliveryFailureAndFreeze(t *testing.T) {
 		requireTextDetail(t, op.Error.Details, "stage", "write")
 		requireTextDetail(t, op.Error.Details, "reason", "write_rejected")
 		requireTextDetail(t, op.Error.Details, "candidate_count", 1)
-		requireObserveRecovery(t, op.Recovery)
+		status, apiErr := h.engine.Status("agent", op.ID)
+		if apiErr != nil {
+			t.Fatalf("status(P): %+v", apiErr)
+		}
+		requireRecoveryCall(t, status, protocol.RecoveryCallObserve(session.Origin), msgActTextResultUncertain)
 	})
 }
 

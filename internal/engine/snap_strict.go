@@ -99,7 +99,7 @@ func snapWindow(old, live *device.Capture, a, b *device.RawNode) *protocol.APIEr
 
 // verifySnapNode takes a single tree in the same work slot as the source
 // frame. No act samples, retries, observation publication or ref advancement.
-func (e *Engine) verifySnapNode(work *workState, obs *observationState, ref string, want *device.RawNode, crop protocol.Bounds) (time.Time, *protocol.APIError) {
+func (e *Engine) verifySnapNode(work *workState, op *operationState, obs *observationState, ref string, want *device.RawNode, crop protocol.Bounds) (time.Time, *protocol.APIError) {
 	var zero time.Time
 	old := obs.Projection.Capture
 	if e.workRevoked(work) {
@@ -117,6 +117,13 @@ func (e *Engine) verifySnapNode(work *workState, obs *observationState, ref stri
 		live.CapturedAt = started
 	}
 	if live.DisplayEvidence.Conflict || !sameImageDisplay(live.Display, work.Display) {
+		e.recordOpRecoveryFacts(op, func(r *opRecoveryRecord) {
+			if live.DisplayEvidence.Conflict || live.Display.ID != work.Display.ID || live.Display.Generation != work.Display.Generation {
+				r.SnapFailureReason = snapReasonDisplayConflict
+			} else {
+				r.SnapFailureReason = snapReasonGeometryChanged
+			}
+		})
 		return zero, staleImageDisplay()
 	}
 	if err := snapForeground(obs.Foreground, live.Foreground); err != nil {

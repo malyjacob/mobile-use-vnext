@@ -215,8 +215,10 @@ func TestActWaitHTTPVerificationDeadline(t *testing.T) {
 			out.Observation == nil || out.Observation.Status != "failed" || out.Observation.ID != "" ||
 			out.Observation.Error == nil || out.Observation.Error.Code != protocol.CodeHierarchyFailed ||
 			out.Wait == nil || out.Wait.Trigger != protocol.WaitTriggerElapsed || out.Wait.ObservationID != "" || out.Wait.ElapsedMS != 36000 ||
-			out.Recovery == nil || out.Recovery.Entry != protocol.RecoveryEntryObserve || out.Recovery.Reference != protocol.RecoveryReferenceP ||
-			out.Recovery.Cause != protocol.RecoveryCausePostObservationFailed {
+			out.Recovery == nil || out.Recovery.Action != protocol.RecoveryActionCheck ||
+			out.Recovery.Call == nil || out.Recovery.Call.Tool != "snap" ||
+			out.Recovery.Call.Arguments.Reference == "" ||
+			out.Recovery.Message != "Inspect the screen visually. Input requires a ready observation." {
 			t.Fatal("failed verification lost wait or recovery", w.Code, out.Outcome, out.Wait, out.Recovery, out.Error)
 		}
 		requireDelivery(t, s, 0, 0)
@@ -235,11 +237,16 @@ func TestActUncertainHTTP(t *testing.T) {
 			if w.Code != 504 || out.Outcome != "uncertain" || d.keys != 1 || len(out.Warnings) != 1 || out.Warnings[0].Code != protocol.WarningActionCompletionUnknown {
 				t.Fatalf("status=%d outcome=%s err=%v", w.Code, out.Outcome, out.Error)
 			}
-			if i == 0 && (out.Observation == nil || out.Observation.ID == "" || out.Observation.Image == nil || out.Recovery != nil) {
+			const wantMsg = "Check whether the action took effect before repeating it. It may still complete later."
+			if out.Recovery == nil || out.Recovery.Action != protocol.RecoveryActionCheck ||
+				out.Recovery.Call != nil || out.Recovery.Message != wantMsg {
+				t.Fatalf("i=%d bad recovery: obs=%+v recovery=%+v", i, out.Observation, out.Recovery)
+			}
+			if i == 0 && (out.Observation == nil || out.Observation.ID == "" || out.Observation.Image == nil) {
 				t.Fatal("missing delivery")
 			}
-			if i == 1 && (out.Observation != nil || out.Recovery == nil || out.Recovery.Entry != "observe") {
-				t.Fatal("bad replay")
+			if i == 1 && out.Observation != nil {
+				t.Fatalf("bad replay: obs=%+v recovery=%+v", out.Observation, out.Recovery)
 			}
 		}
 	})

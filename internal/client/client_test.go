@@ -444,7 +444,7 @@ func TestServiceStructuredErrorIsReturnedWithResult(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		captures <- captureRequest(t, request)
 		writeResponse(w, http.StatusConflict,
-			`{"operation_id":"Pservice409","outcome":"not_executed","error":{"code":"session_exists","message":"会话已存在"},"recovery":{"entry":"end","reference":"P"}}`)
+			`{"operation_id":"Pservice409","outcome":"not_executed","error":{"code":"session_exists","message":"会话已存在"},"recovery":{"action":"check","call":{"tool":"status","arguments":{}}}}`)
 	}))
 	defer server.Close()
 
@@ -487,7 +487,7 @@ func TestServiceStructuredErrorIsReturnedWithResult(t *testing.T) {
 func TestFailedObservationIsReturnedWithoutError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		writeResponse(w, http.StatusServiceUnavailable,
-			`{"operation_id":"Pfailed503","outcome":"executed","observation":{"status":"failed","id":"O1","origin":"Pfailed503","missing":["tree"]},"recovery":{"entry":"observe","reference":"P"}}`)
+			`{"operation_id":"Pfailed503","outcome":"executed","observation":{"status":"failed","id":"O1","origin":"Pfailed503","missing":["tree"]},"recovery":{"action":"check","call":{"tool":"snap","arguments":{"reference":"Pfailed503"}},"message":"Inspect the screen visually. Input requires a ready observation."}}`)
 	}))
 	defer server.Close()
 
@@ -1225,7 +1225,7 @@ func TestActDecodesPartialTextSubmit(t *testing.T) {
 		`{"stage":"submit","reason":"submit_target_unconfirmed","candidate_count":0,` +
 		`"dispatch":{"focus":"not_attempted","write":"executed","submit":"not_attempted"}}},` +
 		`"observation":{"status":"complete","id":"O2"},` +
-		`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`
+		`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"Ppartial"}},"message":"Check the current screen without repeating the action."}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		writeResponse(w, http.StatusConflict, body)
 	}))
@@ -1273,9 +1273,9 @@ func TestActDecodesPartialTextSubmit(t *testing.T) {
 	if result.Observation == nil || result.Observation.ID != "O2" {
 		t.Fatalf("observation = %+v", result.Observation)
 	}
-	if result.Recovery == nil || result.Recovery.Entry != protocol.RecoveryEntryObserve ||
-		result.Recovery.Reference != protocol.RecoveryReferenceP ||
-		result.Recovery.InputState != protocol.RecoveryInputRetired {
+	if result.Recovery == nil || result.Recovery.Action != protocol.RecoveryActionCheck ||
+		result.Recovery.Call == nil || result.Recovery.Call.Tool != "observe" ||
+		result.Recovery.Call.Arguments.Reference != "Ppartial" {
 		t.Fatalf("recovery = %+v", result.Recovery)
 	}
 }
@@ -2270,7 +2270,7 @@ func TestTargetChangedKeepsDeliveredObservationAndRetry(t *testing.T) {
 				`"format":"full","scope":"reported_visible_with_context","view":"compact",`+
 				`"root":{"ref":"n1","role":"root","bounds":[0,0,1080,2400]}}},`+
 				`"error":{"code":"target_changed","message":"目标元素已变化，本次未派发"},`+
-				`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
+				`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"P1"}},"message":"Check the current screen without repeating the action."}}`)
 	}))
 	defer server.Close()
 
@@ -2296,9 +2296,10 @@ func TestTargetChangedKeepsDeliveredObservationAndRetry(t *testing.T) {
 	if response.Result.Observation == nil || response.Result.Observation.ID != "O2" {
 		t.Fatalf("delivered observation = %+v, want O2", response.Result.Observation)
 	}
-	if response.Result.Recovery == nil || response.Result.Recovery.Entry != protocol.RecoveryEntryRetry ||
-		response.Result.Recovery.Reference != protocol.RecoveryReferenceO {
-		t.Fatalf("recovery = %+v, want retry/O", response.Result.Recovery)
+	if response.Result.Recovery == nil || response.Result.Recovery.Action != protocol.RecoveryActionCheck ||
+		response.Result.Recovery.Call == nil || response.Result.Recovery.Call.Tool != "observe" ||
+		response.Result.Recovery.Call.Arguments.Reference != "P1" {
+		t.Fatalf("recovery = %+v, want check observe(P1)", response.Result.Recovery)
 	}
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("requests = %d, want exactly one (no automatic retry)", got)
@@ -3220,5 +3221,102 @@ func TestActUncertainErrorDelivery(t *testing.T) {
 		if err == nil || response == nil || response.Image == nil || len(response.Image.Data) != 3 || response.Result == nil || response.Result.Observation == nil || response.Result.Observation.Image == nil || response.Result.Observation.Image.Base64 != "" || response.Result.Observation.ID != "O2" || len(response.Result.Warnings) != 1 || response.Result.Error == nil {
 			t.Errorf("status=%d err=%v", status, err)
 		}
+	}
+}
+
+func TestStatusWithRequestAndWaitMS(t *testing.T) {
+	var requests atomic.Int32
+	var seenBody atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		seenBody.Store(string(body))
+		writeResponse(w, http.StatusOK, `{"can_start":true}`)
+	}))
+	defer server.Close()
+
+	c := newTestClient(t, server.URL)
+	resp, err := c.StatusWithRequest(context.Background(), &protocol.StatusRequest{
+		Reference: "P7", HasRef: true, WaitMS: 5000, HasWaitMS: true,
+	})
+	if err != nil || resp == nil || resp.Result == nil || resp.Result.CanStart == nil || !*resp.Result.CanStart {
+		t.Fatalf("StatusWithRequest failed: resp=%+v err=%v", resp, err)
+	}
+	if requests.Load() != 1 || seenBody.Load() != `{"reference":"P7","wait_ms":5000}` {
+		t.Fatalf("requests=%d body=%v", requests.Load(), seenBody.Load())
+	}
+
+	// Explicit wait_ms=0 stays present on the wire.
+	_, err = c.StatusWithRequest(context.Background(), &protocol.StatusRequest{
+		WaitMS: 0, HasWaitMS: true,
+	})
+	if err != nil || seenBody.Load() != `{"wait_ms":0}` {
+		t.Fatalf("explicit 0 body=%v err=%v", seenBody.Load(), err)
+	}
+
+	// O reference with positive wait_ms fails locally without sending HTTP.
+	before := requests.Load()
+	_, err = c.StatusWithRequest(context.Background(), &protocol.StatusRequest{
+		Reference: "O1", HasRef: true, WaitMS: 1, HasWaitMS: true,
+	})
+	clientErr := requireClientError(t, err)
+	if clientErr.Code != protocol.CodeInvalidRequest || clientErr.MayHaveSent || requests.Load() != before {
+		t.Fatalf("O+wait_ms clientErr=%+v requests=%d", clientErr, requests.Load())
+	}
+}
+
+func TestClientMayHaveSentDistinction(t *testing.T) {
+	// Pre-send encode rejection -> MayHaveSent == false.
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		writeResponse(w, http.StatusOK, `not-json`)
+	}))
+	defer server.Close()
+
+	c := newTestClient(t, server.URL)
+	_, err := c.Act(context.Background(), &protocol.ActRequest{}, WithOperationID("Ppresend"))
+	clientErr := requireClientError(t, err)
+	if clientErr.MayHaveSent || hits.Load() != 0 {
+		t.Fatalf("pre-send error marked MayHaveSent=%v hits=%d", clientErr.MayHaveSent, hits.Load())
+	}
+
+	// Pre-cancelled context before Do -> MayHaveSent == false.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = c.Act(ctx, &protocol.ActRequest{
+		Reference: "O1", Operation: protocol.Operation{Type: "key", Key: "BACK"},
+	}, WithOperationID("Pcancelled"))
+	clientErr = requireClientError(t, err)
+	if clientErr.MayHaveSent || hits.Load() != 0 {
+		t.Fatalf("pre-cancelled error marked MayHaveSent=%v hits=%d", clientErr.MayHaveSent, hits.Load())
+	}
+
+	// Bad JSON after send -> MayHaveSent == true.
+	_, err = c.Act(context.Background(), &protocol.ActRequest{
+		Reference: "O1", Operation: protocol.Operation{Type: "key", Key: "BACK"},
+	}, WithOperationID("Pbadjson"))
+	clientErr = requireClientError(t, err)
+	if !clientErr.MayHaveSent || clientErr.Code != ErrorResponse || hits.Load() != 1 {
+		t.Fatalf("bad JSON error = %+v hits=%d", clientErr, hits.Load())
+	}
+
+	// Oversized response after send -> MayHaveSent == true.
+	bigServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		chunk := bytes.Repeat([]byte("a"), 256<<10)
+		for range (maxResponseBytes/(256<<10)) + 1 {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}))
+	defer bigServer.Close()
+	_, err = newTestClient(t, bigServer.URL).Act(context.Background(), &protocol.ActRequest{
+		Reference: "O1", Operation: protocol.Operation{Type: "key", Key: "BACK"},
+	}, WithOperationID("Ptoobig"))
+	clientErr = requireClientError(t, err)
+	if !clientErr.MayHaveSent || clientErr.Code != ErrorTooLarge {
+		t.Fatalf("oversized error = %+v", clientErr)
 	}
 }

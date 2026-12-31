@@ -773,7 +773,7 @@ func TestObserveFailedWithoutObservation(t *testing.T) {
 				`,"observation":{"status":"failed","missing":["tree"],`+
 				`"error":{"code":"hierarchy_unavailable","message":"层级不可用"}},`+
 				`"error":{"code":"hierarchy_unavailable","message":"层级不可用"},`+
-				`"recovery":{"entry":"observe","reference":"P"}}`)
+				`"recovery":{"action":"check","call":{"tool":"snap","arguments":{"reference":`+fmt.Sprintf("%q", testOperationHeader(request))+`}},"message":"Inspect the screen visually. Input requires a ready observation."}}`)
 	})
 	session := connectTestInMemory(t, newTestMCPServer(t, fake))
 
@@ -794,9 +794,8 @@ func TestActOutcomes(t *testing.T) {
 				`{"operation_id":%q,"outcome":"executed","observation":{"status":"failed",`+
 					`"missing":["tree"],"error":{"code":"hierarchy_unavailable","message":"层级不可用"}},`+
 					`"error":{"code":"hierarchy_unavailable","message":"层级不可用"},`+
-					`"recovery":{"entry":"observe","reference":"P","input_state":"retired",`+
-					`"cause":"post_observation_failed"}}`,
-				testOperationHeader(request)))
+					`"recovery":{"action":"check","call":{"tool":"snap","arguments":{"reference":%q}},"message":"Inspect the screen visually. Input requires a ready observation."}}`,
+				testOperationHeader(request), testOperationHeader(request)))
 		})
 		session := connectTestInMemory(t, newTestMCPServer(t, fake))
 		result := callTestTool(t, session, "act", map[string]any{
@@ -951,7 +950,7 @@ func TestReadOnlyToolProjections(t *testing.T) {
 			}
 			writeTestJSON(writer, http.StatusConflict,
 				`{"error":{"code":"content_unavailable","message":"树已被淘汰"},`+
-					`"recovery":{"entry":"observe","reference":"P","input_state":"retired"}}`)
+					`"recovery":{"action":"check","call":{"tool":"observe","arguments":{"reference":"P1"}},"message":"Check the current screen without repeating the action."}}`)
 		})
 		session := connectTestInMemory(t, newTestMCPServer(t, fake))
 		result := callTestTool(t, session, "inspect", map[string]any{"reference": "O2"})
@@ -1091,9 +1090,8 @@ func testEndHandler() func(http.ResponseWriter, *http.Request, string) {
 				`"ended_at":"2026-11-09T00:03:00Z","reason":"client_end"},`+
 				`"cleanup":{"state":"pending","execution":"confirmed","tasks":"pending",`+
 				`"recents":"pending","display":"pending"},`+
-				`"recovery":{"entry":"status","reference":"P","input_state":"revoked",`+
-				`"cause":"cleanup_pending"}}`,
-			testOperationHeader(request)))
+				`"recovery":{"action":"check","call":{"tool":"status","arguments":{"reference":%q,"wait_ms":5000}}}}`,
+			testOperationHeader(request), testOperationHeader(request)))
 	}
 }
 
@@ -1144,8 +1142,12 @@ func TestCancellationWorkToolDirect(t *testing.T) {
 		t.Fatalf("cancellation error = %#v", execution.result.Error)
 	}
 	if recovery := execution.result.Recovery; recovery == nil ||
-		recovery.Entry != protocol.RecoveryEntryStatus || recovery.Reference != protocol.RecoveryReferenceP {
-		t.Fatalf("cancelled act recovery = %#v, want status/P", recovery)
+		recovery.Action != protocol.RecoveryActionCheck ||
+		recovery.Call == nil || recovery.Call.Tool != "status" ||
+		recovery.Call.Arguments.Reference != operation ||
+		recovery.Call.Arguments.WaitMS != nil ||
+		recovery.Message != msgCheckOperationBeforeRepeat {
+		t.Fatalf("cancelled act recovery = %#v, want check status(%s)", recovery, operation)
 	}
 	if execution.result.Session == nil || execution.result.Session.State != "ended" {
 		t.Fatalf("end session facts were not merged: %#v", execution.result.Session)
@@ -1229,34 +1231,40 @@ func TestTransportFailureKeepsAllocatedOperationRecovery(t *testing.T) {
 				t.Fatalf("transport result lost the allocated P: %q", result.OperationID)
 			}
 			if recovery := result.Recovery; recovery == nil ||
-				recovery.Entry != protocol.RecoveryEntryStatus || recovery.Reference != protocol.RecoveryReferenceP {
-				t.Fatalf("transport recovery = %#v, want status/P", recovery)
+				recovery.Action != protocol.RecoveryActionCheck ||
+				recovery.Call == nil || recovery.Call.Tool != "status" ||
+				recovery.Call.Arguments.Reference != result.OperationID ||
+				recovery.Call.Arguments.WaitMS != nil ||
+				recovery.Message != msgCheckOperationBeforeRepeat {
+				t.Fatalf("transport recovery = %#v, want check status(%s)", recovery, result.OperationID)
 			}
 		})
 	}
 }
 
 func TestReadOnlyServiceRecoveryIsPreserved(t *testing.T) {
-	serviceRecovery := protocol.Recovery{Entry: protocol.RecoveryEntryStatus,
-		Reference: protocol.RecoveryReferenceP, Cause: protocol.RecoveryCauseRunning}
+	serviceRecovery := protocol.RecoveryCheckCall(protocol.RecoveryCallStatusOpWait("P7"), "")
 	known := callOutcome{response: &client.Response{Result: &protocol.Result{
-		OperationID: "P7", OperationState: "running", Recovery: &serviceRecovery,
+		OperationID: "P7", OperationState: "running", Recovery: serviceRecovery,
 	}}}
 	adapter := &adapter{}
 	for _, test := range []struct {
 		name string
 		call *execution
 	}{
-		{"service_result", projectCall(known.response, nil, "", "")},
-		{"cancelled_with_service_result", adapter.cancelled(&preparedCall{readOnly: true}, "", nil, known, true)},
+		{"service_result", projectCall(known.response, nil, "status", "", "")},
+		{"cancelled_with_service_result", adapter.cancelled(&preparedCall{tool: "status", readOnly: true}, "", nil, known, true)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			out := projectExecution(test.call, "status", ResultModeBoth)
 			text := testTextContent(t, out)
-			requireTestContains(t, text, "recovery entry=status ref=P7")
+			requireTestContains(t, text, `recovery check status({"reference":"P7","wait_ms":5000})`)
 			obj := testStructuredObject(t, out)
 			recovery, _ := obj["recovery"].(map[string]any)
-			if obj["operation_id"] != "P7" || recovery["entry"] != "status" || recovery["reference"] != "P" || recovery["cause"] != "running" {
+			call, _ := recovery["call"].(map[string]any)
+			args, _ := call["arguments"].(map[string]any)
+			if obj["operation_id"] != "P7" || recovery["action"] != "check" ||
+				call["tool"] != "status" || args["reference"] != "P7" || args["wait_ms"] != float64(5000) {
 				t.Fatalf("original service recovery or operation changed: %v", obj)
 			}
 		})
@@ -1377,5 +1385,204 @@ func TestReadOnlyServiceErrorsAreErrors(t *testing.T) {
 		if queryFact.isError(tool) {
 			t.Fatalf("%s treated a query fact as an error", tool)
 		}
+	}
+}
+
+func TestMCPStatusWaitMSPassthroughAndReject(t *testing.T) {
+	fake := newTestDeviceService(t)
+	fake.setHandler("status", func(w http.ResponseWriter, r *http.Request, body string) {
+		writeTestJSON(w, http.StatusOK, `{"can_start":true}`)
+	})
+	a := &adapter{client: newTestDeviceClient(t, fake)}
+
+	exec := a.run(context.Background(), testDefinitionByName(t, "status"), []byte(`{"reference":"P7","wait_ms":5000}`))
+	if exec.result == nil || exec.result.Error != nil {
+		t.Fatalf("status wait_ms failed: %+v", exec.result)
+	}
+	reqs := fake.requestsFor("status")
+	if len(reqs) != 1 || reqs[0].Body != `{"reference":"P7","wait_ms":5000}` {
+		t.Fatalf("forwarded status requests = %+v", reqs)
+	}
+
+	// Explicit wait_ms=0 stays present on the wire.
+	_ = a.run(context.Background(), testDefinitionByName(t, "status"), []byte(`{"wait_ms":0}`))
+	reqs = fake.requestsFor("status")
+	if len(reqs) != 2 || reqs[1].Body != `{"wait_ms":0}` {
+		t.Fatalf("forwarded explicit 0 status requests = %+v", reqs)
+	}
+
+	// O reference with positive wait_ms is rejected locally with nil recovery.
+	exec = a.run(context.Background(), testDefinitionByName(t, "status"), []byte(`{"reference":"O1","wait_ms":1}`))
+	if exec.result == nil || exec.result.Error == nil || exec.result.Error.Code != protocol.CodeInvalidRequest ||
+		exec.result.Recovery != nil || len(fake.requestsFor("status")) != 2 {
+		t.Fatalf("O+wait_ms result = %+v requests=%d", exec.result, len(fake.requestsFor("status")))
+	}
+}
+
+func TestMCPCancellationOverrideRules(t *testing.T) {
+	// 1. act delivered O2 and suggested observe(P7), then cancelled and stripped -> nil recovery.
+	t.Run("act strips O and drops live-scene recovery", func(t *testing.T) {
+		fake := newTestDeviceService(t)
+		fake.setHandler("end", testEndHandler())
+		a := &adapter{client: newTestDeviceClient(t, fake)}
+		call, err := prepareCall(a.client, testDefinitionByName(t, "act"), []byte(`{"reference":"O1","kind":"key","key":"BACK"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		orig := &protocol.Result{
+			OperationID: "P7",
+			Outcome:     "executed",
+			Observation: &protocol.Observation{ID: "O2", Status: "complete"},
+			Recovery:    protocol.RecoveryCheckCall(protocol.RecoveryCallObserve("P7"), "Check the current screen without repeating the action."),
+		}
+		e := a.cancelled(call, "P7", nil, callOutcome{response: &client.Response{Result: orig}}, true)
+		if e.result.Observation != nil || e.result.Recovery != nil {
+			t.Fatalf("expected stripped O and nil recovery, got obs=%+v recovery=%+v", e.result.Observation, e.result.Recovery)
+		}
+	})
+
+	// 2. act result lost with adapter auto-end (client_end) -> P(origP), NOT end's P and NOT stop.
+	t.Run("adapter auto-end does not become user stop", func(t *testing.T) {
+		fake := newTestDeviceService(t)
+		fake.setHandler("end", testEndHandler())
+		a := &adapter{client: newTestDeviceClient(t, fake)}
+		call, err := prepareCall(a.client, testDefinitionByName(t, "act"), []byte(`{"reference":"O1","kind":"key","key":"BACK"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := a.cancelled(call, "Porig", nil, callOutcome{}, false)
+		rec := e.result.Recovery
+		if rec == nil || rec.Action != protocol.RecoveryActionCheck || rec.Call == nil ||
+			rec.Call.Tool != "status" || rec.Call.Arguments.Reference != "Porig" ||
+			rec.Call.Arguments.WaitMS != nil || rec.Message != msgCheckOperationBeforeRepeat {
+			t.Fatalf("auto-end recovery = %+v, want check status(Porig)", rec)
+		}
+	})
+
+	// 3. Confirmed user STOP -> stop (T).
+	t.Run("confirmed user stop emits stop recovery", func(t *testing.T) {
+		fake := newTestDeviceService(t)
+		fake.setHandler("end", func(w http.ResponseWriter, r *http.Request, body string) {
+			writeTestJSON(w, http.StatusOK, fmt.Sprintf(`{"operation_id":%q,"outcome":"executed","session":{"origin":"P1","state":"ended","mode":"virtual","agent":"local-agent","started_at":"2026-11-09T00:00:00Z","ended_at":"2026-11-09T00:03:00Z","reason":"user_stop"}}`, testOperationHeader(r)))
+		})
+		a := &adapter{client: newTestDeviceClient(t, fake)}
+		call, err := prepareCall(a.client, testDefinitionByName(t, "act"), []byte(`{"reference":"O1","kind":"key","key":"BACK"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := a.cancelled(call, "Porig", nil, callOutcome{}, false)
+		if e.result.Recovery == nil || e.result.Recovery.Action != protocol.RecoveryActionStop || e.result.Recovery.Call != nil || e.result.Recovery.Message != "" {
+			t.Fatalf("user stop recovery = %+v, want stop", e.result.Recovery)
+		}
+	})
+
+	// 4. snap and watch losing only image -> nil recovery (never points to lost image).
+	for _, tool := range []string{"snap", "watch"} {
+		t.Run(tool+" losing image omits recovery", func(t *testing.T) {
+			fake := newTestDeviceService(t)
+			a := &adapter{client: newTestDeviceClient(t, fake)}
+			call, err := prepareCall(a.client, testDefinitionByName(t, tool), []byte(`{"reference":"O1"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			orig := &protocol.Result{
+				OperationID: "Pimg",
+				Image:       &protocol.ImageMeta{MediaType: "image/jpeg", ReadOnly: true},
+				Recovery:    protocol.RecoveryCheckCall(protocol.RecoveryCallSnap("Pimg"), "Check image."),
+			}
+			if tool == "watch" {
+				orig.Watch = &protocol.WatchResult{}
+			}
+			e := a.cancelled(call, "Pimg", nil, callOutcome{response: &client.Response{Result: orig, Image: &client.Image{Data: []byte("ABC")}}}, true)
+			if e.result.Image != nil || e.image != nil || e.result.Recovery != nil {
+				t.Fatalf("%s retained image or recovery: img=%v recovery=%+v", tool, e.result.Image, e.result.Recovery)
+			}
+		})
+	}
+
+	// 5. Pre-cancelled before HTTP transport -> MayHaveSent == false -> nil recovery.
+	t.Run("pre-send cancel omits recovery", func(t *testing.T) {
+		fake := newTestDeviceService(t)
+		fake.setHandler("end", testEndHandler())
+		a := &adapter{client: newTestDeviceClient(t, fake)}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		e := a.run(ctx, testDefinitionByName(t, "act"), []byte(`{"reference":"O1","kind":"key","key":"BACK"}`))
+		if e.result.Recovery != nil {
+			t.Fatalf("pre-send cancel recovery = %+v, want nil", e.result.Recovery)
+		}
+	})
+}
+
+func TestMCPAdapterLossFallbackDistinguishesSentAndQuery(t *testing.T) {
+	// Bad JSON after send on act -> P(origP).
+	fake := newTestDeviceService(t)
+	fake.setHandler("act", func(w http.ResponseWriter, r *http.Request, body string) {
+		writeTestJSON(w, http.StatusOK, `not-json`)
+	})
+	fake.setHandler("status", func(w http.ResponseWriter, r *http.Request, body string) {
+		writeTestJSON(w, http.StatusOK, `not-json`)
+	})
+	a := &adapter{client: newTestDeviceClient(t, fake)}
+
+	actExec := a.run(context.Background(), testDefinitionByName(t, "act"), []byte(`{"reference":"O1","kind":"key","key":"BACK"}`))
+	if rec := actExec.result.Recovery; rec == nil || rec.Action != protocol.RecoveryActionCheck ||
+		rec.Call == nil || rec.Call.Tool != "status" || rec.Call.Arguments.Reference != actExec.operationID ||
+		rec.Message != msgCheckOperationBeforeRepeat {
+		t.Fatalf("bad JSON act recovery = %+v, want check status(%s)", rec, actExec.operationID)
+	}
+
+	// Bad JSON after send on status -> nil.
+	statusExec := a.run(context.Background(), testDefinitionByName(t, "status"), []byte(`{}`))
+	if statusExec.result.Recovery != nil {
+		t.Fatalf("bad JSON status recovery = %+v, want nil", statusExec.result.Recovery)
+	}
+
+	// Trusted service facts with image carrier error keep original recovery untouched.
+	origRec := protocol.RecoveryCheckCall(protocol.RecoveryCallObserve("P5"), "Check the current screen without repeating the action.")
+	trusted := &client.Response{
+		OperationID: "P5",
+		HTTPStatus:  http.StatusOK,
+		Result: &protocol.Result{
+			OperationID: "P5",
+			Outcome:     "executed",
+			Recovery:    origRec,
+		},
+	}
+	carrierErr := &client.Error{
+		OperationID: "P5",
+		Code:        client.ErrorResponse,
+		Message:     "服务响应不符合契约",
+		MayHaveSent: true,
+		Result:      trusted.Result,
+	}
+	projected := projectCall(trusted, carrierErr, "act", "P5", "")
+	if projected.result.Recovery != origRec {
+		t.Fatalf("carrier error overwrote original recovery: got %+v want %+v", projected.result.Recovery, origRec)
+	}
+
+	// response_too_large after send without trusted result -> P(origP).
+	tooLargeErr := &client.Error{
+		OperationID: "P9",
+		Code:        client.ErrorTooLarge,
+		Message:     "服务响应超过大小上限",
+		MayHaveSent: true,
+	}
+	projected = projectCall(nil, tooLargeErr, "act", "P9", "")
+	if rec := projected.result.Recovery; rec == nil || rec.Action != protocol.RecoveryActionCheck ||
+		rec.Call == nil || rec.Call.Tool != "status" || rec.Call.Arguments.Reference != "P9" ||
+		rec.Message != msgCheckOperationBeforeRepeat {
+		t.Fatalf("too large act recovery = %+v, want check status(P9)", rec)
+	}
+
+	// Pre-send local error (MayHaveSent == false) -> nil.
+	preSendErr := &client.Error{
+		OperationID: "P10",
+		Code:        protocol.CodeInvalidRequest,
+		Message:     "请求参数不符合工具契约",
+		MayHaveSent: false,
+	}
+	if got := projectCall(nil, preSendErr, "act", "P10", "").result.Recovery; got != nil {
+		t.Fatalf("pre-send error recovery = %+v, want nil", got)
 	}
 }
