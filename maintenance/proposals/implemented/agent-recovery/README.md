@@ -1,6 +1,6 @@
 # 提案：按工具给出可执行的恢复建议，并为 status 增加有限等待
 
-状态：提案，未实现。
+状态：已实现并发布，验证缺口见 §11.2。实现提交 `ad46dc6a64787c18a818b4a6c461f5c48084c279`（`2026-12-31`，`0.112.0` / 契约 `81` / versionCode `118`），见[验证记录](../../../verification/agent-recovery.md)。
 基线提交：`afd788f257e42b1428bd492cf441a19c7bc5c809`（分支 `master`，`2026-12-31`）。
 适用范围：14 个手机工具、HTTP 接入、控制同步的契约拒绝、Go 客户端、手机 MCP 与 Windows 独立探针。
 影响范围：internal/{engine,protocol,httpapi,client,mcp}、scripts/mcp-probe、release/versions.json 及生成物、对应测试和 docs。按 §6 核对其他直接消费者。
@@ -23,7 +23,7 @@ Agent 遇到问题时，应能分清已发生的事实和下一步建议。选�
 - internal/protocol/responses.go:918、internal/engine/recovery.go:57–410、internal/mcp/result_text.go:2031–2336 分别定义旧对象、规划入口、在文本侧猜具体引用。探针 scripts/mcp-probe/result_semantics.go:627–714 还要再次判断。
 - internal/engine/operations.go:330–353 对图像工具直接清空，snap.go:425–444 未附首响建议；inspect.go:31–85 走无 P 错误出口；engine.go:1714–1739 回放旧建议。只改公共映射覆盖不了这些通路。
 - internal/httpapi/server.go:415–429、internal/client/client.go:218、internal/mcp/server.go:758 目前只传 reference；internal/engine/status.go:29–71 的自身查询与 :110–158 的显式查询续租语义有别。
-- 各工具页列出其余入口。基线版本见 release/versions.json:2–5。分诊为公开契约取舍，沿用[结果分工指导](../../agent-result-guidance.md)与[工程流程](../../process.md)。无独立缺陷修复结论。
+- 各工具页列出其余入口。基线版本见 release/versions.json:2–5。分诊为公开契约取舍，沿用[结果分工指导](../../../agent-result-guidance.md)与[工程流程](../../../process.md)。无独立缺陷修复结论。
 
 ### 1.3 为什么直觉会出错
 
@@ -144,9 +144,9 @@ status 上限 5000ms 以限制单次查询占用；建议自身 3000ms、操作 
 
 ### 8.2 实机/系统级
 
-尚未执行。实施主代理按[发布说明](../../../docs/release.md)用同一干净源码提交执行 ./scripts/build-release.ps1，./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json。确认版本、签名、大小、哈希、提交及目录指纹，adb -s 指定设备 install -r build/release/control.apk 单 APK 覆盖，保留私有数据。严禁卸载清库。启动控制 App 后核对服务与 MCP。
+尚未执行。实施主代理按[发布说明](../../../../docs/release.md)用同一干净源码提交执行 ./scripts/build-release.ps1，./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json。确认版本、签名、大小、哈希、提交及目录指纹，adb -s 指定设备 install -r build/release/control.apk 单 APK 覆盖，保留私有数据。严禁卸载清库。启动控制 App 后核对服务与 MCP。
 
-执行 ./scripts/build-host-tools.ps1 替换 Windows build/mcp-probe.exe，./scripts/build-host-tools.ps1 -VerifyOnly 核验主机清单和两端一致性。按[运行手册](../../../docs/runbook.md)核对设备和转发归属，adb -s 同一序列号 forward tcp:18881 tcp:18880 和 tcp:18883 tcp:18882。按 AGENTS.md 第 26 条读取对应手机密钥，仓库外临时私有配置用后删除，独立启动新探针验证手机 HTTP MCP。依赖方配置和重连由用户处理。
+执行 ./scripts/build-host-tools.ps1 替换 Windows build/mcp-probe.exe，./scripts/build-host-tools.ps1 -VerifyOnly 核验主机清单和两端一致性。按[运行手册](../../../../docs/runbook.md)核对设备和转发归属，adb -s 同一序列号 forward tcp:18881 tcp:18880 和 tcp:18883 tcp:18882。按 AGENTS.md 第 26 条读取对应手机密钥，仓库外临时私有配置用后删除，独立启动新探针验证手机 HTTP MCP。依赖方配置和重连由用户处理。
 
 最小实机闭环：空闲 status 即返；start 后同 Agent 再 start 得到旧 P 的 observe 建议，核对实际参数；合法 O 配不存在的 ref 走 inspect/snap revise；在独立测试会话通过 HTTP `X-Mobile-Use-Operation` 预分配独立 P 发起短 wait_for，确认 running 后用同一 Agent 的第二条连接对该 P 调带等待 status，验证早退和短时到期无自循环；等待中用户 STOP 立即撤权。用无副作用测试界面验证至少一条 act 静态拒绝不消费 O、一次正常超时交付 O 无建议、一次 app 查询及 end 收尾。核对 HTTP JSON 与独立 MCP 输出。未实测分支逐项标为单测或未测，不强制制造存储损坏、丢失权限或破坏性任务。
 
@@ -179,11 +179,23 @@ status 上限 5000ms 以限制单次查询占用；建议自身 3000ms、操作 
 
 ### 11.1 已落地
 
-留待实现提交后填写。
+- 实现提交：`ad46dc6a64787c18a818b4a6c461f5c48084c279`（`0.112.0` / 契约 `81` / `android_version_code` `118`，仅手改 `release/versions.json` 并由 `scripts/generate-version.ps1` 同步生成物）。
+- 完整落地新 `Recovery`（`{action, call?, message?}`、5 动作封闭集合、仅 `check` 可携封闭只读 `call`、1–192 字节受控 ASCII 文案、生产不输出 `retry`、保留独立 `status(O)` `input_state`）、`status.wait_ms`（`0–5000` 精确整数字面量、`O` + 正 `wait_ms` 返 `422`、单阶段有限等待与反自循环）以及全部 14 工具、8 `act` 子分支、7 `app` 子分支与 `status` 三视图动态规划。
+- 同步 `internal/protocol`、`internal/imaging`、`internal/engine`、`internal/httpapi`、`internal/client`、`internal/mcp`（14 工具目录指纹 `04b901ff230f93b29c574ae0e6b575ef284803d00cfe1ec6e87cfb9bc4ca0026`、`result v4` 规范文本行）、`scripts/mcp-probe`、`eval/`（发现摘要 `49783ef5…`）及 11 份正式文档（独立只读文档审计复检 `CLEAN`）。
+- 全量测试通过：`./scripts/generate-version.ps1 -Check`、`./scripts/test-nonengine.ps1`（21/21 包含 `scripts/mcp-probe`）、`./scripts/test-engine.ps1`（16/16 组、1,329 顶层用例，91.7s）、`GOEXPERIMENT=jsonv2 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...` 及 `eval/tests`（85 passed）。
+- 基于干净提交 `ad46dc6` 完成手机发布构建与清单核验（`control.apk` `a2c2e771…`、`25,677,192 B`）、Redmi K80（`17efb04a`，Android 16）单 APK 同签名保数据覆盖安装、Windows `build/mcp-probe.exe` 同源替换与主机清单核验（`fdc48c51…`）、独立探针 `http-remote`（`both`/`text`/`structured`）与 `p-recovery` 全部 `RESULT PASS`，以及 HTTP 与手机 HTTP MCP 最小实机闭环（含预分配 `P` 并发 `wait_for` 早退与短时到期反自循环、`end` `pending→complete` 等待、空屏 `wait_for→snap` 首响/回放与 `text`/`structured` 逐项核对）。详见[验证记录](../../../verification/agent-recovery.md)。
 
 ### 11.2 与提案不同或未执行
 
-草案独立审阅取舍（非实现结论）：采纳冻结 shell 不自查、取消投影清理、历史 P 区分与等待文字退路、短等待不得直接升级 user，分别避免无进展查询、失效引用及误报。采纳自身/他人会话分流、FIFO 和树图双失败优先、预分配 P 的实机并发及文件模板排版建议，使验收可重复。独立只读复检无剩余阻塞项。采纳复检的文字建议，明确同一暂态不足 3000ms 时的固定指引，避免不同实现自行省略。实施差异留待归档。
+- **草案独立审阅取舍（实施前）**：采纳冻结 shell 不自查、取消投影清理、历史 P 区分与等待文字退路、短等待不得直接升级 user，分别避免无进展查询、失效引用及误报；采纳自身/他人会话分流、FIFO 和树图双失败优先、预分配 P 的实机并发及文件模板排版建议，以及复检关于同一暂态不足 3000ms 的固定文案建议。
+- **实现细节调整（不改变对外契约）**：
+  1. `status(wait_ms>0)` 唤醒机制由单共享关闭通道改为每等待者独立缓冲通知通道集合 `statusWaiters`（`internal/engine/engine.go`、`status_wait.go`）：全量引擎测试暴露共享通道在 `testing/synctest` 跨 bubble `close` 触发运行时 fatal；改为每等待者自建 1 容量通道并在退出时注销，既保持多等待者全广播与无锁等待语义，又实现空闲零分配和 `synctest` 兼容。
+  2. `act` 静态拒绝期分支信息写入 `op.rec.ActAction` 而非提前写入 `op.ActAction`（`internal/engine/act.go`、`recovery_facts.go`）：避免破坏 `scroll` 静态拒绝不记录 `ActAction` 的既有契约（`TestScrollDefensiveValidation` 及 `diagnose`/HUD/日志投影）。
+- **三路独立只读实现审查（Gemini Helium High）取舍**：采纳并修正 13 项（含未接纳 `e.closed` 不被无关 `LiveUserStop` 覆写、只读队列/shell/UI 状态广播补全、`status(O)` 模式切换对齐、`partial`/`uncertain` `PublishedObsID` 记录、MCP 取消丢响与非 STOP 守卫、`app` 控制 App 目标 `revise`、`ImageCapUnavailable` 判定及 `snap` 输出超限门控）；不采纳/延后 3 项低优先级建议并留痕——不新增 `LiveManualExecAuth` 持久探测字段（遵守非目标边界，由 3000ms 预算耗尽升级兜底）、`end` `closed_before_admission` 不受无关 STOP 覆写（遵循 `end.md` 与无会话归属原则）、保留 `op.rec` 有界布尔标记供纯规划单测直接覆盖。
+- **未在实机执行的项及理由**：
+  1. `status(wait_ms>0)` 等待期间的**物理点击控制 App 停止按钮（STOP）**：本次发布与实机验证在定时无人值守窗口执行，未由人工现场操作手机屏幕，也未绕过或伪造控制端 STOP 通道；该路径已由 `status_wait_test.go` 多项并发撤权与 STOP 唤醒单测覆盖。
+  2. 破坏性或难复现物理故障分支（存储损坏、丢失权限、跨设备断连等）：按提案 §8.2 不强制制造破坏性条件，均由单元测试覆盖。
+  3. 外部 Agent 宿主的 MCP 配置刷新与重连：按 AGENTS.md 第 19 条由用户自行处理。
 
 ## 附：本提案不改变的事项
 

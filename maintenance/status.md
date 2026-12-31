@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-31，`0.112.0`（契约 81、versionCode 118、实现 `ad46dc6`）重构全链路 `recovery` 公共契约（五意图 `retry`/`revise`/`check`/`user`/`stop`，仅 `check` 可附封闭只读 `call`，保留独立 `status(O)` `input_state`，生产不发 `retry`）并新增 `status.wait_ms`（`0–5000`）有限等待与反自循环机制，落地全部 14 工具、8 `act` 与 7 `app` 子分支动态恢复决策，同步 HTTP/Go 客户端/手机 MCP（目录指纹 `04b901ff…`）/Windows 探针/`eval` 及 11 份正式文档。三路独立只读实现审查与正式文档审计（`CLEAN`）及全量测试（非引擎 21 包、引擎 1,329 用例/16 组、`linux/arm64` 构建、`eval` 85 例）全通过；双清单核验 `PASS`，Redmi K80（`17efb04a`，Android 16）保数据覆盖安装，Windows `build/mcp-probe.exe` 同源替换与 `http-remote` 三模式/`p-recovery` 独立探针 `RESULT PASS`，HTTP 与手机 HTTP MCP 最小实机闭环（含预分配 `P` 并发 `wait_for` 早退与短时到期无自循环、`end` `pending→complete` 等待及空屏 `wait_for→snap` 首响/回放）通过；等待中物理点击 STOP 与破坏性故障分支由单测覆盖，外部 Agent 宿主重连由用户处理。见[提案归档](proposals/implemented/agent-recovery/README.md)与[验证记录](verification/agent-recovery.md)。
+
 2026-12-31，`0.111.0`（契约 80、versionCode 117、构建 `f3ac9ee`）在 OnePlus 虚屏实测滚动轴向、效果三态和分级拒绝。双清单与 Windows 独立探针通过。见[验证记录](verification/scroll-axis-effect-and-error-guidance.md)。
 
 2026-12-30，`0.109.0`（契约 79、versionCode 115、构建 `2b0d316`）统一八种 act 的 uncertain 观察交付。Redmi 实测双击换窗、拒写、聚焦跳页与 HTTP MCP 错误附图，Windows 独立探针通过。见[验证记录](verification/act-uncertain-observation.md)。
